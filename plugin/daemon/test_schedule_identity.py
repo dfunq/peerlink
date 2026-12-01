@@ -1,0 +1,115 @@
+"""A schedule runs for the agent it was made for, by id: renamed since, that agent still gets it and no second copy is
+started under its old name; and one still open in its herdr terminal, its session quiet, isn't started again."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-schedule-identity-test-")
+
+import peerlinkd as d  # noqa: E402
+
+
+class ScheduleIdentity(unittest.TestCase):
+    def setUp(self):
+        d.load_config()
+        for value in ("agents", "agent_of", "sessions", "schedules", "inboxes", "starting", "name_claims"):
+            p = unittest.mock.patch.object(d, value, {})
+            p.start()
+            self.addCleanup(p.stop)
+        for fn in ("save_config", "save_schedules", "save_agents"):
+            p = unittest.mock.patch.object(d, fn, lambda: None)
+            p.start()
+            self.addCleanup(p.stop)
+        self.launched = []
+        p = unittest.mock.patch.object(d, "launch", lambda sp: (self.launched.append(sp) or ("in tmux (tmux attach -t x)", "")))
+        p.start()
+        self.addCleanup(p.stop)
+        self.folder = tempfile.mkdtemp(prefix="hq-")
+
+    def agent(self, aid, sid, name, nickname="", live=True, terminal=""):
+        """An agent and its session, as the daemon keeps them: `nickname` is a rename since it registered as `name`."""
+        d.agents[aid] = {"id": aid, "name": nickname or name, "reg": name, "cwd": self.folder, "sid": sid,
+                         "seen": time.time(), "terminal": terminal}
+        d.sessions[sid] = {"id": sid, "name": name, "agent": aid, "cwd": self.folder, "terminal": terminal,
+                           "last_seen": time.time() - (0 if live else 3600), "started": time.time()}
+        d.agent_of[sid] = aid
+        if nickname:
+            d.config["sessions"].setdefault(sid, {})["nickname"] = nickname
+            self.addCleanup(lambda: d.config["sessions"].pop(sid, None))
+
+    def schedule(self, agent, **extra):
+        c = {"id": "c1", "folder": self.folder, "agent": agent, "prompt": "weekly numbers", "prompt_file": "",
+             "cron": "0 9 * * 1", "at": None, "start": True, "next_run": time.time(), "last_run": None, "runs": 0,
+             "note": "", "requester": {"name": "you", "cwd": ""}, "status": "active", "created": 0, "updated": 0, **extra}
+        d.schedules[c["id"]] = c
+        return c
+
+    def run_schedule(self, c):
+        with d.lock:
+            start = d.fire_schedule(c, time.time())
+        if start:
+            d.start_for_schedule(start)
+        return [m for box in d.inboxes.items() for m in box[1] if m.get("from_name") == "schedule c1"]
+
+    def test_a_schedule_made_before_a_rename_goes_to_the_renamed_agent(self):
+        # The 09:00 run that started a second copy: made for boss, which was renamed hq and kept running.
+        self.agent("a24", "s-hq", "boss", nickname="hq")
+        c = self.schedule("boss")
+        sent = self.run_schedule(c)
+        self.assertEqual(self.launched, [])
+        self.assertEqual([m["to"] for m in sent], ["s-hq"])
+        self.assertEqual((c["agent"], c["agent_id"]), ("hq", "a24"))  # it follows the agent from now on
+
+    def test_a_new_agent_made_for_a_schedule_knows_it_by_id(self):
+        self.agent("a24", "s-hq", "boss")
+        status, out = d.create_schedule({"agent": "boss", "prompt": "weekly numbers", "cron": "0 9 * * 1"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(d.schedules[out["schedule"]["id"]]["agent_id"], "a24")
+
+    def test_the_agent_it_was_made_for_gets_it_not_another_that_took_its_old_name(self):
+        self.agent("a24", "s-hq", "boss", nickname="hq")
+        self.agent("a38", "s-new", "boss")
+        c = self.schedule("boss", agent_id="a24")
+        sent = self.run_schedule(c)
+        self.assertEqual([m["to"] for m in sent], ["s-hq"])
+        self.assertEqual(self.launched, [])
+
+    def test_an_agent_that_isnt_running_is_started_under_the_name_it_has_now(self):
+        self.agent("a24", "s-hq", "boss", nickname="hq", live=False)
+        c = self.schedule("boss", agent_id="a24")
+        sent = self.run_schedule(c)
+        self.assertEqual([m["to"] for m in sent], ["agent:hq"])  # adopt() hands it to hq when it registers
+        self.assertEqual(len(self.launched), 1)
+        self.assertEqual(d.name_claims[self.folder], ["hq"])
+
+    def test_an_agent_still_open_in_its_terminal_is_not_started_again(self):
+        # Its session stopped reporting (asleep, a poller that died), but Claude is still open in its herdr pane.
+        self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")
+        c = self.schedule("notes", agent_id="a1")
+        pane = {"state": "live", "pid": 811, "foreground": {"pid": 811, "argv": ["claude", "--model", "opus"]}}
+        with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane if addr == "t15" else {}):
+            sent = self.run_schedule(c)
+        self.assertEqual(self.launched, [])
+        self.assertEqual([m["to"] for m in sent], ["agent:notes"])
+        self.assertIn("still open", c["note"])
+        self.assertEqual(d.name_claims.get(self.folder), [])
+
+    def test_a_terminal_back_at_its_shell_or_reused_is_started_again(self):
+        self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")
+        for pane in ({"state": "live", "pid": 811, "foreground": {"pid": 9, "argv": ["-zsh"]}},  # Claude exited
+                     {"state": "live", "pid": 5, "foreground": {"pid": 6, "argv": ["claude"]}},  # address handed on
+                     {}):  # gone
+            self.launched.clear()
+            d.starting.clear()
+            c = self.schedule("notes", agent_id="a1")
+            with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane):
+                self.run_schedule(c)
+            self.assertEqual(len(self.launched), 1, pane)
+
+
+if __name__ == "__main__":
+    unittest.main()

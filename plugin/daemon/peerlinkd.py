@@ -7213,7 +7213,7 @@ def create_schedule(body, by=None):
         return 400, {"error": str(err)}
     with lock:
         n = max([int(i[1:]) for i in schedules] or [0]) + 1
-        c = {"id": f"c{n}", "folder": folder, "agent": name, "prompt": prompt[:8000], "prompt_file": prompt_file, "cron": cron, "at": at,
+        c = {"id": f"c{n}", "folder": folder, "agent": name, "agent_id": schedule_agent_id(name), "prompt": prompt[:8000], "prompt_file": prompt_file, "cron": cron, "at": at,
              "start": start, "next_run": next_run, "last_run": None, "runs": 0, "note": "",
              "requester": {"id": by["id"], "name": display_name(by), "cwd": by.get("cwd", "")} if by else {"name": USER_NAME, "cwd": ""},
              "status": "pending" if by and start and not auto_approved(by) else "active", "created": now, "updated": now}
@@ -7307,6 +7307,8 @@ def edit_schedule(cid, body):
             cron, at, next_run = schedule_when(body, now) if "cron" in body or "at" in body else (c["cron"], c.get("at"), c.get("next_run"))
         except ValueError as err:
             return 400, {"error": str(err)}
+        if name.lower() != (c.get("agent") or "").lower():
+            c["agent_id"] = schedule_agent_id(name)
         c.update({"folder": folder, "agent": name, "prompt": prompt[:8000], "prompt_file": prompt_file, "cron": cron, "at": at,
                   "start": body["start"] is not False if "start" in body else c["start"], "updated": now})
         if c["status"] in ("active", "pending"):
@@ -7341,8 +7343,62 @@ name_claims = {}  # folder -> names the next agents to register there take: ones
 
 
 def schedule_agent(c):
-    """The agent a schedule is for, wherever it runs; None when it isn't running."""
-    return agent_named(c.get("agent")) if c.get("agent") else None
+    """The agent a schedule is for, wherever it runs and whatever it's called now; None when it isn't running. A
+    schedule knows its agent by id: one renamed since (boss -> hq) is still the one it runs for, and a new agent
+    that took the old name isn't. One from before schedules kept ids goes by name, then by the name an agent
+    registered under or had before a rename, when only one running agent had it."""
+    if not c.get("agent"):
+        return None
+    aid = c.get("agent_id")
+    if aid and aid in agents:
+        return agent_session(aid)
+    own = agent_named(c["agent"])
+    if own:
+        return own
+    want = c["agent"].lstrip("@").lower()
+    had = [r for r in live_agents()
+           if want in {str(r.get("name") or "").lower(), str((agents.get(r.get("agent")) or {}).get("reg") or "").lower()}]
+    return had[0] if len(had) == 1 else None
+
+
+def schedule_agent_id(name):
+    """The id of the agent a schedule made for `name` runs for: the running one by that name, else the one last
+    known by it; '' when there's none yet (it takes the id of the agent started for it). Called with the lock held."""
+    want = str(name or "").lstrip("@").lower()
+    if not want:
+        return ""
+    rec = agent_named(want)
+    if rec and rec.get("agent") in agents:
+        return rec["agent"]
+    known = [a for a in agents.values() if a.get("name", "").lower() == want]
+    return max(known, key=lambda a: a.get("seen", 0))["id"] if known else ""
+
+
+def keep_agent(c, rec):
+    """A schedule follows the agent it ran for: its id, and its name now (a rename since). Called with the lock held."""
+    aid = (rec or {}).get("agent") or ""
+    if aid in agents:
+        c["agent_id"] = aid
+    if rec and c.get("agent") and display_name(rec).lower() != c["agent"].lower():
+        log("schedule", c["id"], "follows", c["agent"], "renamed", display_name(rec))
+        c["agent"] = display_name(rec)
+
+
+def open_in_terminal(c):
+    """Whether the agent a schedule is for still has Claude open in its herdr terminal though its session stopped
+    reporting (asleep, a poller that died, a session not yet dropped): then a start would be a second copy of it."""
+    with lock:
+        a = dict(agents.get(c.get("agent_id") or "") or {})
+    term = a.get("terminal") or ""
+    addr, pid = herdr_sync.hc_address(term), herdr_sync.key_pid(term)
+    if not term.startswith("hc:") or not addr or not pid:
+        return ""
+    info = hc_terminal(addr)
+    if info.get("state") != "live" or int(info.get("pid") or 0) != pid:
+        return ""  # gone, or hc gave its address to another terminal
+    fg = info.get("foreground") or {}
+    argv0 = os.path.basename(str((fg.get("argv") or [""])[0]))
+    return addr if re.search(r"claude", argv0 + " " + str(fg.get("name") or ""), re.I) or argv0 == "node" else ""
 
 
 def follow_agent(rec):
@@ -7386,11 +7442,15 @@ def fire_schedule(c, now):
         msg["to_cwd"] = ""
     if own:
         c["folder"] = own.get("cwd") or c["folder"]  # where to start it next time it isn't running
+        keep_agent(c, own)
         msg["to"], msg["to_name"] = own["id"], display_name(own)
         inboxes.setdefault(own["id"], []).append(msg)
         record(msg)
     elif c.get("agent"):
-        # Not running: it waits for that agent (an hour, as any queued message), never another in its folder.
+        # Not running: it waits for that agent (an hour, as any queued message), never another in its folder, under
+        # the name it goes by now.
+        if (agents.get(c.get("agent_id") or "") or {}).get("name"):
+            c["agent"] = agents[c["agent_id"]]["name"]
         msg["to"], msg["to_name"] = f"agent:{c['agent'].lower()}", c["agent"]
         inboxes.setdefault(msg["to"], []).append(msg)
         record(msg)
@@ -7416,6 +7476,15 @@ def fire_schedule(c, now):
 
 
 def start_for_schedule(c):
+    hc = open_in_terminal(c)
+    if hc:
+        with lock:
+            if c.get("agent") in name_claims.get(c["folder"], []):
+                name_claims[c["folder"]].remove(c["agent"])
+            c["note"] = f"{c['agent']} is still open in the herdr app (hc attach {hc}): the prompt waits for it"
+            save_schedules()
+        log("schedule", c["id"], c["note"])
+        return
     how, err = launch({"dir": c["folder"], "id": c["id"]})
     with lock:
         who = c.get("agent") or "an agent"
