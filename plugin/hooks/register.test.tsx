@@ -1627,7 +1627,7 @@ for (const reason of ['prompt_input_exit', 'other'])
     expect(gone[0].search).toBe(`?reason=${reason}`)
   })
 
-for (const [installed, reloads] of [['0.9.121', true], ['0.9.121', false]] as const)
+for (const [installed, reloads] of [['0.9.122', true], ['0.9.121', false]] as const)
   test(`with ${installed} installed, an agent ${reloads ? 'queues a reload of itself' : 'stays as it is'}`, async ($, on) => {
     const { clock } = engine(on, { installed })
     const daemon = fakeDaemon(on)
