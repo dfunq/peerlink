@@ -7396,9 +7396,22 @@ def open_in_terminal(c):
     info = hc_terminal(addr)
     if info.get("state") != "live" or int(info.get("pid") or 0) != pid:
         return ""  # gone, or hc gave its address to another terminal
-    fg = info.get("foreground") or {}
-    argv0 = os.path.basename(str((fg.get("argv") or [""])[0]))
-    return addr if re.search(r"claude", argv0 + " " + str(fg.get("name") or ""), re.I) or argv0 == "node" else ""
+    return addr if runs_claude(info.get("foreground") or {}) else ""
+
+
+def runs_claude(fg):
+    """Whether a terminal's foreground process is Claude Code: its `claude` binary (on PATH, a native install's
+    versions/<n>, or the SDK's bundled copy), or node/bun running its entrypoint. Another Node program isn't."""
+    argv = [str(a) for a in (fg.get("argv") or [])] or [""]
+    def is_claude(path):
+        path = path.replace("\\", "/")
+        base = os.path.basename(path).lower()
+        return base in ("claude", "claude.exe") or bool(re.search(r"/claude/versions/[^/]+$|@anthropic-ai/claude-code/", path))
+    if is_claude(argv[0]) or str(fg.get("name") or "").lower() in ("claude", "claude.exe"):
+        return True
+    runner = os.path.basename(argv[0].replace("\\", "/")).lower()
+    script = next((a for a in argv[1:] if not a.startswith("-")), "")
+    return bool(re.match(r"(node|bun|deno)(\.exe)?$", runner)) and is_claude(script)
 
 
 def follow_agent(rec):
@@ -7434,7 +7447,7 @@ def fire_schedule(c, now):
         c["book_err"] = (err or "empty") if not book else ""
     msg = {"id": f"m{next_msg[0]}", "ts": now, "from": "peerlink", "from_name": f"schedule {c['id']}", "from_host": HOSTNAME,
            "from_cwd": "", "to_cwd": c["folder"], "from_space": "", "to_space": "",
-           "text": text, "expects_reply": False, "reply_to": None, "hops": 0, "status": "queued", "v": 2}
+           "text": text, "expects_reply": False, "reply_to": None, "hops": 0, "status": "queued", "v": 2, "schedule": c["id"]}
     next_msg[0] += 1
     own = schedule_agent(c)
     if c.get("agent"):
@@ -7473,6 +7486,39 @@ def fire_schedule(c, now):
     if c.get("agent") and c["agent"] not in claims:
         claims.append(c["agent"])
     return c
+
+
+def held_schedule_runs(sid, old, now):
+    """A schedule's prompt held an hour for its agent, which never came back (open in a terminal but asleep, say):
+    it's held one more hour while the agent is started again, and if it still can't be given, the schedule's owner
+    is told the run was lost instead of it going quietly. Returns (messages kept, schedules to start). Called with
+    the lock held."""
+    kept, starts = [], []
+    for m in old:
+        cid = m.get("schedule") or (re.fullmatch(r"schedule (c\d+)", str(m.get("from_name") or "")) or [None, None])[1]
+        c = schedules.get(cid) if m.get("from") == "peerlink" and cid else None
+        if not c:
+            continue
+        who = c.get("agent") or tilde_path(c["folder"])
+        if not m.get("retried") and c["status"] in ("active", "done") and c["start"] and sid.startswith("agent:"):
+            m["held_since"], m["ts"], m["retried"] = m["ts"], now, True
+            kept.append(m)
+            c["note"] = f"{who} didn't take its prompt within an hour: starting it again"
+            log("schedule", c["id"], c["note"], m["id"])
+            if now - starting.get(c["folder"], 0) >= 120:
+                starting[c["folder"]] = now
+                claims = name_claims.setdefault(c["folder"], [])
+                if c.get("agent") and c["agent"] not in claims:
+                    claims.append(c["agent"])
+                starts.append(c)
+        else:
+            c["note"] = f"a run's prompt ({m['id']}) expired: {who} never took it"
+            log("schedule", c["id"], c["note"])
+            schedule_told(c, f"Schedule {c['id']} ran at {time.strftime('%H:%M', time.localtime(m.get('held_since') or m['ts']))}, "
+                             f"but its prompt never reached {who}{' after a second start' if m.get('retried') else ''}, "
+                             f"so that run was lost. Check that {who} is running.")
+        save_schedules()
+    return kept, starts
 
 
 def start_for_schedule(c):
@@ -8204,7 +8250,10 @@ def reap():
             if started and started["status"] == "started" and not spawn_agent(started) and now - started["updated"] < SPAWN_TTL_S:
                 continue  # a first prompt waits as long as its agent may still join: a trust or login prompt can take hours
             kept = [m for m in inboxes[sid] if now - m["ts"] < 3600]
-            expire([m for m in inboxes[sid] if now - m["ts"] >= 3600])
+            late, retry = held_schedule_runs(sid, [m for m in inboxes[sid] if now - m["ts"] >= 3600], now)
+            kept += late
+            starts += retry
+            expire([m for m in inboxes[sid] if now - m["ts"] >= 3600 and m not in late])
             if kept:
                 inboxes[sid] = kept
             else:

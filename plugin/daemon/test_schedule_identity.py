@@ -110,6 +110,72 @@ class ScheduleIdentity(unittest.TestCase):
                 self.run_schedule(c)
             self.assertEqual(len(self.launched), 1, pane)
 
+    def test_only_claude_code_counts_as_claude_open(self):
+        claude = (["claude", "--model", "opus"], ["/Users/x/.local/bin/claude"], ["/Users/x/.local/share/claude/versions/2.1.3"],
+                  ["node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js", "--resume", "s1"],
+                  ["node", "--no-warnings", "/opt/homebrew/bin/claude"], ["C:\\Users\\x\\.local\\bin\\claude.exe"])
+        other = (["node", "server.js"], ["node"], ["npm", "run", "dev"], ["/Users/x/claude-tools/.venv/bin/python", "app.py"],
+                 ["node", "/Users/x/Repos/claude-notes/index.js"], ["-zsh"], [])
+        for argv in claude:
+            self.assertTrue(d.runs_claude({"argv": argv}), argv)
+        for argv in other:
+            self.assertFalse(d.runs_claude({"argv": argv}), argv)
+        self.assertTrue(d.runs_claude({"argv": ["2.1.3"], "name": "claude"}))
+
+    def test_another_node_program_in_the_terminal_does_not_block_a_start(self):
+        self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")
+        c = self.schedule("notes", agent_id="a1")
+        pane = {"state": "live", "pid": 811, "foreground": {"pid": 812, "argv": ["node", "server.js"]}}
+        with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane):
+            self.run_schedule(c)
+        self.assertEqual(len(self.launched), 1)
+
+    def reap(self, at):
+        """One pass of the daemon's sweep, `at` seconds from now, without the parts these tests don't set up."""
+        told = []
+        stubs = {"time": unittest.mock.Mock(time=lambda: at, strftime=time.strftime, localtime=time.localtime),
+                 "schedule_told": lambda c, text: told.append(text), "save_running": lambda now: None,
+                 "spawns": {}, "rules": {}, "append_log": lambda rec: None}
+        with unittest.mock.patch.multiple(d, **stubs), unittest.mock.patch.object(d, "last_tidy", [at]):
+            d.reap()
+        return told
+
+    def test_a_prompt_held_for_an_agent_open_but_asleep_is_retried_then_its_owner_told(self):
+        self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")
+        d.sessions.clear()  # the session was dropped; Claude is still open in its pane
+        c = self.schedule("notes", agent_id="a1", cron="")
+        pane = {"state": "live", "pid": 811, "foreground": {"pid": 811, "argv": ["claude"]}}
+        with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane):
+            [held] = self.run_schedule(c)
+        self.assertEqual(self.launched, [])
+        t0 = held["ts"]
+        # An hour on it's still not taken, and Claude has exited there: held again, and the agent started.
+        told = self.reap(t0 + 3601)
+        self.assertEqual(told, [])
+        self.assertEqual(d.inboxes["agent:notes"], [held])
+        self.assertEqual(held["status"], "queued")
+        self.assertEqual(len(self.launched), 1)
+        self.assertIn("started notes", c["note"])
+        # Another hour and still nobody took it: the run is lost, and whoever made the schedule hears so.
+        told = self.reap(t0 + 2 * 3601)
+        self.assertNotIn("agent:notes", d.inboxes)
+        self.assertEqual(held["status"], "expired")
+        self.assertEqual(len(told), 1)
+        self.assertIn("never reached notes after a second start", told[0])
+        self.assertIn(time.strftime("%H:%M", time.localtime(t0)), told[0])
+        self.assertEqual(len(self.launched), 1)
+
+    def test_a_held_prompt_for_a_schedule_that_never_starts_agents_is_not_retried(self):
+        self.agent("a1", "s-notes", "notes", live=False)
+        d.sessions.clear()
+        c = self.schedule("notes", agent_id="a1", start=False)
+        [held] = self.run_schedule(c)
+        told = self.reap(held["ts"] + 3601)
+        self.assertEqual(held["status"], "expired")
+        self.assertEqual(len(told), 1)
+        self.assertNotIn("second start", told[0])
+        self.assertEqual(self.launched, [])
+
 
 if __name__ == "__main__":
     unittest.main()
