@@ -104,6 +104,10 @@ let sessionId = ''
 // What the main agent is doing, for the reaction on a Discord message it's answering: 🤔 thinking, 🛠️ tools, ❓ asking.
 let activity: 'thinking' | 'tools' | 'asking' = 'thinking'
 let myName = ''
+// What the daemon gave this session to prove it's itself: shown when it registers again, after a /clear too, and when it
+// ends. In no message, log or prompt. Kept in the store, where a plugin reload finds it.
+let secret = ''
+let refusedSaid = false
 let busy = false
 let cfg: ClientConfig | undefined
 let pending: PeerMessage[] = []
@@ -256,12 +260,34 @@ async function peerlinkHome($: EngineInterface) {
 // The peerlink version Claude Code has installed for this plugin, from its install record; '' when unknown
 // (a --plugin-dir checkout has none).
 async function installedVersion($: EngineInterface) {
+  return String((await installRecord($))?.version ?? '')
+}
+
+async function installRecord($: EngineInterface): Promise<any> {
   try {
     const record = JSON.parse(String(await $.fs.read(`${await userHome($)}/.claude/plugins/installed_plugins.json`)))
     const entry = Object.entries(record.plugins ?? record).find(([k]) => k.startsWith('peerlink@'))?.[1] as any
-    return String((Array.isArray(entry) ? entry[0] : entry)?.version ?? '')
+    return Array.isArray(entry) ? entry[0] : entry
   } catch {
-    return ''
+    return undefined
+  }
+}
+
+// Claude Code updates by version number alone: an installed build whose number the marketplace's copy shares is left
+// in place, whatever its code. True when the two differ; false when they match or can't be compared. A folder
+// marketplace is read in place, so it has no second copy.
+async function installedDiffers($: EngineInterface) {
+  try {
+    const { installPath } = await installRecord($)
+    const { installLocation, source } = JSON.parse(String(await $.fs.read(`${await userHome($)}/.claude/plugins/known_marketplaces.json`))).peerlink
+    if (!installPath || !installLocation || source?.source === 'directory') return false
+    const roots = [installPath, `${installLocation}/plugin`]
+    const [ours, theirs] = [await shippedCode($, roots[0]), await shippedCode($, roots[1])]
+    if (ours && theirs && ours !== theirs) return true
+    const [a, b] = [await $.fs.read(`${roots[0]}/hooks/register.tsx`), await $.fs.read(`${roots[1]}/hooks/register.tsx`)]
+    return String(a) !== String(b)
+  } catch {
+    return false
   }
 }
 
@@ -357,11 +383,12 @@ async function pythonCmd($: EngineInterface) {
   return (python = [])
 }
 
-// The fingerprint of the daemon this plugin ships, from the daemon itself; '' when it can't say.
-async function shippedCode($: EngineInterface) {
+// The fingerprint of the daemon this plugin (or the copy of it at `root`) ships, from the daemon itself; '' when it
+// can't say. -B: it leaves no __pycache__ in the copy it looks at.
+async function shippedCode($: EngineInterface, root: string = $.plugin.root) {
   const py = await pythonCmd($)
   if (!py.length) return ''
-  const run = await $.process.run([...py, `${$.plugin.root}/daemon/peerlinkd.py`, 'fingerprint'], { timeoutMs: 5000 })
+  const run = await $.process.run([...py, '-B', `${root}/daemon/peerlinkd.py`, 'fingerprint'], { timeoutMs: 5000 })
   return run.exitCode === 0 ? run.stdout.trim() : ''
 }
 
@@ -461,6 +488,17 @@ async function agentFolder($: EngineInterface, succeeds?: string) {
   return cwd
 }
 
+const secretsOf = async ($: EngineInterface) => ((await $.store.get('secrets').catch(() => undefined)) ?? {}) as Record<string, string>
+
+async function keepSecret($: EngineInterface, given: string) {
+  secret = given
+  const kept = await secretsOf($)
+  if (kept[sessionId] === given) return
+  delete kept[sessionId]
+  kept[sessionId] = given
+  await $.store.set('secrets', Object.fromEntries(Object.entries(kept).slice(-FOLDERS_KEPT))).catch(() => undefined)
+}
+
 // `succeeds`: the session id this conversation ran under before a /clear or resume, whose messages it takes over.
 async function announce($: EngineInterface, succeeds?: string) {
   // Where the session started, not where the shell or host moved it since: an agent that cds elsewhere is still the same agent.
@@ -468,8 +506,11 @@ async function announce($: EngineInterface, succeeds?: string) {
   const repo = await $.session.repo()
   branch = await branchOf($, cwd)
   branchAt = await $.clock.now()
+  secret ||= (await secretsOf($))[succeeds ?? sessionId] ?? ''
   const res = await call($, 'POST', '/api/sessions', {
     succeeds,
+    // Sent even while empty: it says this plugin keeps one.
+    secret,
     id: sessionId,
     name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent',
     had_name: myName || undefined,
@@ -489,7 +530,12 @@ async function announce($: EngineInterface, succeeds?: string) {
     myName = res.data.name
     cfg = res.data.config
     previous = res.data.previous ?? null
+    if (res.data.secret) await keepSecret($, res.data.secret)
     await offerFeedback($).catch(() => {})
+  }
+  if (res.status === 403 && !refusedSaid) {
+    refusedSaid = true
+    $.ui.toast(`peerlink: ${res.data.error ?? 'this session could not register'}`)
   }
   return res.ok
 }
@@ -905,7 +951,7 @@ async function poll($: EngineInterface) {
     unacked = []
     // What's here on purpose, waiting for the next turn: the daemon needn't hand it out again while this says so.
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
-    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
+    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
     if (!res.ok) unacked.push(...ack)
   } catch {
     await ensureDaemon($)
@@ -1594,6 +1640,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       }
       lastInstallCheck = -Infinity
       void reloadIfUpdated($)
+      if (await installedDiffers($))
+        return `${out.join('\n')}\nThe installed code differs from the marketplace's copy of the same version, and Claude Code updates by version number alone. To install the marketplace's copy, run these in a terminal, then /reload-plugins in each open session:\n  claude plugin uninstall peerlink@peerlink --keep-data\n  claude plugin install peerlink@peerlink`
       return `${out.join('\n')}\nEvery agent picks it up by itself when it's next idle.`
     }
     case 'issues': {
@@ -2049,7 +2097,7 @@ export const register: Register = (on, options) => {
       try {
         // Why it ended: only /exit and /logout are on purpose. Any other end (a signal, a shutdown) keeps the agent
         // on the list the daemon asks about after a reboot.
-        await call($, 'DELETE', `/api/sessions/${sessionId}?reason=${encodeURIComponent(String(e.reason ?? ''))}`)
+        await call($, 'DELETE', `/api/sessions/${sessionId}?reason=${encodeURIComponent(String(e.reason ?? ''))}`, secret ? { secret } : undefined)
       } catch {}
     }
     return next(e)

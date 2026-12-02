@@ -3,6 +3,9 @@ starting agents in herdr's terminals. Run: python3 -m unittest discover -s plugi
 import copy
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -631,6 +634,125 @@ class HerdrLaunchTest(unittest.TestCase):
             with unittest.mock.patch.object(d.subprocess, "run", run_with({"pwsh.exe": "Application\n", "powershell.exe": "Application\n"})):
                 self.assertEqual(d.claude_argv("C:/bin/claude.exe", ["--effort", "low"]), ["C:/bin/claude.exe", "--effort", "low"])
         self.assertEqual(d.ps_quote("it's"), "'it''s'")
+
+    PS5, PS7 = "C:\\ps5\\powershell.exe", "C:\\ps7\\pwsh.exe"
+    SETTINGS = json.dumps({"autoMemoryDirectory": "D:\\it's\\my mem"})
+
+    @staticmethod
+    def native_args(command, ps5):
+        """The arguments a program gets from a command of single-quoted words: what PowerShell puts on its command
+        line (5.1 wraps a word with whitespace in quotes and escapes nothing), read back by Windows' own rules."""
+        words = [w.replace("''", "'") for w in re.findall(r"'((?:[^']|'')*)'", command)]
+        if not ps5:
+            return words
+        wrapped = [any(c.isspace() and w[:i].count('"') % 2 == 0 for i, c in enumerate(w)) for w in words]
+        line = " ".join(f'"{w}"' if wrap else w for w, wrap in zip(words, wrapped))
+        args, cur, quoted, i = [], "", False, 0
+        while i < len(line):
+            run = re.match(r'(\\*)("?)', line[i:])
+            if run.group(0):
+                n = len(run.group(1))
+                i += len(run.group(0))
+                if not run.group(2):
+                    cur += "\\" * n
+                    continue
+                cur += "\\" * (n // 2)
+                if n % 2:
+                    cur += '"'
+                else:
+                    quoted = not quoted
+                continue
+            if line[i] == " " and not quoted:
+                args, cur = [*args, cur], ""
+            else:
+                cur += line[i]
+            i += 1
+        return [*args, cur]
+
+    def windows(self, ps):
+        for p in (unittest.mock.patch.object(d, "IS_WINDOWS", True), unittest.mock.patch.object(d, "windows_shell", lambda: ps),
+                  unittest.mock.patch.dict(os.environ, {"PEERLINK_CLAUDE": ""})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_windows_powershell_gets_its_double_quotes_escaped(self):
+        self.windows(self.PS5)
+        self.assertEqual(d.claude_argv("claude.exe", ["--settings", self.SETTINGS])[-1],
+                         r"""claude '--settings' '{\"autoMemoryDirectory\": \"D:\\it''s\\my mem\"}'""")
+        # A backslash right before a quote is doubled, so it doesn't escape the quote; the name alone is enough.
+        self.assertEqual(d.ps_arg("powershell", json.dumps({"d": "D:\\"})), r"""'{\"d\": \"D:\\\\\"}'""")
+        self.assertEqual(d.ps_arg("C:/ps5/PowerShell.EXE", "opus[1m]"), "'opus[1m]'")
+
+    def test_pwsh_gets_its_double_quotes_as_they_are(self):
+        self.windows(self.PS7)
+        self.assertEqual(d.claude_argv("claude.exe", ["--settings", self.SETTINGS])[-1],
+                         r"""claude '--settings' '{"autoMemoryDirectory": "D:\\it''s\\my mem"}'""")
+
+    def test_settings_arrive_as_json_through_either_powershell(self):
+        for ps in (self.PS5, self.PS7):
+            for folder in ("D:\\it's\\my mem", "D:\\mem", "D:\\", "D:\\my mem\\"):
+                with self.subTest(ps=ps, folder=folder):
+                    self.windows(ps)
+                    extra = ["--settings", json.dumps({"autoMemoryDirectory": folder}), "--add-dir", folder]
+                    inner = d.claude_argv("claude.exe", extra)
+                    self.assertEqual(self.native_args(inner[-1], ps == self.PS5), extra)
+                    # With the agent's name, one PowerShell starts another, then Claude Code: both hops keep it.
+                    outer = d.declared_argv({"declares": "web"}, inner)[-1]
+                    start, command = outer.split("& ", 1)
+                    self.assertEqual(start, "$env:PEERLINK_AGENT='web'; ")
+                    self.assertEqual(self.native_args(command, ps == self.PS5), inner)
+                    # And when the program itself is started by that first PowerShell.
+                    direct = d.declared_argv({"declares": "web"}, ["claude.exe", *extra])[-1].split("& ", 1)[1]
+                    self.assertEqual(self.native_args(direct, ps == self.PS5), ["claude.exe", *extra])
+
+    def real_ps5(self):
+        """Windows PowerShell, checked to be 5.1, and a program that prints the arguments and agent name it was given."""
+        ps = shutil.which("powershell")
+        self.assertTrue(ps, "Windows has no powershell.exe")
+        version = subprocess.run([ps, "-NoProfile", "-Command", "\"$($PSVersionTable.PSVersion)\""],
+                                 timeout=60, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+        self.assertTrue(version.startswith("5.1"), version)
+        folder = os.path.join(tempfile.mkdtemp(prefix="ps5-"), "it's a dir")
+        os.mkdir(folder)
+        show = os.path.join(folder, "show.py")
+        with open(show, "w") as f:
+            f.write("import json, os, sys\nprint(json.dumps([os.environ.get('PEERLINK_AGENT'), sys.argv[1:]]))\n")
+        return ps, show
+
+    def received(self, argv):
+        r = subprocess.run(argv, timeout=60, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            self.fail(f"{argv} printed {r.stdout!r} {r.stderr!r}")
+
+    @unittest.skipUnless(os.name == "nt", "runs the real Windows PowerShell")
+    def test_settings_arrive_through_the_real_windows_powershell(self):
+        ps, show = self.real_ps5()
+        self.windows(ps)
+        # `claude` as a profile would define it: a function that passes its arguments to the program.
+        function = f"function claude {{ & {d.ps_quote(sys.executable)} {d.ps_quote(show)} @args }}; "
+        for folder in ("D:\\mem", "D:\\my mem", "D:\\it's", "D:\\mem\\", "D:\\", "D:\\it's\\my mem\\"):
+            extra = ["--model", "opus[1m]", "--settings", json.dumps({"autoMemoryDirectory": folder}), "--add-dir", folder]
+            inner = d.claude_argv("claude.exe", extra)
+            inner[-1] = function + inner[-1]
+            with self.subTest(folder=folder, hops="one, claude a function"):
+                self.assertEqual(self.received(inner)[1], extra)
+            with self.subTest(folder=folder, hops="one, the program"):
+                self.assertEqual(self.received(d.declared_argv({"declares": "web"}, [sys.executable, show, *extra])), ["web", extra])
+            with self.subTest(folder=folder, hops="two"):
+                self.assertEqual(self.received(d.declared_argv({"declares": "web"}, inner)), ["web", extra])
+
+    @unittest.skipUnless(os.name == "nt", "runs the real Windows PowerShell")
+    def test_the_model_matches_windows_powershell(self):
+        ps, show = self.real_ps5()
+        words = ["plain", "two words", "it's", "D:\\mem\\", "D:\\my mem\\", self.SETTINGS, '{"d":"my mem"}', '"a b" c', '{"d": "D:\\\\"}']
+        for word in words:
+            for quote in (d.ps_quote, lambda w: d.ps_arg(ps, w)):
+                with self.subTest(word=quote(word)):
+                    command = f"{quote(word)} 'end'"
+                    real = self.received([ps, "-NoProfile", "-Command", f"& {d.ps_quote(sys.executable)} {d.ps_quote(show)} {command}"])[1]
+                    self.assertEqual(real, self.native_args(command, True))
 
     def test_an_agent_starts_in_a_herdr_terminal_that_outlives_the_daemons(self):
         sp = {"id": "s9", "dir": "/x/api", "name": "shop-client", "space": "shopfront"}
