@@ -34,7 +34,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 if os.name == "nt":
     # The daemon has no console on Windows (it's started detached), so each console program it runs (hc, tasklist,
@@ -851,7 +851,9 @@ def agent_file(rec):
 
 def named_agent(name):
     """The file of the agent of that name, running or not; None when there's none."""
-    return agentfiles.read(HOME, str(name or "").strip().lstrip("@").lower())
+    name = str(name or "").strip().lstrip("@").lower()
+    # A folder agents/ holds under your user's name is no agent's: it would speak as you.
+    return None if name in USER_ALIASES else agentfiles.read(HOME, name)
 
 
 def named_lead(space):
@@ -1587,10 +1589,11 @@ def display_name(rec):
     if rec.get("declared"):
         return rec["declared"]
     nick = session_cfg(rec["id"])["nickname"]
-    return nick or rec.get("name") or rec["id"]
+    return safe_name(nick or rec.get("name") or rec["id"])
 
 
 def unique_name(name, sid):
+    name = safe_name(name)
     taken = {display_name(r).lower() for r in sessions.values() if r["id"] != sid and is_live(r)}
     taken |= set(agentfiles.names(HOME))  # a named agent's name is its own, running or not
     candidate, n = name, 2
@@ -4545,6 +4548,84 @@ def secret_ok(sid, secret):
     return not secret_held(sid) or hmac.compare_digest(session_secrets[sid]["hash"], secret_hash(secret))
 
 
+NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
+
+
+# Words a send reads as something other than a session here: you, peerlink itself, a space or its lead, a chat.
+NOT_SESSION_WORDS = {"peerlink", "space", "lead", "everyone", "all", "discord", "telegram", "slack", "teams", "agents"}
+
+
+def reserved_id(sid):
+    """Whether `sid` is an address the daemon uses for a party that isn't a session here, so no caller may register
+    under it, read its mail by key or send as it: the user by any of its names, peerlink, the bare words above, and
+    any form with ":", "@" or "#" (space:*, lead:*, agent:*, folder:*, discord:*, telegram:*, tg:*, slack:*, teams:*,
+    id@host, discord#channel). Case is ignored. A session's own id (Claude Code's is a UUID) has none of these."""
+    word = str(sid or "").strip().lower()
+    return not word or word in USER_ALIASES or word in NOT_SESSION_WORDS or any(c in word for c in ":@#")
+
+
+CHAT_SUFFIX = re.compile(r"\bon (discord|telegram|slack|teams|agents)\b", re.I)
+
+
+def name_poses(name):
+    """Why `name` would make an agent's messages read as someone else's: your user by any of its names, your words
+    from the web UI ("(web UI)") or a chat ("alex on Telegram"), an address (":", "@", "#") or a line break that
+    could start a fake header. '' when it doesn't. No agent ever goes by such a name, whoever sets it."""
+    n = str(name or "")
+    low = " ".join(n.split()).lower()
+    if any(ord(c) < 32 or ord(c) == 127 or c in "  " for c in n):
+        return "a name is one line"
+    if low in USER_ALIASES:
+        return f"'{n.strip()}' is your user's name"
+    if "(web ui)" in low or CHAT_SUFFIX.search(low):
+        return f"'{n.strip()}' reads as your user's words from the web UI or a chat"
+    if any(c in n for c in ":@#"):
+        return "a name has no ':', '@' or '#'"
+    return ""
+
+
+def name_refused(name):
+    """Why an agent can't take `name` when one is chosen for it (a rename, a nickname, a spawn's name): name_poses, or
+    a word peerlink routes by (peerlink, space, lead, everyone, a chat's name...). '' when it can."""
+    low = " ".join(str(name or "").split()).lower()
+    if not low:
+        return "a name can't be empty"
+    if name_poses(name):
+        return name_poses(name)
+    return f"'{low}' is a word peerlink routes by" if low in NOT_SESSION_WORDS or low in agentfiles.RESERVED else ""
+
+
+def safe_name(name):
+    """`name` as an agent may go by it: one that would pass for someone else (name_poses) is made plainly an agent's.
+    A folder's name is taken as given otherwise, even a word peerlink routes by: its header says it's an agent."""
+    if not name_poses(name):
+        return name
+    plain = re.sub(r"[^A-Za-z0-9_.-]+", "-", " ".join(str(name).split()))[:34].strip("-.")
+    return f"{plain}-agent" if plain else "agent"
+
+
+def mail_readable(sid, secret):
+    """Whether a key caller may read session `sid`'s mail. Only a session this daemon knows has mail of its own: the
+    user, a space, a chat channel or a named agent's queue ("user", "space:*", "discord:*", "agent:*") is none, and
+    is read only in the browser. Stricter than secret_ok: a session that was ever given a secret is read only with
+    it, also before it was shown back and after its process ended, since reading takes nothing away from anyone.
+    Called with the lock held."""
+    if reserved_id(sid) or (sid not in sessions and sid not in session_secrets):
+        return False  # one kept from before ids were checked is no session either
+    s = session_secrets.get(sid) or {}
+    return not s.get("hash") or hmac.compare_digest(s["hash"], secret_hash(secret))
+
+
+# One answer for every refused read, so a caller can't tell an id that exists from one that doesn't.
+NOT_YOUR_MAIL = {"error": "no session here with that id and secret: a session reads only its own mail, with its own "
+                          "secret; the whole log is read in the web UI, in your browser"}
+
+
+def session_mail(sid, limit):
+    """The messages a session sent or was sent, newest last. Called with the lock held."""
+    return [m for m in messages if sid in (m.get("from"), m.get("to"))][-limit:]
+
+
 def secret_shown(sid, secret):
     """A session showed the secret it was given: from now on it counts. Called with the lock held."""
     s = session_secrets.get(sid)
@@ -5153,9 +5234,14 @@ def rename_self(sid, name, hold=False):
     """An agent names itself: this agent only, kept across /clear and resume. Its folder's name, which the next
     agent there takes, stays as it is; you change that in the web UI. hold: the name it gives up stays its own for
     NAME_HOLD_S, so no other agent can rename itself to it meanwhile (a rename from its herdr tab)."""
+    why = name_refused(name)
     name = re.sub(r"[^A-Za-z0-9_.-]", "-", str(name or "").strip())[:40].strip("-")
     if not name:
         return 400, {"error": "name is letters, digits, dots, dashes or underscores"}
+    why = why or name_refused(name)
+    if why:
+        log("agent", sid, "rename refused:", why)
+        return 400, {"error": why}
     with lock:
         rec = sessions.get(sid)
         if rec is None:
@@ -6310,7 +6396,13 @@ def request_spawn(body):
             return 409, {"error": f"a request to start an agent in {folder} is already waiting for your user"}
         running = successor(folder)
         n = max([int(i[1:]) for i in spawns if i[1:].isdigit()] or [0]) + 1
+        why = body.get("name") and name_refused(body["name"])
+        if why:
+            return 400, {"error": f"name: {why}"}
         name = re.sub(r"[^A-Za-z0-9_.-]", "-", str(body.get("name") or "").strip())[:40].strip("-")
+        why = name and name_refused(name)
+        if why:
+            return 400, {"error": f"name: {why}"}
         role = str(body.get("role") or "").strip()[:ROLE_MAX]
         if running and not role:
             role = purpose[:ROLE_MAX]  # not the folder's role: that one is the running agent's
@@ -8725,6 +8817,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "Start clean works only from the web UI in your browser"})
             return self.reply(*start_clean(self.body().get("parts")))
 
+        # The whole message log, any two parties' conversation and the page that shows them are yours, in the browser:
+        # a caller with the key reads only one session's own mail, with that session's secret (GET /api/messages?session=).
+        reads_log = method == "GET" and (rest in (["snapshot"], ["stream"], ["conversation"])
+                                         or rest == ["messages"] and "session" not in q)
+        if reads_log and (not browser or self.key_ok()):
+            return self.reply(403, {"error": "the message log is read only in the web UI, in your browser; a session reads its own mail with GET /api/messages?session=<its id> and its secret"})
         if rest == ["snapshot"] and method == "GET":
             return self.reply(200, snapshot())
         if rest == ["stream"] and method == "GET":
@@ -8798,6 +8896,12 @@ class Handler(BaseHTTPRequestHandler):
             sid = b.get("id")
             if not sid:
                 return self.reply(400, {"error": "id required"})
+            if not isinstance(sid, str) or reserved_id(sid):
+                # "user", a space, a chat or another machine's id@host is never a session: registered as one, a key
+                # holder could read its mail or speak as it.
+                log("agent", str(sid)[:80], "refused: a reserved id")
+                return self.reply(400, {"error": f"'{str(sid)[:80]}' is reserved: a session id has no ':', '@' or '#' and isn't "
+                                                 "user, peerlink, space, lead or a chat's name"})
             with lock:
                 # A session's id and pid are known to every key holder; only its secret makes the caller that session.
                 if not secret_ok(sid, b.get("secret")):
@@ -8923,6 +9027,9 @@ class Handler(BaseHTTPRequestHandler):
                 rec = sessions.get(sid)
                 if rec is None:
                     return self.reply(404, {"error": "unknown agent; register again"})
+                # A heartbeat takes the session's mail and sets what others see of it: only the session itself beats.
+                if not secret_ok(sid, b.get("secret")):
+                    return self.reply(403, NOT_THAT_SESSION)
                 secret_shown(sid, b.get("secret"))
                 back = not is_live(rec)
                 rec["last_seen"] = time.time()
@@ -8988,6 +9095,12 @@ class Handler(BaseHTTPRequestHandler):
                 was = sessions.get(sid) or {}
                 if b.get("nickname") and (was.get("declared") or named_agent(b["nickname"])):
                     return self.reply(409, {"error": "a named agent keeps its name, and no other agent takes it"})
+                # A nickname is the name every agent sees this one by: never one that reads as your user or peerlink.
+                # One it already has may be saved again unchanged.
+                why = b.get("nickname") and b["nickname"] != cur.get("nickname") and (
+                    name_refused(b["nickname"]) if isinstance(b["nickname"], str) else "a nickname is text")
+                if why:
+                    return self.reply(400, {"error": why})
                 for k in ("nickname", "muted", "auto_wake"):
                     if k in b:
                         cur[k] = b[k]
@@ -9100,7 +9213,11 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 return self.reply(200, {"spawns": sorted(spawns.values(), key=lambda x: -x["created"])})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "ack" and method == "POST":
-            ack(rest[1], self.body().get("ids"))
+            b = self.body()
+            with lock:
+                if not secret_ok(rest[1], b.get("secret")):
+                    return self.reply(403, NOT_THAT_SESSION)
+            ack(rest[1], b.get("ids"))
             return self.reply(200, {"ok": True})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "limit" and method == "POST":
             # The agent's plugin: its turn died on the usage limit, or (lifted) one went through again.
@@ -9260,16 +9377,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"messages": conversation(q.get("a", [""])[0], q.get("b", [""])[0])})
         if rest == ["messages"]:
             if method == "GET":
+                limit = max(1, int(q.get("limit", ["100"])[0]))
                 with lock:
-                    return self.reply(200, {"messages": messages[-max(1, int(q.get("limit", ["100"])[0])):]})
+                    if "session" not in q:  # the browser's, checked above
+                        return self.reply(200, {"messages": messages[-limit:]})
+                    sid = q["session"][0]
+                    given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
+                    if not mail_readable(sid, given):
+                        return self.reply(403, NOT_YOUR_MAIL)
+                    return self.reply(200, {"messages": session_mail(sid, limit)})
             if method == "POST":
                 b = self.body()
                 if self.via_remote and "@" not in str(b.get("from", "")):
                     # Another machine's daemon forwards its agents as id@host; it can't speak as you or as a local agent.
                     return self.reply(403, {"error": "a remote message comes from id@host"})
                 # The key is every agent's: it speaks only as an agent registered here, never as you or a chat.
-                if not self.via_remote and b.get("from") not in sessions:
+                if not self.via_remote and (b.get("from") not in sessions or reserved_id(b.get("from"))):
                     return self.reply(404, {"error": "unknown agent; register again"})
+                if not self.via_remote:
+                    with lock:
+                        if not secret_ok(b["from"], b.get("secret")):
+                            return self.reply(403, NOT_THAT_SESSION)
+                    # Who it comes from is the daemon's to say: send() names a local sender from its own record.
+                    for k in ("from_name", "from_host", "origin_id", "space", "spaces"):
+                        b.pop(k, None)
+                b.pop("secret", None)  # never stored with the message or handed to another machine
                 code, res = send(b)
                 return self.reply(code, res)
 
@@ -9471,7 +9603,7 @@ def cli_agent(args):
         name, front, rest = args[1].lower(), {}, args[2:]
         while len(rest) >= 2 and rest[0] in ("--cwd", "--space", "--leads", "--description", "--model", "--effort"):
             front[rest[0][2:]], rest = rest[1], rest[2:]
-        if rest or not agentfiles.valid(name):
+        if rest or not agentfiles.valid(name) or name_refused(name):
             sys.exit("peerlink: an agent's name is lowercase letters, digits and dashes, and not a reserved word" if not rest else f"peerlink: what is {rest[0]}?")
         front["cwd"] = tilde_path(os.path.abspath(os.path.expanduser(front.get("cwd") or os.getcwd())))
         if not agentfiles.write(HOME, name, front):
@@ -9699,8 +9831,19 @@ def cli_peers(args):
 
 
 def cli_messages(args):
+    # Inside an agent, that session's own mail; the whole log is yours, in the browser.
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        sys.exit("The message log is read in the web UI: run `peerlink web`. Inside an agent, this lists that session's mail.")
     ensure_running()
-    for m in local_call("GET", "/api/messages?limit=20")["messages"]:
+    try:
+        mine = local_call("GET", f"/api/messages?session={quote(sid)}&limit=20")["messages"]
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+        sys.exit("This session's mail is behind its secret, which only its plugin holds: messages reach the agent in its "
+                 "turns, and the whole log is in the web UI (run `peerlink web`).")
+    for m in mine:
         when = time.strftime("%H:%M:%S", time.localtime(m["ts"]))
         print(f"{when} {m['id']:<5} {m['from_name']} -> {m['to_name']} [{m['status']}]: {m['text'][:100]}")
 
@@ -9889,7 +10032,7 @@ COMMANDS = {
     "status": (cli_status, "daemon version, agents, queued messages"),
     "issues": (cli_issues, "the last 20 problems agents reported with peerlink"),
     "peers": (cli_peers, "list live agents"),
-    "messages": (cli_messages, "the last 20 messages"),
+    "messages": (cli_messages, "inside an agent, the last 20 messages of its session"),
     "mute": (lambda a: cli_session_flag(a, "muted", True), "mute an agent by name"),
     "unmute": (lambda a: cli_session_flag(a, "muted", False), "unmute an agent"),
     "config": (cli_config, "show settings, or `config <name> [value]` to read or set one"),

@@ -67,7 +67,7 @@ class ScenarioTest(unittest.TestCase):
         core.poll()
         chief.send(to="core", text="Your first prompt.")
         for body in ({"summary": "starting"}, {"summary": "starting", "inbox": False, "ack": []}):
-            code, out = rig.call("POST", f"/api/sessions/{core.sid}/heartbeat", body)
+            code, out = rig.call("POST", f"/api/sessions/{core.sid}/heartbeat", {**body, "secret": core.secret})
             self.assertEqual((code, out.get("inbox", [])), (200, []))
         self.assertEqual([m["text"] for m in core.poll()], ["Your first prompt."])
 
@@ -147,14 +147,14 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(a.call("GET", f"/api/sessions/{alice.sid}/threads")[1]["waiting"][0]["with"], "bob@hostb")
         bob.send(reply_to=q["id"], text="Green.")  # no "to": reply_to says who
         ans = alice.expect("Green.")
-        mine = {m["id"]: m for m in a.call("GET", "/api/messages")[1]["messages"]}
+        mine = {m["id"]: m for m in a.user("GET", "/api/messages")["messages"]}
         self.assertEqual(mine[ans["reply_to"]]["text"], "Is the build green?")
         self.assertEqual(mine[ans["reply_to"]]["status"], "forwarded")
         self.assertEqual(a.call("GET", f"/api/sessions/{alice.sid}/threads")[1]["waiting"], [])
         # And alice's answer to that threads onto bob's message on b.
         alice.send(reply_to=ans["id"], text="Thanks.")
         back = bob.expect("Thanks.")
-        theirs = {m["id"]: m for m in b.call("GET", "/api/messages")[1]["messages"]}
+        theirs = {m["id"]: m for m in b.user("GET", "/api/messages")["messages"]}
         self.assertEqual(theirs[back["reply_to"]]["text"], "Green.")
         # A send tried again after a timeout that did arrive stays one message.
         fwd = {"from": "x@hosta", "from_name": "x@hosta", "from_host": "hosta", "to": bob.sid, "text": "once", "origin_id": "m999"}
@@ -609,7 +609,7 @@ class ScenarioTest(unittest.TestCase):
         import peerlinkd
         self.assertEqual(peerlinkd.when_text({"at": 86400 * 400}).split()[:1], ["once,"])
         self.assertNotIn("%", peerlinkd.when_text({"at": 86400 * 400}))
-        code, out = rig.call("GET", "/api/messages?limit=abc")
+        code, out = rig.call("GET", "/api/messages?limit=abc", user=True)
         self.assertEqual(code, 400)
         self.assertIn("bad request: ValueError", out["error"])
         self.assertIn("peerlinkd.py:", out["error"])

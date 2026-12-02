@@ -8,6 +8,7 @@ import threading
 import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "peerlink_mcp.py")
@@ -45,7 +46,11 @@ class FakeDaemon:
                 if self.path == "/api/config":
                     return self.reply({"max_message_chars": 50, "token": "secret"})
                 if self.path.startswith("/api/messages"):
-                    return self.reply({"messages": outer.messages})
+                    # Like the real daemon: a key caller reads one session's own mail, never the whole log.
+                    sid = parse_qs(urlparse(self.path).query).get("session", [""])[0]
+                    if not sid:
+                        return self.reply({"error": "the message log is read only in the web UI"}, 403)
+                    return self.reply({"messages": [m for m in outer.messages if sid in (m["from"], m["to"])]})
                 self.reply({"error": "nope"}, 404)
 
             def do_POST(self):
