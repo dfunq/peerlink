@@ -2043,11 +2043,21 @@ def waits_for_named(m):
 
 def session_gone(sid):
     """An agent ended or stopped checking in: what it was handed but never acked goes back in its queue, which
-    waits an hour for the next agent in its folder (adopt() hands it over)."""
-    sessions.pop(sid, None)
+    waits an hour for the next agent in its folder (adopt() hands it over). A named agent's waits under its name, for
+    as long as mail to it does."""
+    rec = sessions.pop(sid, None) or {}
     unacked = [m for m, _ in handed.pop(sid, {}).values()]
     box = inboxes.setdefault(sid, [])
     box.extend(m for m in unacked if m not in box)
+    own = named_agent(rec.get("declared")) if box and rec.get("declared") else None
+    if own:
+        held = inboxes.setdefault(f"agent:{own['name']}", [])
+        for m in box:
+            m["to"] = f"agent:{own['name']}"
+            append_log({"id": m["id"], "to": m["to"]})
+            if m not in held:
+                held.append(m)
+        box.clear()
     if not box:
         inboxes.pop(sid)
 
@@ -3018,7 +3028,9 @@ def approval_channel(rec):
     """The Discord channel to ask your approval in for an agent: one its folder is in, else its space lead's, else
     the parent space lead's. '' when none of them has one, and the request waits under Approvals only."""
     space = space_of(rec)[0]
-    for cwd, name in ((rec.get("cwd", ""), display_name(rec)), (space_lead(space)[0], ""), (space_lead(space_parent(space))[0] if space_parent(space) else "", "")):
+    # A named lead is found by its name: a channel's entry for one names it.
+    lead = lambda s: (space_lead(s)[0], (named_lead(s) or {}).get("name") or "") if s else ("", "")
+    for cwd, name in ((rec.get("cwd", ""), display_name(rec)), lead(space), lead(space_parent(space))):
         chans = [r for r in routes_for(cwd, name) if r["channel_id"] != "dm"] if cwd else []
         if chans:
             return chans[0]["channel_id"]
@@ -3905,17 +3917,20 @@ def lead_target(sender_rec, word, spaces):
     if not folder:
         return None, f"the {space} space has no lead: message one of its agents by name (list_peers), or ask your user to pick a lead in the web UI"
     agent = lead_rec(space)
-    if agent and space_of(agent)[0] == space:
-        return agent, None
     own = named_lead(space)
+    # A named lead leads by its name, from whichever space it sits in: the running one gets it now.
+    if agent and (own or space_of(agent)[0] == space):
+        return agent, None
     if own:
         return held_for(own["name"]), None
     return {"id": f"folder:{folder}", "cwd": folder, "name": folder_name(folder)}, None
 
 
 def held_for(name):
-    """Where a message to a named agent that isn't running waits: under its name, for as long as it has a file."""
-    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name}
+    """Where a message to a named agent that isn't running waits: under its name, for as long as it has a file. It
+    carries the agent's id, so space_of() puts it in the space you set for it in the web UI."""
+    aid = next((a["id"] for a in agents.values() if a.get("declared") == name), "")
+    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name, **({"agent": aid} if aid else {})}
 
 
 def send(body):
@@ -4075,10 +4090,12 @@ def send(body):
             target, err = resolve(to, spaces, sender_rec)
         own = named_agent(to) if target is None and err is None and sender_rec and to else None
         if own:
-            if (clean_space(own["space"]) or DEFAULT_SPACE) in spaces or clean_space(own["leads"]) in spaces:
-                target = held_for(own["name"])
+            held = held_for(own["name"])
+            led = clean_space(own["leads"])
+            if space_of(held)[0] in spaces or (led in spaces and (named_lead(led) or {}).get("name") == own["name"]):
+                target = held
             else:
-                err = f"{own['name']} is in the '{clean_space(own['space']) or DEFAULT_SPACE}' space, which you can't reach"
+                err = f"{own['name']} is in the '{space_of(held)[0]}' space, which you can't reach"
         if err:
             return 409, {"error": err}
 
@@ -4111,7 +4128,7 @@ def send(body):
             "from_cwd": sender_rec.get("cwd", "") if sender_rec else "",
             "to_cwd": target.get("cwd", ""),
             "from_space": space_of(sender_rec)[0] if sender_rec else (clean_space(body.get("space")) or ""),
-            "to_space": clean_space((named_agent(target.get("declared")) or {}).get("space")) or space_of(target)[0],
+            "to_space": space_of(target)[0],
             "text": text[:20000],
             "expects_reply": (bool(body.get("expects_reply")) or kind == "task") and not last_word,
             "reply_to": body.get("reply_to") or None,
@@ -4585,9 +4602,13 @@ def declare(rec, b):
         return "", f"there is no agent called {name}: peerlink agent new {name} makes one"
     pid, old = b.get("pid"), b.get("succeeds")
     for r in sessions.values():
-        if r["id"] in (rec["id"], old) or r.get("declared") != name:
+        if r["id"] == rec["id"] or r.get("declared") != name:
             continue
-        if pid_alive(r.get("pid")) and str(r.get("pid") or "") != str(pid or "") and (is_live(r) or r.get("pid")):
+        # The pid is the caller's word, so it never lets one session take a name another still runs as: only the
+        # session this one continues (a /clear or resume in the same process) hands it on.
+        same = r["id"] == old and pid and str(r.get("pid") or "") == str(pid)
+        running = pid_alive(r["pid"]) if r.get("pid") else is_live(r)  # a process that ended has let go of it
+        if running and not same:
             return "", f"{name} is already running (pid {r.get('pid') or '?'}): this session is a guest"
         r.pop("declared", None)  # it's gone, and this one is the agent now
     rec["declared"] = rec["name"] = name
@@ -6043,9 +6064,11 @@ def launch_opts(sp):
 def launch_args(sp):
     """The flags a spawn asked for, after any of your own alias's: Claude Code takes the last one given. An agent
     resumed after a reboot gets --resume and its session id, nothing else: it starts as your own claude would."""
+    own = named_agent(sp.get("declares")) if sp.get("declares") else None
+    memory = ["--settings", json.dumps({"autoMemoryDirectory": own["memory"]})] if own and own.get("memory") else []
     if sp.get("resume"):
-        return ["--resume", sp["resume"]]
-    return [a for k in ("model", "effort") if sp.get(k) for a in (f"--{k}", sp[k])]
+        return ["--resume", sp["resume"], *memory]
+    return [a for k in ("model", "effort") if sp.get(k) for a in (f"--{k}", sp[k])] + memory
 
 
 def declared_argv(sp, argv):
@@ -6397,8 +6420,10 @@ def launch(sp):
         if sys.platform == "darwin":
             quote = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
             # Terminal runs your shell, so an alias of yours named claude applies by itself.
-            shell = declared_argv(sp, claude_argv(claude, launch_args(sp)))
-            run = quote(shell[-1]) if shell[0] != claude and not sp.get("declares") else " & \" \" & ".join(f"quoted form of {quote(a)}" for a in shell)
+            inner = claude_argv(claude, launch_args(sp))
+            # An alias of yours: type the command line your shell would run, after the agent's name.
+            env_word = shlex.quote(f"PEERLINK_AGENT={sp.get('declares') or ''}")
+            run = quote(f"export {env_word} && {inner[-1]}") if inner[0] != claude else " & \" \" & ".join(f"quoted form of {quote(a)}" for a in declared_argv(sp, inner))
             script = f'tell application "Terminal" to do script "cd " & quoted form of {quote(sp["dir"])} & " && " & {run}'
             subprocess.run(["osascript", "-e", script], check=True, timeout=15, capture_output=True)
             return "in a new Terminal window", ""
@@ -6433,7 +6458,7 @@ def running_view(rec):
     """A session as the running list keeps it. Called with the lock held."""
     return {"id": rec["id"], "agent": rec.get("agent", ""), "name": display_name(rec), "cwd": rec.get("cwd", ""),
             "terminal": rec.get("terminal", ""), "space": space_of(rec)[0], "last_seen": rec.get("last_seen", 0),
-            "plugin": rec.get("plugin", ""), "terminate": rec.get("terminate")}
+            "plugin": rec.get("plugin", ""), "terminate": rec.get("terminate"), "declared": rec.get("declared", "")}
 
 
 def session_left(sid, reason):
@@ -6592,7 +6617,10 @@ def resume_in_terminal(a):
             or (fg and fg != int(info.get("pid") or 0)) or (owner and a.get("agent") and owner != a["agent"]):
         return "", "its herdr terminal isn't a free shell of its own in its folder"
     env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "HC_SCOPE")}
-    r = subprocess.run([hc, "send", addr, f"claude --resume {a['sid']}"], timeout=20, capture_output=True, text=True, env=env)
+    name = resumed_name(a)
+    # The shell herdr brought back never had the agent's name: the line typed there gives it.
+    say = (f"$env:PEERLINK_AGENT={ps_quote(name)}; " if IS_WINDOWS else f"export {shlex.quote('PEERLINK_AGENT=' + name)} && ") if name else ""
+    r = subprocess.run([hc, "send", addr, f"{say}claude --resume {a['sid']}"], timeout=20, capture_output=True, text=True, env=env)
     if r.returncode != 0:
         return "", (r.stderr or r.stdout).strip()[:300] or f"hc exited with {r.returncode}"
     return f"in its herdr terminal {addr}", ""
@@ -6606,8 +6634,14 @@ def resume_one(a):
     if how:
         return how, ""
     sp = {"id": "resume-" + a["sid"][:8], "dir": a["cwd"], "name": a.get("name") or "", "space": a.get("space") or "",
-          "requester": {"name": "peerlink", "cwd": a["cwd"]}, "resume": a["sid"]}
+          "requester": {"name": "peerlink", "cwd": a["cwd"]}, "resume": a["sid"], "declares": resumed_name(a)}
     return launch(sp)
+
+
+def resumed_name(a):
+    """The named agent a resumed session was, while it still has a file; '' for a guest."""
+    own = named_agent(a.get("declared"))
+    return own["name"] if own else ""
 
 
 def resume_all(ask, gap_s=2):
