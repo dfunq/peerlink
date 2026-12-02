@@ -179,12 +179,12 @@ class DecideInTerminalTest(unittest.TestCase):
         self.assertEqual(code, 200, out)
         self.assertIn("/peerlink approve", out["note"])
         rid = out["rule"]["id"]
-        code, listed = rig.call("GET", "/api/decide")
+        code, listed = a.mine("/api/decide")  # what /peerlink approvals lists in its terminal: what it asked for
         self.assertEqual((code, [i["id"] for i in listed["items"]]), (200, [rid]))
         return a, rid
 
     def status(self, rig, rid):
-        _, out = rig.call("GET", "/api/rules")
+        _, out = rig.agents[0].mine("/api/rules")
         return next(r["status"] for r in out["rules"] if r["id"] == rid)
 
     def test_a_yes_on_screen_approves_it(self):
@@ -228,8 +228,9 @@ class DecideInTerminalTest(unittest.TestCase):
         return a, sp["id"], c["schedule"]["id"]
 
     def statuses(self, rig, sid, cid):
-        _, sps = rig.call("GET", "/api/spawns")
-        _, cs = rig.call("GET", "/api/schedules")
+        a = rig.agents[0]  # the agent that asked: its own share
+        _, sps = a.mine("/api/spawns")
+        _, cs = a.mine("/api/schedules")
         return (next(x["status"] for x in sps["spawns"] if x["id"] == sid), next(x["status"] for x in cs["schedules"] if x["id"] == cid))
 
     def test_an_agent_cannot_approve_its_own_start_or_schedule_without_your_yes_on_screen(self):
@@ -290,7 +291,7 @@ class DecideInTerminalTest(unittest.TestCase):
         rig = self.rig("no")
         a, sid, cid = self.own_requests(rig)
         _, rule = a.call("POST", "/api/rules", {"text": "Always rebase before merging."})
-        _, listed = rig.call("GET", "/api/decide")
+        _, listed = a.mine("/api/decide")
         items = {i["id"]: i for i in listed["items"]}
         q = peerlinkd.approval_question("Approve", items[sid])
         self.assertIn("The request's own words:", q)

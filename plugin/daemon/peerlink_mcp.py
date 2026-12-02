@@ -182,7 +182,8 @@ class Daemon:
         code, out = self.call("GET", "/api/config")
         if code == 200:
             self.limit = int(out.get("max_message_chars") or 0)
-        code, out = self.call("GET", "/api/inbox")
+        # The whole inbox is your browser's: a key caller asks for its own session's share, which carries your name.
+        code, out = self.call("GET", f"/api/inbox?session={quote(self.id)}")
         if code == 200 and out.get("user"):
             self.user_names.add(str(out["user"]).strip().lower())
 

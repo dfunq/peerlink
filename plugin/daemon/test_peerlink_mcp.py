@@ -41,7 +41,11 @@ class FakeDaemon:
             def do_GET(self):
                 if self.path.startswith("/api/peers"):
                     return self.reply({"space": outer.space, "peers": [{"id": "p1", "name": "billing", "cwd": "/r/b", "busy": False, "token": "x"}]})
-                if self.path == "/api/inbox":
+                if self.path.startswith("/api/inbox"):
+                    # Like the real daemon: a key caller gets only its own session's share, never the whole inbox.
+                    sid = parse_qs(urlparse(self.path).query).get("session", [""])[0]
+                    if sid not in [b.get("id") for p, b in outer.posted if p == "/api/sessions"]:
+                        return self.reply({"error": "read only in the web UI"}, 403)
                     return self.reply({"items": [], "user": "Alex"})
                 if self.path == "/api/config":
                     return self.reply({"max_message_chars": 50, "token": "secret"})

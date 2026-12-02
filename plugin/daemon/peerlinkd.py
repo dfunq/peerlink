@@ -3730,11 +3730,14 @@ def user_send(sender_rec, word, text, kind, parent_task, expects_reply, hops, op
     return 200, out
 
 
-def inbox_items():
-    """Everything waiting on you: tasks you own, questions agents wait on, new feedback; the longest waiting first."""
+def inbox_items(sid=None):
+    """Everything waiting on you: tasks you own, questions agents wait on, new feedback; the longest waiting first.
+    With `sid`, only what that session is waiting on you for: what it asked, requested or reported. Peerlink's own
+    asks (resuming after a restart) and what came from a chat are no session's."""
     now = time.time()
     with lock:
-        out = [{"kind": "task", "id": t["id"], "who": t["requester"].get("name", ""), "since": t["created"], "title": t["title"], "text": t["text"]}
+        out = [{"kind": "task", "id": t["id"], "who": t["requester"].get("name", ""), "since": t["created"], "title": t["title"], "text": t["text"],
+                "by": t["requester"].get("id", "")}
                for t in tasks.values() if t.get("user") and t["status"] in TASK_OPEN]
         recent = [m for m in messages if now - m["ts"] < 3 * 86400]
         replied = {m.get("reply_to") for m in recent if m.get("reply_to")}
@@ -3755,26 +3758,31 @@ def inbox_items():
                 continue
             questions.append(m)
         for m in reversed(questions):
-            out.append({"kind": "question", "id": m["id"], "who": m["from_name"], "since": m["ts"], "title": task_title_of(m["text"])[:120], "text": m["text"]})
+            out.append({"kind": "question", "id": m["id"], "who": m["from_name"], "since": m["ts"], "title": task_title_of(m["text"])[:120], "text": m["text"],
+                        "by": m.get("from", "")})
         out += [{"kind": "feedback", "id": f["id"], "who": f.get("from_name") or "an agent", "since": f["ts"], "title": task_title_of(f["text"])[:120],
-                 "text": f["text"], "type": f.get("type", "bug")} for f in feedback.values() if f.get("status") == "new"]
+                 "text": f["text"], "type": f.get("type", "bug"), "by": f.get("from", "")} for f in feedback.values() if f.get("status") == "new"]
         out += [{"kind": "approval", "id": x["id"], "who": x["requester"].get("name", ""), "since": x["created"],
-                 "title": f"Start an agent in {tilde_path(x['dir'])}", "text": f"{x['purpose']}\n\nSpace: {x['space']}\nFirst prompt: {x['prompt']}"}
+                 "title": f"Start an agent in {tilde_path(x['dir'])}", "text": f"{x['purpose']}\n\nSpace: {x['space']}\nFirst prompt: {x['prompt']}",
+                 "by": x["requester"].get("id", "")}
                 for x in spawns.values() if x["status"] == "pending"]
         out += [{"kind": "approval", "id": c["id"], "who": c["requester"].get("name", ""), "since": c["created"],
                  "title": f"Schedule for {tilde_path(c['folder'])}: {when_text(c)}",
-                 "text": f"{c['prompt']}\n\nApproving it: {start_note(c)}."}
+                 "text": f"{c['prompt']}\n\nApproving it: {start_note(c)}.", "by": c["requester"].get("id", "")}
                 for c in schedules.values() if c["status"] == "pending"]
         out += [{"kind": "approval", "id": r["id"], "who": r["requester"].get("name", ""), "since": r["created"],
                  "title": f"Standing rule for {'every space' if r['space'] == '*' else r['space']}",
-                 "text": f"{r['text']}\n\nApproving it: every agent in {'every space' if r['space'] == '*' else r['space'] + ' and the spaces inside it'} gets it in its instructions, and keeps it after a context clear."}
+                 "text": f"{r['text']}\n\nApproving it: every agent in {'every space' if r['space'] == '*' else r['space'] + ' and the spaces inside it'} gets it in its instructions, and keeps it after a context clear.",
+                 "by": r["requester"].get("id", "")}
                 for r in rules.values() if r["status"] == "pending"]
         if resume_ask.get("status") == "pending":
             n = len(resume_ask["agents"])
             out.append({"kind": "approval", "id": resume_ask["id"], "who": "peerlink", "since": resume_ask["created"],
-                        "title": f"Resume {n} agent{'s' if n != 1 else ''} after the restart", "text": ask_view(resume_ask)})
+                        "title": f"Resume {n} agent{'s' if n != 1 else ''} after the restart", "text": ask_view(resume_ask), "by": ""})
     order = {"approval": 0, "task": 1, "question": 2, "feedback": 3}
-    return sorted(out, key=lambda x: (order[x["kind"]], x["since"]))
+    # "by" (the asking session's id) only picks a session's share: the page and the chats show "who", by name, as before.
+    mine = [{k: v for k, v in i.items() if k != "by"} for i in out if sid is None or (sid and i["by"] == sid)]
+    return sorted(mine, key=lambda x: (order[x["kind"]], x["since"]))
 
 
 def approval_question(verb, item, words=300):
@@ -4272,8 +4280,10 @@ def report_issue(body):
             "status": "new",
             "note": "",
             "ts": issue_ts(body.get("ts")),
-            "from": body.get("from", ""),
-            "from_name": body.get("from_name") or (display_name(sender) if sender else ""),
+            # Who reported it is the session the daemon knows by that id, by the name it goes by here: a body's
+            # from_name is ignored, and an id that is no session here is kept only as written, with no name.
+            "from": str(body.get("from") or "")[:100],
+            "from_name": display_name(sender) if sender else "",
             "space": space_of(sender)[0] if sender else body.get("space", ""),
             "daemon": VERSION,
             "plugin": body.get("plugin", ""),
@@ -4292,8 +4302,10 @@ def report_issue(body):
             msg = {
                 "id": f"m{next_msg[0]}",
                 "ts": time.time(),
-                "from": issue["from"],
-                "from_name": issue["from_name"] or "peerlink",
+                # peerlink passes the report on: from the session that wrote it when it is one, else from peerlink,
+                # never from an address the caller made up ("user", "discord:1").
+                "from": sender["id"] if sender else "peerlink",
+                "from_name": issue["from_name"] if sender else "peerlink",
                 "from_host": HOSTNAME,
                 "to": agent["id"],
                 "to_name": display_name(agent),
@@ -4567,19 +4579,51 @@ def reserved_id(sid):
 CHAT_SUFFIX = re.compile(r"\bon (discord|telegram|slack|teams|agents)\b", re.I)
 
 
+# Characters that draw nothing, beyond the format (Cf) ones: zero-width and bidi controls are Cf already; these are
+# fillers and joiners in other categories that a name could hide behind ("alex" plus one of them still reads "alex").
+INVISIBLE = set("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180e\u180f\u2800\u3164\uffa0")
+
+
+def invisible(c):
+    """Whether `c` draws nothing: a format character (zero-width, bidi control, soft hyphen, BOM...), a filler or a
+    variation selector."""
+    return (unicodedata.category(c) == "Cf" or c in INVISIBLE or "\ufe00" <= c <= "\ufe0f"
+            or "\U000e0100" <= c <= "\U000e01ef")
+
+
+def drop_invisible(name):
+    """`name` without the characters that draw nothing: what a reader sees of it."""
+    return "".join(c for c in str(name or "") if not invisible(c))
+
+
+# Common Cyrillic and Greek letters drawn like Latin ones, so "аlex" in Cyrillic compares as "alex". Not the whole
+# Unicode confusables table: enough for a name to be checked the way it reads.
+LOOKALIKES = str.maketrans("аеорсухіјѕԁԛԝһӏαοѵνιкκρτυχεɡɑı", "aeopcyxijsdqwhlaovvikkptuxegai")
+
+
+def name_key(name):
+    """`name` as it reads, for comparing it with names it must not pass for: compatibility forms folded (NFKC, so a
+    full-width "＠" is "@"), invisible characters dropped, lookalike letters read as Latin, case and runs of spaces
+    ignored."""
+    n = unicodedata.normalize("NFKC", drop_invisible(name))
+    return " ".join(drop_invisible(n).casefold().translate(LOOKALIKES).split())
+
+
 def name_poses(name):
     """Why `name` would make an agent's messages read as someone else's: your user by any of its names, your words
     from the web UI ("(web UI)") or a chat ("alex on Telegram"), an address (":", "@", "#") or a line break that
-    could start a fake header. '' when it doesn't. No agent ever goes by such a name, whoever sets it."""
+    could start a fake header. '' when it doesn't. No agent ever goes by such a name, whoever sets it. The name is
+    read as it looks (name_key): invisible characters, compatibility forms and lookalike letters don't hide it."""
     n = str(name or "")
-    low = " ".join(n.split()).lower()
-    if any(ord(c) < 32 or ord(c) == 127 or c in "  " for c in n):
+    low = name_key(n)
+    if any(ord(c) < 32 or ord(c) == 127 or c in "\u2028\u2029" for c in n):
         return "a name is one line"
+    shown = drop_invisible(n).strip()
     if low in USER_ALIASES:
-        return f"'{n.strip()}' is your user's name"
-    if "(web ui)" in low or CHAT_SUFFIX.search(low):
-        return f"'{n.strip()}' reads as your user's words from the web UI or a chat"
-    if any(c in n for c in ":@#"):
+        return f"'{shown}' is your user's name"
+    if "(webui)" in low.replace(" ", "") or CHAT_SUFFIX.search(low):
+        return f"'{shown}' reads as your user's words from the web UI or a chat"
+    if any(c in low for c in ":@#"):
         return "a name has no ':', '@' or '#'"
     return ""
 
@@ -4587,9 +4631,11 @@ def name_poses(name):
 def name_refused(name):
     """Why an agent can't take `name` when one is chosen for it (a rename, a nickname, a spawn's name): name_poses, or
     a word peerlink routes by (peerlink, space, lead, everyone, a chat's name...). '' when it can."""
-    low = " ".join(str(name or "").split()).lower()
+    low = name_key(name)
     if not low:
         return "a name can't be empty"
+    if drop_invisible(name) != str(name):
+        return "a name has no invisible characters (zero-width, bidi controls, fillers)"
     if name_poses(name):
         return name_poses(name)
     return f"'{low}' is a word peerlink routes by" if low in NOT_SESSION_WORDS or low in agentfiles.RESERVED else ""
@@ -4597,10 +4643,15 @@ def name_refused(name):
 
 def safe_name(name):
     """`name` as an agent may go by it: one that would pass for someone else (name_poses) is made plainly an agent's.
-    A folder's name is taken as given otherwise, even a word peerlink routes by: its header says it's an agent."""
+    A folder's name is taken as given otherwise, even a word peerlink routes by: its header says it's an agent.
+    Characters that draw nothing are dropped first, so no reader sees one name and gets another."""
+    shown = drop_invisible(name)
+    if str(name or "").strip() and not shown.strip():
+        return "agent"  # nothing but invisible characters
+    name = shown
     if not name_poses(name):
         return name
-    plain = re.sub(r"[^A-Za-z0-9_.-]+", "-", " ".join(str(name).split()))[:34].strip("-.")
+    plain = re.sub(r"[^A-Za-z0-9_.-]+", "-", " ".join(unicodedata.normalize("NFKC", name).split()))[:34].strip("-.")
     return f"{plain}-agent" if plain else "agent"
 
 
@@ -4619,6 +4670,28 @@ def mail_readable(sid, secret):
 # One answer for every refused read, so a caller can't tell an id that exists from one that doesn't.
 NOT_YOUR_MAIL = {"error": "no session here with that id and secret: a session reads only its own mail, with its own "
                           "secret; the whole log is read in the web UI, in your browser"}
+
+
+NOT_YOUR_INBOX = {"error": "what waits on your user is read only in the web UI, in their browser; a session gets what it "
+                           "asked of them with GET /api/inbox?session=<its id> and its own secret"}
+
+
+# What waits on your user (approvals, its tasks, rules, feedback) is read whole only in the browser; a key caller gets
+# its own session's share. One answer for every refused read, as for mail.
+NOT_YOUR_SHARE = {"error": "what waits on your user is read whole only in the web UI, in their browser; a session reads "
+                           "its own share with ?session=<its id> (or by=) and its own secret"}
+
+
+def asked_by(sid, x):
+    """Whether session `sid` asked for this request, task or rule."""
+    return bool(sid) and (x.get("requester") or {}).get("id") == sid
+
+
+def session_tasks(sid):
+    """The tasks session `sid` asked for or owns, newest first. Called with the lock held."""
+    rec = sessions.get(sid)
+    return [t for t in sorted(tasks.values(), key=lambda t: -t["created"])
+            if asked_by(sid, t) or t.get("owner_id") == sid or (rec and owns_task(rec, t))]
 
 
 def session_mail(sid, limit):
@@ -4811,9 +4884,46 @@ def split_warning(aid, holder, rec):
            "text": text, "expects_reply": False, "reply_to": None, "hops": 0, "status": "delivered", "v": 2}
     next_msg[0] += 1
     record(msg)
-    lead = lead_rec(space_of(holder)[0])
-    if lead and lead.get("id") not in (holder["id"], rec["id"]):
-        task_message(None, lead.get("cwd", ""), text, prefer=lead)
+    channel = approval_channel(holder)
+    if channel and chat_token(chatlink.platform(channel)):
+        # Off the lock: a chat can be slow to answer, or still connecting just after the daemon starts.
+        threading.Thread(target=post_split, args=(channel, aid, holder, rec, text), name="split-warning", daemon=True).start()
+    else:
+        tell_split(aid, holder, rec, text, posted=False)
+
+
+def post_split(channel, aid, holder, rec, text, wait_s=90):
+    """Post a split warning to your chat, then tell the agents. Called without the lock."""
+    posted = False
+    for _ in range(wait_s):
+        if chat_ready(channel):
+            break
+        time.sleep(1)
+    try:
+        if chat_ready(channel):
+            chat_post(channel, f"⚠️ {text}")
+            posted = True
+        else:
+            log("agent split: the chat isn't connected, so nothing was posted")
+    except Exception as err:  # whatever went wrong, the agents must still be told
+        log("agent split: post failed:", err)
+    with lock:
+        tell_split(aid, holder, rec, text, posted)
+
+
+def tell_split(aid, holder, rec, text, posted):
+    """The agents' part of a split warning: the space's lead hears of it, unless it's one of the two. When no chat took
+    it, that lead is to tell you in its terminal, else the session that just came up is. Called with the lock held."""
+    # Each as it is now: one may have had a /clear while the chat was connecting. Until it has an agent of its own,
+    # the session that came up may still carry the other one's.
+    now = rec if rec.get("agent") == aid else agent_session(rec.get("agent")) or rec
+    two = [r["id"] for r in (holder, rec, now, agent_session(aid)) if r]
+    to = lead_rec(space_of(holder)[0])
+    if not to or to.get("id") in two:
+        to = None if posted else now
+    if to:
+        ask = "" if posted else "\n\nNo chat message of this reached your user: tell them in your reply here."
+        task_message(None, to.get("cwd", ""), text + ask, prefer=to)
 
 
 def holds_name(r):
@@ -8729,6 +8839,14 @@ class Handler(BaseHTTPRequestHandler):
         given = self.headers.get("X-Peerlink-Key", "")
         return bool(given) and hmac.compare_digest(given, key[0])
 
+    def own_share(self, q):
+        """The session whose own share a key caller reads: ?session=<id> (or by=<id>), shown with that session's
+        secret when it has one (X-Peerlink-Secret, or secret= in the query). None when it may read none."""
+        sid = (q.get("session") or q.get("by") or [""])[0]
+        given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
+        with lock:
+            return sid if mail_readable(sid, given) else None
+
     def remote_ok(self):
         token = config.get("token", "")
         return bool(token) and hmac.compare_digest(self.headers.get("X-Peerlink-Token", ""), token)
@@ -8823,6 +8941,9 @@ class Handler(BaseHTTPRequestHandler):
                                          or rest == ["messages"] and "session" not in q)
         if reads_log and (not browser or self.key_ok()):
             return self.reply(403, {"error": "the message log is read only in the web UI, in your browser; a session reads its own mail with GET /api/messages?session=<its id> and its secret"})
+        # So is what waits on you: your tasks, the questions agents wait on, approvals and feedback.
+        if method == "GET" and rest == ["inbox"] and "session" not in q and (not browser or self.key_ok()):
+            return self.reply(403, NOT_YOUR_INBOX)
         if rest == ["snapshot"] and method == "GET":
             return self.reply(200, snapshot())
         if rest == ["stream"] and method == "GET":
@@ -9175,8 +9296,13 @@ class Handler(BaseHTTPRequestHandler):
             code, out = request_spawn(self.body())
             return self.reply(code, out)
         if rest == ["schedules"] and method == "GET":
+            # Every schedule is yours to see, in the browser; a key caller sees the ones its own session asked for.
+            sid = None if browser and not self.key_ok() else self.own_share(q)
+            if sid is None and not (browser and not self.key_ok()):
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                return self.reply(200, {"schedules": [sched_view(c) for c in sorted(schedules.values(), key=lambda c: -c["created"])]})
+                return self.reply(200, {"schedules": [sched_view(c) for c in sorted(schedules.values(), key=lambda c: -c["created"])
+                                                      if sid is None or asked_by(sid, c)]})
         if rest == ["schedules"] and method == "POST":
             b = self.body()
             if browser and not self.key_ok():
@@ -9210,8 +9336,12 @@ class Handler(BaseHTTPRequestHandler):
                 code, out = cancel_schedule(rest[1], by)
             return self.reply(code, out)
         if rest == ["spawns"] and method == "GET":
+            # Every start is yours to see, in the browser; a key caller sees the ones its own session asked for.
+            sid = None if browser and not self.key_ok() else self.own_share(q)
+            if sid is None and not (browser and not self.key_ok()):
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                return self.reply(200, {"spawns": sorted(spawns.values(), key=lambda x: -x["created"])})
+                return self.reply(200, {"spawns": [x for x in sorted(spawns.values(), key=lambda x: -x["created"]) if sid is None or asked_by(sid, x)]})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "ack" and method == "POST":
             b = self.body()
             with lock:
@@ -9297,7 +9427,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = web_send(self.body())
             return self.reply(code, out)
         if rest == ["inbox"] and method == "GET":
-            return self.reply(200, {"items": inbox_items(), "user": USER_NAME})
+            # What waits on you is yours, in the browser (checked above): a caller with the key gets only what its own
+            # session asked of you, with that session's secret, and the same answer for every refused read.
+            if "session" not in q:
+                return self.reply(200, {"items": inbox_items(), "user": USER_NAME})
+            sid = self.own_share(q)
+            if sid is None:
+                return self.reply(403, NOT_YOUR_INBOX)
+            return self.reply(200, {"items": inbox_items(sid), "user": USER_NAME})
         if rest == ["inbox"] and method == "POST":
             # Only you, in the browser: an agent holding the key must not close your tasks or answer for you.
             if not browser:
@@ -9305,8 +9442,17 @@ class Handler(BaseHTTPRequestHandler):
             code, out = inbox_act(self.body())
             return self.reply(code, out)
         if rest == ["decide"] and method == "GET":
-            # What waits for your yes (starts, schedules, rules, resuming after a reboot), for /peerlink approvals.
-            return self.reply(200, {"items": [i for i in inbox_items() if i["kind"] == "approval"]})
+            # What waits for your yes (starts, schedules, rules, resuming after a reboot): all of it in your browser. A key
+            # caller (/peerlink approvals in an agent's terminal) gets what its own session asked for; resuming is no one's.
+            items = [i for i in inbox_items() if i["kind"] == "approval"]
+            if not (browser and not self.key_ok()):
+                sid = self.own_share(q)
+                if sid is None:
+                    return self.reply(403, NOT_YOUR_SHARE)
+                with lock:
+                    mine = {x["id"] for kind in (spawns, schedules, rules) for x in kind.values() if asked_by(sid, x)}
+                items = [i for i in items if i["id"] in mine]
+            return self.reply(200, {"items": items})
         if rest == ["decide"] and method == "POST":
             # /peerlink approve|deny <id> in your terminal: a key holder never decides by itself. You're asked on screen,
             # in a dialog no agent answers, and it's decided only on your yes there.
@@ -9331,8 +9477,16 @@ class Handler(BaseHTTPRequestHandler):
             # Withdrawing one only takes authority away, so anyone may: you in the browser, or an agent that was handed it.
             return self.reply(*revoke_approval(rest[1], "web" if browser and not self.key_ok() else "key"))
         if rest == ["rules"] and method == "GET":
+            # Every rule, in your browser; a key caller gets the rules that reach its own session and the ones it asked
+            # for (the rules lead, every rule), shown with its secret.
+            web = browser and not self.key_ok()
+            sid = None if web else self.own_share(q)
+            if sid is None and not web:
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                by = sessions.get(q.get("by", [""])[0])
+                if sid is not None and sid not in sessions:  # one whose process ended: what it asked for
+                    return self.reply(200, {"rules": [rule_view(r) for r in sorted(rules.values(), key=lambda r: r["created"]) if asked_by(sid, r)], "lead": False})
+                by = sessions.get(sid if sid is not None else q.get("by", [""])[0])
                 lead = is_rules_lead(by)
                 shown = rules_for(by) + [r for r in rules.values() if r["status"] == "pending" and r["requester"].get("id") == by["id"]] if by and not lead else sorted(rules.values(), key=lambda r: r["created"])
                 return self.reply(200, {"rules": [rule_view(r) for r in shown], "lead": lead})
@@ -9359,16 +9513,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "only your user changes or removes a rule, from the web UI: ask them"})
             return self.reply(*edit_rule(rest[1], self.body()))
         if len(rest) == 2 and rest[0] == "tasks" and method == "GET":
+            # Any task, in your browser; a key caller one on its own session's tree, shown with that session's secret.
+            if browser and not self.key_ok():
+                return self.reply(*task_view(rest[1]))
+            sid = self.own_share(q)
             with lock:
-                by = sessions.get(q.get("by", [""])[0])
-            if by is None and not (browser and not self.key_ok()):
-                return self.reply(403, {"error": "unknown agent; register again"})
+                by = sessions.get(sid) if sid is not None else None
+            if by is None:
+                return self.reply(403, NOT_YOUR_SHARE)
             return self.reply(*task_view(rest[1], by))
         if len(rest) == 3 and rest[0] == "tasks" and rest[2] == "note" and method == "POST":
             return self.reply(*task_note(rest[1], self.body()))
         if rest == ["tasks"] and method == "GET":
+            # Every task, yours among them, in your browser; a key caller the ones its own session asked for or owns.
+            if browser and not self.key_ok():
+                with lock:
+                    return self.reply(200, {"tasks": sorted(tasks.values(), key=lambda t: -t["created"])[:500]})
+            sid = self.own_share(q)
+            if sid is None:
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                return self.reply(200, {"tasks": sorted(tasks.values(), key=lambda t: -t["created"])[:500]})
+                return self.reply(200, {"tasks": session_tasks(sid)[:500]})
         if len(rest) == 2 and rest[0] == "tasks" and method == "POST":
             code, out = update_task(rest[1], self.body(), web=bool(browser) and not self.key_ok())
             return self.reply(code, out)
@@ -9438,12 +9603,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.teams_api(rest[1:], method)
 
         if len(rest) == 2 and rest[0] == "issues" and method == "POST":
+            # Triage is yours, in the browser: accepting makes a task for the maintainer, so an agent holding the key
+            # must not accept, dismiss, close or note a report, not even with your cookie beside the key.
+            if not browser or self.key_ok():
+                return self.reply(403, {"error": "feedback is triaged from the web UI, in your browser"})
             code, out = update_feedback(rest[1], self.body())
             return self.reply(code, out)
         if rest == ["issues"]:
             if method == "GET":
+                # All feedback, in your browser; a key caller what its own session reported.
+                sid = None if browser and not self.key_ok() else self.own_share(q)
+                if sid is None and not (browser and not self.key_ok()):
+                    return self.reply(403, NOT_YOUR_SHARE)
                 with lock:
-                    items = sorted(feedback.values(), key=lambda i: i["ts"])[-int(q.get("limit", ["500"])[0]):]
+                    items = sorted((f for f in feedback.values() if sid is None or f.get("from") == sid), key=lambda i: i["ts"])
+                    items = items[-max(1, int(q.get("limit", ["500"])[0])):]
                 return self.reply(200, {"issues": items, "path": ISSUES_PATH})
             if method == "POST":
                 code, res = report_issue(self.body())
@@ -9807,10 +9981,20 @@ def cli_status(args):
 
 
 def cli_issues(args):
+    # All feedback is yours, in the browser; inside an agent, what that session reported (one without a secret).
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        sys.exit("Feedback is read in the web UI, on its Feedback page: run `peerlink web`. Inside an agent, this lists what that session reported.")
     ensure_running()
-    res = local_call("GET", "/api/issues")
+    try:
+        res = local_call("GET", f"/api/issues?session={quote(sid)}")
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+        sys.exit("What this session reported is behind its secret, which only its plugin holds: use /peerlink issues, "
+                 "or the web UI's Feedback page (run `peerlink web`).")
     if not res["issues"]:
-        print(f"No issues reported. ({res['path']})")
+        print("This session reported no issues. Every agent's reports are on the web UI's Feedback page.")
     for i in res["issues"][-20:]:
         print(f"{i['id']:<5} {time.strftime('%m-%d %H:%M', time.localtime(i['ts']))}  {i.get('type', 'bug'):<4} {i.get('status', 'new'):<9} {i['from_name'] or '?'} ({i['space'] or '?'})  {i['text'][:100]}")
     return 0
@@ -10030,7 +10214,7 @@ def cli_agents(args):
 COMMANDS = {
     "web": (cli_web, "open the web UI: you're asked on screen, then your browser opens signed in"),
     "status": (cli_status, "daemon version, agents, queued messages"),
-    "issues": (cli_issues, "the last 20 problems agents reported with peerlink"),
+    "issues": (cli_issues, "inside an agent, the problems it reported with peerlink (all of them: the web UI)"),
     "peers": (cli_peers, "list live agents"),
     "messages": (cli_messages, "inside an agent, the last 20 messages of its session"),
     "mute": (lambda a: cli_session_flag(a, "muted", True), "mute an agent by name"),
