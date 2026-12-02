@@ -31,7 +31,7 @@ class FakeDiscord:
         return [b for m, p, b in self.calls if m == "POST" and p == f"/channels/{channel}/messages"]
 
 
-class InboxSettingTest(unittest.TestCase):
+class WhereThingsForYouGoTest(unittest.TestCase):
     def setUp(self):
         peerlinkd.load_config(save=False)
         peerlinkd.load_discord()
