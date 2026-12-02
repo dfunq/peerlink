@@ -255,8 +255,9 @@ class Daemon:
             raise Refused("this endpoint can't message a space or its lead: name the peer, as list_peers shows it")
         if word in self.user_names:
             raise Refused("this endpoint can't message the user: name a peer")
-        if word == "discord" or word.startswith("discord#"):
-            raise Refused("this endpoint can't post to Discord: name a peer")
+        # The same words the daemon's chat_target reads as a chat.
+        if word.partition("#")[0] in ("discord", "telegram", "slack", "teams", "agents"):
+            raise Refused("this endpoint can't post to Discord or another chat: name a peer")
         if self.limit and len(text) > self.limit:
             raise Refused(f"message is {len(text)} characters, over the {self.limit} limit: shorten it")
         if reply_to:

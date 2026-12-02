@@ -1,6 +1,5 @@
 """Install herdr mods: copies your mods folder into herdr-app and your home, never sign-ins or secrets, backs up
 what it replaces outside herdr-app's mods, leaves peerlink's own panel alone, and works only from your browser."""
-import json
 import os
 import sys
 import tempfile

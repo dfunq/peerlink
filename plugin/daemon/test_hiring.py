@@ -458,7 +458,7 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(d.retire(sid, {})[0], 200)
         self.assertNotIn(["a-other", "a-w0"], d.config["agent_links"])
         self.assertTrue(os.path.isdir(wt["path"]))
-        self.assertIn(f"worktree remove", self.told("lead")[-1])
+        self.assertIn("worktree remove", self.told("lead")[-1])
         # An existing branch is checked out rather than made again; a folder in the way, or no repo, is refused up front.
         d.git(repo, "branch", "fix/other")
         other = self.hire(1, dir="", worktree={"repo": repo, "branch": "fix/other"})

@@ -42,6 +42,13 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(status, 200, out)
         return out
 
+    def channel(self):
+        """A chat channel that reaches you, where questions are posted."""
+        for fn, value in (("chat_ready", True), ("approval_channel", "77"), ("chat_post", "1001"), ("close_buttons", None)):
+            p = unittest.mock.patch.object(peerlinkd, fn, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+
     def inbox(self, name):
         return [m["text"] for m in peerlinkd.inboxes.get("s-" + name, [])]
 
@@ -88,6 +95,7 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual((peerlinkd.tasks[sub]["blocked"], peerlinkd.tasks[sub]["log"][-1]["kind"]), ("", "closed"))
 
     def test_your_answer_about_a_task_is_kept_on_it_and_sent_to_everyone_under_it(self):
+        self.channel()
         top, sub = self.tree()
         asked = self.send("lead", to="user", expects_reply=True, text=f"Merge {top}'s frontend PR today?")
         self.assertEqual(asked["about_task"], top)  # named in the text, not passed
@@ -100,6 +108,7 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(len(self.inbox("lead")), 1)  # the asker gets the answer itself, not the fan-out too
 
     def test_a_question_goes_with_its_default_when_you_dont_answer_in_time(self):
+        self.channel()
         self.assertIn("at least 10 minutes", peerlinkd.send({"from": "s-lead", "to": "user", "text": "Rebase now?", "default": "Yes", "default_after": "2m"})[1]["error"])
         self.assertIn("one of the options", peerlinkd.send({"from": "s-lead", "to": "user", "text": "Rebase now?", "options": ["Yes", "No"], "default": "Maybe"})[1]["error"])
         self.assertIn("question to your user", peerlinkd.send({"from": "s-lead", "to": "core", "text": "Rebase now?", "default": "Yes"})[1]["error"])
@@ -832,7 +841,7 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(d.offline_agents(), [])
 
 
-class FolderNameTest(unittest.TestCase):
+class FolderLastPartTest(unittest.TestCase):
     def test_a_folder_is_named_by_its_last_part_with_either_separator(self):
         peerlinkd.load_config()
         import ntpath

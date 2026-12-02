@@ -1,7 +1,6 @@
-"""The Inbox setting (inbox_enabled): on, what agents send you waits in the web UI's Inbox as before; off, it goes to
-a chat channel, or the agent is told to ask you in its own terminal, and nothing is kept where you won't look.
-Approvals still wait for you either way: never lost, never approved without you.
-Run: python3 -m unittest discover -s plugin/daemon"""
+"""There is no Inbox: what agents send you goes to a chat channel, or the agent is told to ask you in its own
+terminal, and nothing is kept where you won't look. Approvals still wait for you: never lost, never approved without
+you. Run: python3 -m unittest discover -s plugin/daemon"""
 import os
 import sys
 import tempfile
@@ -68,46 +67,17 @@ class InboxSettingTest(unittest.TestCase):
             {"channel_id": "77", "agents": [{"cwd": self.dirs["web"], "receives": True, "sends": True}]})]})
         peerlinkd.discord_bot[0] = type("Bot", (), {"reads_messages": True, "channel_name": lambda self, c: "team"})()
 
-    def off(self):
-        peerlinkd.config["inbox_enabled"] = False
-
     def send(self, frm, **body):
         return peerlinkd.send({"from": "s-" + frm, "to": "user", **body})
 
-    # The setting itself
-    def test_it_is_on_by_default_and_only_you_change_it(self):
-        self.assertIs(peerlinkd.DEFAULT_CONFIG["inbox_enabled"], True)
-        self.assertTrue(peerlinkd.inbox_on())
-        self.assertIn("inbox_enabled", peerlinkd.BROWSER_ONLY_SETTINGS)
-        self.assertEqual(peerlinkd.config_value("inbox_enabled", "off"), (False, None))
-
     def test_the_peer_prompt_says_where_a_message_to_you_goes(self):
-        on = peerlinkd.default_guidance()
-        self.assertIn("It waits in their Inbox", on)
-        self.off()
         off = peerlinkd.default_guidance()
         self.assertNotIn("Inbox", off)
         self.assertIn("ask them in your own reply in this terminal", off)
         self.assertIn("your chat channel", off)
 
-    # On: as before
-    def test_on_a_question_without_a_channel_waits_in_the_inbox(self):
-        code, out = self.send("quiet", text="Which region?", expects_reply=True)
-        self.assertEqual((code, out["status"]), (200, "waiting in their Inbox"))
-        self.assertEqual([i["id"] for i in peerlinkd.inbox_items() if i["kind"] == "question"], [out["id"]])
-        code, out = self.send("quiet", text="Log in to the registry", kind="task")
-        self.assertEqual(code, 200)
-        self.assertTrue(peerlinkd.tasks[out["task"]]["user"])
-
-    def test_on_a_plain_message_from_an_agent_without_its_own_channel_is_kept_not_posted(self):
-        self.chat()
-        code, out = self.send("quiet", text="FYI: deploy finished")
-        self.assertEqual((code, out["status"]), (200, "waiting in their Inbox"))
-        self.assertEqual(self.fake.posts("77"), [])
-
     # Off
     def test_off_without_a_channel_the_agent_is_told_to_ask_in_its_terminal_and_nothing_is_kept(self):
-        self.off()
         for body in ({"text": "Which region?", "expects_reply": True}, {"text": "Log in to the registry", "kind": "task"},
                      {"text": "FYI: deploy finished"}):
             code, out = self.send("quiet", **body)
@@ -120,7 +90,6 @@ class InboxSettingTest(unittest.TestCase):
 
     def test_off_with_a_channel_everything_for_you_is_posted_there(self):
         self.chat()
-        self.off()
         code, out = self.send("web", text="FYI: deploy finished")
         self.assertEqual(code, 200, out)
         code, out = self.send("web", text="Which region?", expects_reply=True)
@@ -135,7 +104,6 @@ class InboxSettingTest(unittest.TestCase):
 
     def test_off_an_agent_without_a_channel_reaches_you_on_its_space_leads(self):
         self.chat()
-        self.off()
         with unittest.mock.patch.object(peerlinkd, "approval_channel", return_value="77"):
             code, out = self.send("quiet", text="FYI: deploy finished")
         self.assertEqual(code, 200, out)
@@ -146,7 +114,6 @@ class InboxSettingTest(unittest.TestCase):
         return peerlinkd.request_spawn({"by": "s-" + frm, "dir": self.dirs["web"], "purpose": "review", "first_prompt": "Review PR 3"})
 
     def test_off_without_a_channel_a_start_waits_and_the_agent_says_how_to_answer_it(self):
-        self.off()
         code, out = self.spawn("quiet")
         self.assertEqual((code, out["status"]), (200, "pending"))
         self.assertIn(f"/peerlink approve {out['id']}", out["note"])
@@ -158,30 +125,21 @@ class InboxSettingTest(unittest.TestCase):
 
     def test_off_with_a_channel_a_start_is_asked_there_with_buttons(self):
         self.chat()
-        self.off()
         code, out = self.spawn("web")
         self.assertEqual((code, out["status"]), (200, "pending"))
         self.assertNotIn("/peerlink approve", out["note"])
         buttons = self.fake.posts("77")[0]["components"][0]["components"]
         self.assertEqual([b["custom_id"] for b in buttons], [f"ps:{out['id']}:0", f"ps:{out['id']}:1"])
 
-    def test_on_a_start_without_a_channel_says_nothing_new(self):
-        code, out = self.spawn("quiet")
-        self.assertEqual(code, 200)
-        self.assertNotIn("/peerlink approve", out["note"])
-
-    def test_inbox_command_on_a_channel_still_lists_what_waits_and_says_the_inbox_is_off(self):
-        self.off()
+    def test_inbox_command_on_a_channel_still_lists_what_waits(self):
         _, out = self.spawn("quiet")
         text = peerlinkd.inbox_text("77")
         self.assertIn("Waiting on you", text)
-        self.assertIn("The Inbox is off", text)
         self.assertIn(out["id"], text)
         peerlinkd.spawns.pop(out["id"])
         self.assertIn("Nothing waits on you", peerlinkd.inbox_text("77"))
 
     def test_resume_after_a_reboot_is_asked_through_a_running_agents_terminal(self):
-        self.off()
         keep = dict(peerlinkd.resume_ask)
         self.addCleanup(lambda: (peerlinkd.resume_ask.clear(), peerlinkd.resume_ask.update(keep)))
         peerlinkd.resume_ask.clear()
@@ -196,7 +154,6 @@ class InboxSettingTest(unittest.TestCase):
 
 
     def test_the_resume_question_goes_to_an_agent_that_is_not_a_worker(self):
-        self.off()
         keep = dict(peerlinkd.resume_ask)
         self.addCleanup(lambda: (peerlinkd.resume_ask.clear(), peerlinkd.resume_ask.update(keep)))
         peerlinkd.resume_ask.clear()
@@ -211,7 +168,7 @@ class DecideInTerminalTest(unittest.TestCase):
     """/peerlink approve|deny <id>: the agent's key alone decides nothing; it's done only on your yes on screen."""
 
     def rig(self, answer):
-        rig = Rig(config={"inbox_enabled": False}, env={"PEERLINK_TEST": "0", "PEERLINK_TEST_ANSWER": answer})
+        rig = Rig(env={"PEERLINK_TEST": "0", "PEERLINK_TEST_ANSWER": answer})
         rig.__enter__()
         self.addCleanup(rig.__exit__, None, None, None)
         return rig
@@ -223,7 +180,7 @@ class DecideInTerminalTest(unittest.TestCase):
         self.assertIn("/peerlink approve", out["note"])
         rid = out["rule"]["id"]
         code, listed = rig.call("GET", "/api/decide")
-        self.assertEqual((code, [i["id"] for i in listed["items"]], listed["inbox"]), (200, [rid], False))
+        self.assertEqual((code, [i["id"] for i in listed["items"]]), (200, [rid]))
         return a, rid
 
     def status(self, rig, rid):

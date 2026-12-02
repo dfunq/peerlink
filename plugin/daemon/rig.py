@@ -109,13 +109,15 @@ class Rig:
         except OSError:
             return ""
 
-    def call(self, method, path, body=None, user=False):
+    def call(self, method, path, body=None, user=False, token=""):
         """One request: as an agent's plugin (the key), or as the user in the browser (a signed-in session)."""
         headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{self.port}"}
         if user:
             headers["Cookie"] = self.signed_in()
             if method != "GET":
                 headers["Origin"] = f"http://127.0.0.1:{self.port}"  # as a browser sends it
+        elif token:
+            headers["X-Peerlink-Token"] = token  # another machine's daemon
         else:
             headers["X-Peerlink-Key"] = self.key
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=headers,
@@ -163,8 +165,14 @@ class Rig:
                 f.write(f"space: {space}\n" + (f"parent: {parent}\n" if parent else ""))
         return path
 
-    def agent(self, name, space="", parent="", folder=None):
+    def agent(self, name, space="", parent="", folder=None, named=False):
         a = Agent(self, name, folder or self.folder(name, space, parent))
+        if named:  # one with a file, started as peerlink start <name> starts it
+            d = os.path.join(self.home, "agents", name)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "AGENT.md"), "w") as f:
+                f.write(f"---\ncwd: {a.cwd}\nspace: {space}\n---\n")
+            a.declares = name
         a.register()
         self.agents.append(a)
         return a
@@ -188,10 +196,11 @@ class Agent:
         self.sid = str(uuid.uuid4())
         self.seen = []      # every message that reached this agent, in order
         self.config = {}
+        self.declares = None
 
     def register(self, succeeds=None):
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": self.name, "had_name": self.name if succeeds else None,
-                                                             "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds})
+                                                             "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds, "agent": self.declares})
         if code != 200:
             raise AssertionError(f"{self.name} couldn't register: {code} {out}")
         self.name, self.config = out.get("name", self.name), out.get("config", {})
@@ -240,7 +249,7 @@ class Agent:
         self.sid = str(uuid.uuid4())
         self.seen = []
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": os.path.basename(self.cwd), "had_name": self.name,
-                                                             "cwd": self.cwd, "plugin": "rig"})
+                                                             "cwd": self.cwd, "plugin": "rig", "agent": self.declares})
         if code != 200:
             raise AssertionError(f"{self.name} couldn't register: {code} {out}")
         self.name, self.config = out.get("name", self.name), out.get("config", {})

@@ -1,0 +1,4 @@
+# Real mistakes only (unused or undefined names, syntax), not style. Run: uvx ruff check
+target-version = "py39"
+[lint]
+select = ["F", "E9"]

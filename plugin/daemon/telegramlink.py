@@ -143,7 +143,7 @@ def to_html(text):
             spans.append(f"<code>{html.escape(m.group(1), quote=False)}</code>")
             return f"\x00{len(spans) - 1}\x00"
         part = html.escape(re.sub(r"`([^`\n]+)`", keep, part), quote=False)
-        part = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", lambda m: f'<a href="{html.escape(m.group(2))}">{m.group(1)}</a>', part)
+        part = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", lambda m: f'<a href="{m.group(2).replace(chr(34), "&quot;")}">{m.group(1)}</a>', part)
         part = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", part)
         part = re.sub(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])", r"<i>\1</i>", part)
         part = re.sub(r"~~(.+?)~~", r"<s>\1</s>", part)

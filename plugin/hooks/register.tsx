@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.9.122'
+const DAEMON_VERSION = '0.10.0'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -473,6 +473,8 @@ async function announce($: EngineInterface, succeeds?: string) {
     id: sessionId,
     name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent',
     had_name: myName || undefined,
+    // The named agent this session was started as (peerlink start <name>); none is a guest.
+    agent: (await $.env.get('PEERLINK_AGENT')) || undefined,
     cwd,
     repo: repo?.remote ?? repo?.root ?? '',
     branch,
@@ -1759,7 +1761,7 @@ export const register: Register = (on, options) => {
           to: {
             type: 'string',
             description:
-              'Peer agent name or id; "space:<name>" for that space\'s lead (or "space" for your own); or "user" for your user (it waits in their Inbox, or with the Inbox off goes to your chat channel). Leave it out when replying, the reply goes back to the sender',
+              'Peer agent name or id; "space:<name>" for that space\'s lead (or "space" for your own); or "user" for your user (goes to your chat channel; with none, ask in your own terminal). Leave it out when replying, the reply goes back to the sender',
           },
           text: { type: 'string', description: 'The message: what you need and why, briefly' },
           expects_reply: { type: 'boolean', description: 'True if you need an answer. It also starts a turn at once for an idle agent, while a plain message from anyone but its lead waits for its next turn: set it for anything time-boxed' },

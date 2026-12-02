@@ -158,7 +158,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(theirs[back["reply_to"]]["text"], "Green.")
         # A send tried again after a timeout that did arrive stays one message.
         fwd = {"from": "x@hosta", "from_name": "x@hosta", "from_host": "hosta", "to": bob.sid, "text": "once", "origin_id": "m999"}
-        first, again = b.call("POST", "/api/messages", fwd)[1], b.call("POST", "/api/messages", fwd)[1]
+        first, again = b.call("POST", "/api/messages", fwd, token="t0k")[1], b.call("POST", "/api/messages", fwd, token="t0k")[1]
         self.assertEqual(first["id"], again["id"])
         self.assertEqual(sum(m["text"] == "once" for m in bob.poll()), 1)
 
@@ -252,14 +252,6 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("isn't approved", out["error"])
         self.assertEqual(rig.call("POST", "/api/approvals/da1/revoke", {})[0], 404)
 
-    def test_an_agent_closes_spaces_to_herdr_joins_but_only_you_open_one(self):
-        rig = self.rig()
-        self.assertEqual(rig.call("PUT", "/api/config", {"herdr_join_never": "ops"})[0], 200)
-        self.assertEqual(rig.call("PUT", "/api/config", {"herdr_join_never": "ops, ledger"})[0], 200)
-        code, out = rig.call("PUT", "/api/config", {"herdr_join_never": "ledger"})
-        self.assertEqual((code, out["error"]), (403, "only the web UI takes a space off herdr_join_never"))
-        self.assertEqual(rig.user("PUT", "/api/config", {"herdr_join_never": ""})["herdr_join_never"], "")
-
     def test_only_you_set_which_spaces_a_lead_above_cant_auto_approve_hires_in(self):
         rig = self.rig()
         self.assertEqual(rig.user("GET", "/api/config")["lead_only_spaces"], "ops")  # on for ops out of the box
@@ -295,11 +287,11 @@ class ScenarioTest(unittest.TestCase):
         code, view = chief.call("GET", f"/api/tasks/{top}?by={chief.sid}")
         self.assertEqual([(t["id"], t["blocked"]) for t in view["below"]], [(sub, "Need the dev key.")])
 
-        # The user's answer to the top lead's question goes to everyone under the task as well.
-        asked = chief.send(to="user", expects_reply=True, text=f"Raise the dev key's limit for {top}?")
-        self.assertEqual([i["id"] for i in rig.user("GET", "/api/inbox")["items"]], [asked["id"]])
-        rig.user("POST", "/api/inbox", {"kind": "question", "id": asked["id"], "action": "reply", "text": "Yes, raise it."})
-        for agent in (chief, core, loop):
+        # With no chat channel the top lead asks its user in its own terminal; the answer goes on the task for everyone.
+        code, out = chief.send(ok=False, to="user", expects_reply=True, text=f"Raise the dev key's limit for {top}?")
+        self.assertEqual((code, out["terminal"]), (409, True))
+        chief.call("POST", f"/api/tasks/{top}/note", {"text": "Yes, raise it."})
+        for agent in (core, loop):
             agent.expect("Yes, raise it.")
         self.assertEqual(rig.user("GET", "/api/inbox")["items"], [])
 
@@ -508,7 +500,9 @@ class ScenarioTest(unittest.TestCase):
         rig = self.rig()
         lead = rig.agent("lead", space="acme")
         shared = rig.folder("app", space="acme")
-        app, helper = rig.agent("app", folder=shared), rig.agent("helper", folder=shared)
+        app, helper = rig.agent("app", "acme", folder=shared, named=True), rig.agent("helper", "acme", folder=shared, named=True)
+        with open(os.path.join(rig.home, "agents", "helper", "AGENT.md"), "a") as f:
+            f.write("Seeds and migrates the database.\n")
         rig.user("POST", f"/api/sessions/{helper.sid}/config", {"role": "Seeds and migrates the database."})
         app.summary("Building the invoice page")
         helper.summary("Migrating the orders table")
@@ -552,55 +546,6 @@ class ScenarioTest(unittest.TestCase):
         helper.expect("Not yet.")
         self.assertNotIn("Not yet.", app.texts())
         self.assertEqual(lead.peers()["helper"]["agent"], agent)
-
-    def test_a_session_resumed_in_another_folder_is_a_new_agent_there_and_leaves_the_old_one_whole(self):
-        rig = self.rig()
-        lead = rig.agent("lead", space="acme")
-        loop, pixel = rig.agent("loop", space="acme"), rig.agent("pixel", space="acme")
-        rig.user("POST", f"/api/sessions/{loop.sid}/config", {"role": "Owns the loop service."})
-        agent = lead.peers()["loop"]["agent"]
-
-        # A message for loop that it never reads; Claude Code quits; then `claude --resume <loop's id>` runs in pixel's folder.
-        lead.send(to="loop", text="Ship the retry fix")
-        loop.quit()
-        moved = Agent(rig, "pixel", pixel.cwd)
-        moved.sid = loop.sid
-        moved.register()
-        self.assertEqual(moved.name, "pixel-2")
-        self.assertFalse(moved.config.get("role"))
-        self.assertNotIn("Ship the retry fix", moved.texts())
-        seen = lead.peers()
-        self.assertEqual(seen["pixel-2"]["cwd"], pixel.cwd)
-        self.assertNotEqual(seen["pixel-2"]["agent"], agent)
-        self.assertNotIn("loop", seen)
-
-        # loop starts again in its own folder: the same agent, with its role and the message that waited.
-        loop.restart()
-        self.assertEqual(loop.name, "loop")
-        self.assertEqual(loop.config.get("role"), "Owns the loop service.")
-        loop.expect("Ship the retry fix")
-        self.assertEqual(lead.peers()["loop"]["agent"], agent)
-
-    def test_a_session_resumed_in_another_folder_leaves_its_old_name_behind_across_a_daemon_restart(self):
-        rig = self.rig()
-        lead = rig.agent("lead", space="acme")
-        loop, pixel = rig.agent("loop", space="acme"), rig.agent("pixel", space="acme")
-        loop.quit()
-
-        def register(sid, name, cwd, had):  # as the plugin does: it says the name it last had
-            code, out = rig.call("POST", "/api/sessions", {"id": sid, "name": name, "had_name": had, "cwd": cwd, "plugin": "rig"})
-            self.assertEqual(code, 200, out)
-            return out["name"]
-        # Resumed in pixel's folder, its plugin still says it was loop: that name stays with loop's folder.
-        self.assertEqual(register(loop.sid, "pixel", pixel.cwd, "loop"), "pixel-2")
-        # A new session in loop's folder is loop, and a daemon restart doesn't swap them, whoever registers first.
-        fresh = Agent(rig, "loop", loop.cwd)
-        fresh.register()
-        self.assertEqual(fresh.name, "loop")
-        rig.restart()
-        self.assertEqual(register(fresh.sid, "loop", loop.cwd, None), "loop")  # a reloaded plugin has no name to say
-        self.assertEqual(register(loop.sid, "pixel", pixel.cwd, "pixel-2"), "pixel-2")
-        self.assertEqual(lead.peers()["loop"]["cwd"], loop.cwd)
 
     def test_a_plugin_that_reloads_as_it_restarts_the_daemon_keeps_its_agents_name(self):
         # A hired worker named shop-client in app-wt-x: its plugin reloaded onto a new version and restarted the daemon
