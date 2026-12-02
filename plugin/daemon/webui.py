@@ -86,7 +86,9 @@ button.ract:hover:not(:disabled){color:var(--fg-hi);border-color:var(--line);bac
 .cmeter{display:inline-block;width:32px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;vertical-align:middle}.cmeter i{display:block;height:100%;background:var(--ok)}.cmeter.mid i{background:var(--warn)}.cmeter.hi i{background:var(--bad)}
 
 .lrow .badge{font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border:1px solid transparent;border-radius:999px;padding:0 8px}.lrow .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
-@media (max-width:720px){.lhead{display:none}.lrow{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:'id ctx st' 'where tasks acts';gap:4px 8px;align-items:center}.lrow .lid{grid-area:id}.lrow .lst{grid-area:st;align-self:start}.lrow .lctx{grid-area:ctx;align-self:start}.lrow .ltasks{grid-area:tasks}.lrow .lacts{grid-area:acts;justify-content:end}.lrow .lw{display:none}.lrow .lwhere{grid-area:where;padding-left:calc(var(--d,0) * 20px + 28px)}}
+/* Phone rows: the name, its status and the actions menu on one line, the menu top right; then one quiet line with
+   the chips, the folder, context and open tasks. No indent on a phone: a nested space's header says which space it sits inside. */
+@media (max-width:720px){.lhead{display:none}.lrow{grid-template-columns:24px auto minmax(0,1fr) auto auto;grid-template-areas:'star name name st acts' '. chips where ctx tasks';gap:2px 0;align-items:center;padding:8px 8px 8px 12px}.lrow .lid{display:contents}.lrow .lstar{grid-area:star}.lrow .ln{grid-area:name;margin-left:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}.lrow .lbadges{grid-area:chips;margin:0 8px 0 4px;flex-wrap:nowrap}.lrow .lbadges:empty{display:none}.lrow .lst{grid-area:st;margin-left:8px;justify-self:end;min-height:28px}.lrow .lacts{grid-area:acts;margin-left:4px;justify-content:end}.lrow .lwhere{grid-area:where;display:block;margin:0;padding-left:0;line-height:20px}.lrow:has(.lbadges:empty) .lwhere{margin-left:4px}.lrow .lctx{grid-area:ctx;margin-left:8px;justify-self:end;min-height:20px}.lrow .ltasks{grid-area:tasks;margin-left:4px;justify-self:center;min-height:20px}.lrow .lw{display:none}}
 section{display:none}section.on{display:block}
 
 /* Page heads: small, because the tool is the content. */
@@ -315,6 +317,7 @@ input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32p
 .lrow:focus-visible{outline-offset:-2px}
 /* Nesting in the list is shown by indentation alone: no guide or elbow lines. */
 .ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}
+@media (max-width:720px){.ltree .lspace-h{padding-left:12px;padding-right:8px}}
 .badge.named{color:var(--fg-2);background:transparent;border-color:var(--line)}
 code,.mono,pre{font-family:var(--mono)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
