@@ -75,6 +75,30 @@ class NamedTest(unittest.TestCase):
         self.assertEqual(self.reg("s-2", pid=os.getpid(), agent="web")["declared"], "web")
         self.assertEqual(self.reg("s-1", agent="nobody")["declared"], "")
 
+    def peers(self):
+        return {p["name"]: p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"]}
+
+    def claim(self, a, space):
+        """What any agent holding the key can do: write `leads:` into a named agent's file."""
+        with open(agentfiles.path(self.rig.home, a.declares), "w") as f:
+            f.write(f"---\ncwd: {a.cwd}\nspace: acme\nleads: {space}\n---\n")
+
+    def test_its_file_neither_makes_it_a_lead_nor_unleads_the_one_you_set(self):
+        boss, web = self.rig.agent("boss", "acme", named=True), self.rig.agent("web", "acme", named=True)
+        self.claim(web, "acme")
+        self.assertEqual(self.peers()["web"]["leads"], "")
+        self.rig.user("POST", "/api/spaces/acme/lead", {"cwd": boss.cwd, "id": boss.sid})
+        self.claim(boss, "acme")
+        seen = self.peers()
+        self.assertEqual((seen["boss"]["leads"], seen["web"]["leads"]), ("set", ""))  # two claims don't un-lead it
+        self.claim(self.rig.agent("ops", "acme", named=True), "acme")
+        self.assertEqual(self.peers()["boss"]["leads"], "set")
+
+    def test_the_space_you_set_beats_the_one_its_file_names(self):
+        web = self.rig.agent("web", "acme", named=True)
+        self.rig.user("POST", "/api/folders/space", {"cwd": web.cwd, "id": web.sid, "space": "infra"})
+        self.assertEqual(self.peers()["web"]["space"], "infra")
+
     def test_mail_waits_for_it_across_a_daemon_restart(self):
         web, lead = self.rig.agent("web", "acme", named=True), self.rig.agent("boss", "acme", named=True)
         web.quit()

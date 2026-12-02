@@ -847,11 +847,15 @@ def named_agent(name):
 
 
 def named_lead(space):
-    """The named agent whose file says it leads the space; None when none does (or two do: neither wins by chance)."""
+    """The named agent leading the space: the one you set as its lead in the web UI, when its file says it leads the
+    space too. None otherwise. An agent's file can't make it a lead, nor un-lead the one you set: any agent can write
+    one."""
     if not space or space == DEFAULT_SPACE:
         return None
-    found = [a for a in map(named_agent, agentfiles.names(HOME)) if a and clean_space(a["leads"]) == space]
-    return found[0] if len(found) == 1 else None
+    entry = (config.get("space_leads") or {}).get(space) or {}
+    name = (agents.get(entry.get("agent") or "") or {}).get("declared") if entry.get("how") == "set" else ""
+    own = named_agent(name) if name else None
+    return own if own and clean_space(own["leads"]) == space else None
 
 
 def live_named(name):
@@ -908,13 +912,14 @@ def space_of(rec):
     if cached and now - cached[0] < SPACE_CACHE_S:
         return cached[1]
     cwd = rec.get("cwd", "")
+    # The space you put the agent in from the web UI wins over the one its own file names.
+    mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
     own = agent_file(rec)
-    if own:
+    if own and not mine:
         found = (clean_space(own["space"]) or DEFAULT_SPACE, "agent", agentfiles.path(HOME, own["name"]))
         rec["_space"] = (now, found, "")
         return found
     found = (DEFAULT_SPACE, "default", "")
-    mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
     started = clean_space(config["sessions"].get(rec.get("id") or "", {}).get("started_in"))
     chosen = clean_space((config.get("folder_spaces") or {}).get(cwd))
     path = find_space_file(cwd)
