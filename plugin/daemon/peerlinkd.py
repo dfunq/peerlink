@@ -85,6 +85,12 @@ for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
 CODE = _h.hexdigest()[:16]
+# The daemon runs from HOME, so a relative path it was given is pinned here, also for the processes it starts. A bare
+# program name is left for PATH.
+for _name in ("PEERLINK_HOME", "HERDR_APP_HOME", "PEERLINK_PYTHON", "PEERLINK_CLAUDE"):
+    _value = os.environ.get(_name)
+    if _value and (_name.endswith("_HOME") or os.path.dirname(_value)):
+        os.environ[_name] = os.path.abspath(_value)
 HOME = os.environ.get("PEERLINK_HOME", os.path.expanduser("~/.peerlink"))
 CONFIG_PATH = os.path.join(HOME, "config.json")
 PID_PATH = os.path.join(HOME, "daemon.pid")
@@ -9150,7 +9156,7 @@ def detach():
     out = os.open(LOG_PATH, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with open(os.devnull, "rb") as devnull:
         subprocess.Popen([best_python(), "-X", "utf8", os.path.abspath(__file__), "serve"], stdin=devnull, stdout=out, stderr=out,
-                         close_fds=True, **DETACHED)
+                         close_fds=True, cwd=HOME, **DETACHED)
     os.close(out)
     for _ in range(50):
         time.sleep(0.1)
@@ -9235,6 +9241,8 @@ def serve():
     except OSError as err:
         log("another daemon holds port", PORT, "-", err)
         sys.exit(0)
+    # Not the folder of whoever started it: that may be a worktree to be removed, and the daemon would hold it.
+    os.chdir(HOME)
     save_config()
     load_key()
     load_web_sessions()
