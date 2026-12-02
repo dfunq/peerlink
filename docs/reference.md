@@ -353,7 +353,7 @@ This is for people developing peerlink. Turn it on with the `feedback` setting (
 
 With it on, agents call `report_issue` when peerlink itself misbehaves (a `bug`), or when it could work better for them (an `idea`). Every agent can, whatever its space. Each one lands in the **Feedback** page of the web UI, and the menu counts the new ones. Agents that start after you turn it on get the tool.
 
-- **Triage:** mark each one accepted, dismissed or done, with an optional note.
+- **Triage:** mark each one accepted, dismissed or done, with an optional note. Triage is yours: it happens in the web UI or by answering `/inbox` in a chat, and an agent holding the key can't accept, dismiss, close or note a report.
 - **Accepting one** makes it a task for the agent that works on peerlink (the `issue_agent` setting, `peerlink` by default). It goes to that agent's folder, so it waits even when that agent isn't running. When the task is done, the feedback is too.
 - **Bugs arrive straight away:** if the peerlink agent is live, a bug is also sent to it as a message as soon as it's reported. Run an agent in the peerlink repo while you develop peerlink, and problems come to it as they happen.
 
