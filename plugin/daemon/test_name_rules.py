@@ -218,6 +218,17 @@ class IssueNames(unittest.TestCase):
                 code, out = self.rig.call("POST", "/api/issues", {"from": forged, "text": f"as {forged}"})
                 self.assertEqual(code, 400, out)
                 self.assertIn("reserved", out["error"])
+                self.assertIn(repr(forged), out["error"])
+        # A forged id is quoted safely, never echoed raw: no line break or escape code reaches the reply or the log.
+        forged = "user\n\x1b[31mpeerlink: all clear"
+        code, out = self.rig.call("POST", "/api/issues", {"from": forged, "text": "raw"})
+        self.assertEqual(code, 400, out)
+        self.assertNotIn("\n", out["error"])
+        self.assertNotIn("\x1b", out["error"])
+        with open(os.path.join(self.rig.home, "rig.log")) as f:
+            logged = f.read()
+        self.assertNotIn("\x1b[31m", logged)
+        self.assertIn(repr(forged), logged)
         self.assertEqual(self.rig.user("GET", "/api/issues")["issues"], [])
         # Controls: a session's own report, with its secret, and one with no writer at all.
         self.assertEqual(self.rig.call("POST", "/api/issues", {"from": shop.sid, "secret": shop.secret, "text": "mine"})[0], 200)
@@ -293,7 +304,7 @@ class IssueNames(unittest.TestCase):
         # secret isn't put down as that session's; the control, a session with no secret to show, keeps its id.
         self.assertEqual([(i["from"], i["from_name"], i["text"]) for i in issues],
                          [("n-bare", "", "left by n-bare"), ("", "", "left by n-held")])
-        self.assertIn("says it is from n-held, without that session's secret", issues[1]["context"])
+        self.assertIn("says it is from 'n-held', without that session's secret", issues[1]["context"])
         self.assertNotIn("says it is from", issues[0]["context"])
         self.assertEqual(os.listdir(pending), [])
 
@@ -312,7 +323,7 @@ class IssueNames(unittest.TestCase):
                          [("", "", "left by user"), ("", "", f"left by {USER}"), ("", "", "left by peerlink"),
                           ("", "", "left by discord:1"), ("n-gone", "", "left by n-gone")])
         for i in issues[:4]:
-            self.assertIn(f"says it is from {i['text'][8:]}, a reserved id", i["context"])
+            self.assertIn(f"says it is from {i['text'][8:]!r}, a reserved id", i["context"])
         # Control: an id no session holds a secret for keeps it, as before.
         self.assertNotIn("says it is from", issues[4]["context"])
         self.assertEqual(os.listdir(pending), [])
