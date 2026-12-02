@@ -104,6 +104,7 @@ class HeldPromptTest(unittest.TestCase):
                 self.assertEqual(d.held_schedule_runs("agent:lead", [m], self.now), ([m], []))
 
 
+@unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is Unix-only")
 class CronTest(unittest.TestCase):
     def setUp(self):
         was = os.environ.get("TZ")

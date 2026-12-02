@@ -21,7 +21,7 @@ class FileTest(unittest.TestCase):
             self.assertTrue(agentfiles.write(home, "web", {"cwd": "~/x", "space": "acme"}, "Owns the site."))
             self.assertFalse(agentfiles.write(home, "web", {}))
             a = agentfiles.read(home, "web")
-            self.assertEqual((a["cwd"], a["space"], a["role"]), (os.path.expanduser("~/x"), "acme", "Owns the site."))
+            self.assertEqual((a["cwd"], a["space"], a["role"]), (os.path.normpath(os.path.expanduser("~/x")), "acme", "Owns the site."))
             with open(agentfiles.path(home, "web"), "a") as f:
                 f.write("And the docs.\n")
             self.assertIn("docs", agentfiles.read(home, "web")["role"])
