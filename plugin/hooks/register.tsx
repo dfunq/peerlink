@@ -104,6 +104,10 @@ let sessionId = ''
 // What the main agent is doing, for the reaction on a Discord message it's answering: 🤔 thinking, 🛠️ tools, ❓ asking.
 let activity: 'thinking' | 'tools' | 'asking' = 'thinking'
 let myName = ''
+// What the daemon gave this session to prove it's itself: shown when it registers again, after a /clear too, and when it
+// ends. In no message, log or prompt. Kept in the store, where a plugin reload finds it.
+let secret = ''
+let refusedSaid = false
 let busy = false
 let cfg: ClientConfig | undefined
 let pending: PeerMessage[] = []
@@ -256,12 +260,34 @@ async function peerlinkHome($: EngineInterface) {
 // The peerlink version Claude Code has installed for this plugin, from its install record; '' when unknown
 // (a --plugin-dir checkout has none).
 async function installedVersion($: EngineInterface) {
+  return String((await installRecord($))?.version ?? '')
+}
+
+async function installRecord($: EngineInterface): Promise<any> {
   try {
     const record = JSON.parse(String(await $.fs.read(`${await userHome($)}/.claude/plugins/installed_plugins.json`)))
     const entry = Object.entries(record.plugins ?? record).find(([k]) => k.startsWith('peerlink@'))?.[1] as any
-    return String((Array.isArray(entry) ? entry[0] : entry)?.version ?? '')
+    return Array.isArray(entry) ? entry[0] : entry
   } catch {
-    return ''
+    return undefined
+  }
+}
+
+// Claude Code updates by version number alone: an installed build whose number the marketplace's copy shares is left
+// in place, whatever its code. True when the two differ; false when they match or can't be compared. A folder
+// marketplace is read in place, so it has no second copy.
+async function installedDiffers($: EngineInterface) {
+  try {
+    const { installPath } = await installRecord($)
+    const { installLocation, source } = JSON.parse(String(await $.fs.read(`${await userHome($)}/.claude/plugins/known_marketplaces.json`))).peerlink
+    if (!installPath || !installLocation || source?.source === 'directory') return false
+    const roots = [installPath, `${installLocation}/plugin`]
+    const [ours, theirs] = [await shippedCode($, roots[0]), await shippedCode($, roots[1])]
+    if (ours && theirs && ours !== theirs) return true
+    const [a, b] = [await $.fs.read(`${roots[0]}/hooks/register.tsx`), await $.fs.read(`${roots[1]}/hooks/register.tsx`)]
+    return String(a) !== String(b)
+  } catch {
+    return false
   }
 }
 
@@ -357,11 +383,12 @@ async function pythonCmd($: EngineInterface) {
   return (python = [])
 }
 
-// The fingerprint of the daemon this plugin ships, from the daemon itself; '' when it can't say.
-async function shippedCode($: EngineInterface) {
+// The fingerprint of the daemon this plugin (or the copy of it at `root`) ships, from the daemon itself; '' when it
+// can't say. -B: it leaves no __pycache__ in the copy it looks at.
+async function shippedCode($: EngineInterface, root: string = $.plugin.root) {
   const py = await pythonCmd($)
   if (!py.length) return ''
-  const run = await $.process.run([...py, `${$.plugin.root}/daemon/peerlinkd.py`, 'fingerprint'], { timeoutMs: 5000 })
+  const run = await $.process.run([...py, '-B', `${root}/daemon/peerlinkd.py`, 'fingerprint'], { timeoutMs: 5000 })
   return run.exitCode === 0 ? run.stdout.trim() : ''
 }
 
@@ -461,6 +488,17 @@ async function agentFolder($: EngineInterface, succeeds?: string) {
   return cwd
 }
 
+const secretsOf = async ($: EngineInterface) => ((await $.store.get('secrets').catch(() => undefined)) ?? {}) as Record<string, string>
+
+async function keepSecret($: EngineInterface, given: string) {
+  secret = given
+  const kept = await secretsOf($)
+  if (kept[sessionId] === given) return
+  delete kept[sessionId]
+  kept[sessionId] = given
+  await $.store.set('secrets', Object.fromEntries(Object.entries(kept).slice(-FOLDERS_KEPT))).catch(() => undefined)
+}
+
 // `succeeds`: the session id this conversation ran under before a /clear or resume, whose messages it takes over.
 async function announce($: EngineInterface, succeeds?: string) {
   // Where the session started, not where the shell or host moved it since: an agent that cds elsewhere is still the same agent.
@@ -468,8 +506,11 @@ async function announce($: EngineInterface, succeeds?: string) {
   const repo = await $.session.repo()
   branch = await branchOf($, cwd)
   branchAt = await $.clock.now()
+  secret ||= (await secretsOf($))[succeeds ?? sessionId] ?? ''
   const res = await call($, 'POST', '/api/sessions', {
     succeeds,
+    // Sent even while empty: it says this plugin keeps one.
+    secret,
     id: sessionId,
     name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent',
     had_name: myName || undefined,
@@ -489,7 +530,12 @@ async function announce($: EngineInterface, succeeds?: string) {
     myName = res.data.name
     cfg = res.data.config
     previous = res.data.previous ?? null
+    if (res.data.secret) await keepSecret($, res.data.secret)
     await offerFeedback($).catch(() => {})
+  }
+  if (res.status === 403 && !refusedSaid) {
+    refusedSaid = true
+    $.ui.toast(`peerlink: ${res.data.error ?? 'this session could not register'}`)
   }
   return res.ok
 }
@@ -518,8 +564,9 @@ function parseFrames(text: string): Frame[] {
 // Agents talk to each other a lot: their messages show as one line until ctrl+o. Yours, and what goes to you, show whole.
 const PEEK = 100
 const WHOLE = 600
-const fromPerson = (name: string) => / on \S|\(web UI\)$/.test(name)
-const isPerson = (m: PeerMessage) => m.from === 'user' || m.from.startsWith('discord:')
+const fromPerson = (name: string) => !name.startsWith('agent ') && / on \S|\(web UI\)$/.test(name)
+// An outside client (discord:agents:<name>) comes in through the chat bridge, but it's an agent.
+const isPerson = (m: PeerMessage) => m.from === 'user' || (m.from.startsWith('discord:') && !m.from.startsWith('discord:agents:'))
 
 // A message as one transcript line: an agent's is cut to its first words.
 function logLine(m: PeerMessage) {
@@ -548,11 +595,22 @@ function inboundTags(f: Frame) {
   return [f.id, f.task ? `task ${f.task}` : '', f.re ? `re ${f.re}` : '', f.task ? '' : f.reply ? 'reply expected' : '', f.unanswered ? 'unanswered from your last turn' : ''].filter(Boolean)
 }
 
+// Who a message is from, as its header says it: your user, a chat or peerlink only when the daemon's `from` says so
+// ("user", "discord:<channel>", "peerlink"), never because of a name, which agents choose. Anyone else is plainly an
+// agent, by its name on one line, so a peer named like you ("alex (web UI)") still reads as an agent.
+const flatName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
+function sender(m: PeerMessage) {
+  const named = flatName(m.from_name) || flatName(m.from)
+  if (isPerson(m) || m.from === 'peerlink') return named
+  return `agent ${m.from.includes('@') ? flatName(m.from) : named}`
+}
+
 function frame(m: PeerMessage) {
-  const from = m.from.includes('@') ? m.from : m.from_name
+  const from = sender(m)
   // A task is always answered, through update_task, so it needs no "reply expected".
   const tags = [m.id, m.kind === 'announcement' ? 'announcement' : '', m.task ? `task ${m.task}` : '', m.reply_to ? `re ${m.reply_to}` : '', m.expects_reply && !m.task ? 'reply expected' : '', m.unanswered ? 'unanswered from your last turn' : ''].filter(Boolean)
-  return `${MESSAGE_MARK}${from} · ${tags.join(' · ')}\n${m.text}`
+  // A line in the text that starts like a header is moved in, so it can't pass for a message of its own.
+  return `${MESSAGE_MARK}${from} · ${tags.join(' · ')}\n${String(m.text ?? '').replace(/^(?=↘)/gm, '  ')}`
 }
 
 // A message's id in its header line, as frame() writes it: "↘ <from> · m123 · …".
@@ -597,7 +655,7 @@ function acked($: EngineInterface, batch: PeerMessage[], verify = false) {
   if (verify) for (const m of batch) if (m.text && !reput.has(m.id)) unverified.set(m.id, { m, at: -1, sid: sessionId })
   for (const id of ids) placed.add(id)
   if (placed.size > 500) for (const id of [...placed].slice(0, placed.size - 500)) placed.delete(id)
-  void call($, 'POST', `/api/sessions/${sessionId}/ack`, { ids })
+  void call($, 'POST', `/api/sessions/${sessionId}/ack`, { ids, secret: secret || undefined })
     .then(res => (res.ok ? undefined : unacked.push(...ids)))
     .catch(() => unacked.push(...ids))
 }
@@ -667,7 +725,7 @@ async function deliverOnce($: EngineInterface) {
     midTurn.push(...batch.filter(m => m.expects_reply && !m.task && !chased.has(m.id)))
     // The model reads the row above, which the person never sees: show each message as a transcript line too.
     for (const m of batch) $.ui.log(logLine(m))
-    $.ui.toast(`Message from ${batch.map(m => m.from_name).join(', ')}`)
+    $.ui.toast(`Message from ${batch.map(sender).join(', ')}`)
     return
   }
   if (limit) {
@@ -683,7 +741,7 @@ async function deliverOnce($: EngineInterface) {
     for (const m of batch.filter(m => !shownWaiting.has(m.id))) {
       shownWaiting.add(m.id)
       $.ui.log(`${logLine(m)}  (wake is off: read with your next prompt)`)
-      $.ui.toast(`Message from ${m.from_name}, waiting for your next prompt`)
+      $.ui.toast(`Message from ${sender(m)}, waiting for your next prompt`)
     }
     showStatus($)
     return
@@ -715,7 +773,7 @@ async function deliverOnce($: EngineInterface) {
   wakeAt = undefined
   pending = []
   busy = true
-  $.ui.toast(`Message from ${batch.map(m => m.from_name).join(', ')}`)
+  $.ui.toast(`Message from ${batch.map(sender).join(', ')}`)
   submitted = { batch, at: now }
   const text = await withContext($, framed(batch))
   const res: any = await $.prompt.submit({ text }).catch(err => ({ drop: String(err) }))
@@ -733,7 +791,7 @@ async function deliverOnce($: EngineInterface) {
     stuckHeld.push(...batch)
     stuckSince ||= now
     for (const m of batch) $.ui.log(`${logLine(m)}  (couldn't start a turn: read with your next prompt)`)
-    $.ui.toast(`Message from ${batch.map(m => m.from_name).join(', ')}, waiting for your next prompt`)
+    $.ui.toast(`Message from ${batch.map(sender).join(', ')}, waiting for your next prompt`)
     return
   }
   turnGiven.push(...batch.map(m => m.id))
@@ -905,7 +963,7 @@ async function poll($: EngineInterface) {
     unacked = []
     // What's here on purpose, waiting for the next turn: the daemon needn't hand it out again while this says so.
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
-    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
+    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
     if (!res.ok) unacked.push(...ack)
   } catch {
     await ensureDaemon($)
@@ -915,6 +973,10 @@ async function poll($: EngineInterface) {
   if (res.status === 404) {
     await announce($)
     return
+  }
+  if (res.status === 403 && !refusedSaid) {
+    refusedSaid = true
+    $.ui.toast(`peerlink: ${res.data.error ?? 'this session was refused'}`)
   }
   if (!res.ok) return
   const before = cfg?.poll_interval_ms
@@ -1035,7 +1097,7 @@ async function rosterContext($: EngineInterface) {
 
 async function postSummary($: EngineInterface, next: string, kind: 'seed' | 'model' | 'manual', headline = '') {
   summary = next.slice(0, 300)
-  await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { summary, headline: headline.slice(0, 80), summary_kind: kind, inbox: false })
+  await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { summary, headline: headline.slice(0, 80), summary_kind: kind, inbox: false, secret: secret || undefined })
 }
 
 function clip(text: string, n: number) {
@@ -1594,6 +1656,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       }
       lastInstallCheck = -Infinity
       void reloadIfUpdated($)
+      if (await installedDiffers($))
+        return `${out.join('\n')}\nThe installed code differs from the marketplace's copy of the same version, and Claude Code updates by version number alone. To install the marketplace's copy, run these in a terminal, then /reload-plugins in each open session:\n  claude plugin uninstall peerlink@peerlink --keep-data\n  claude plugin install peerlink@peerlink`
       return `${out.join('\n')}\nEvery agent picks it up by itself when it's next idle.`
     }
     case 'issues': {
@@ -2049,7 +2113,7 @@ export const register: Register = (on, options) => {
       try {
         // Why it ended: only /exit and /logout are on purpose. Any other end (a signal, a shutdown) keeps the agent
         // on the list the daemon asks about after a reboot.
-        await call($, 'DELETE', `/api/sessions/${sessionId}?reason=${encodeURIComponent(String(e.reason ?? ''))}`)
+        await call($, 'DELETE', `/api/sessions/${sessionId}?reason=${encodeURIComponent(String(e.reason ?? ''))}`, secret ? { secret } : undefined)
       } catch {}
     }
     return next(e)
@@ -2168,6 +2232,7 @@ export const register: Register = (on, options) => {
     const input = e as any
     const res = await call($, 'POST', '/api/messages', {
       from: sessionId,
+      secret: secret || undefined,
       from_name: myName,
       to: input.to,
       text: input.text,

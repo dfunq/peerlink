@@ -6,6 +6,8 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -138,6 +140,105 @@ class TheQuestion(unittest.TestCase):
         self.assertEqual(d.decide_resume("b1", True, "late")[0], 409)
 
 
+class AlreadyRunning(unittest.TestCase):
+    """Approving the question can come minutes after it: an agent that is running by then isn't started twice."""
+
+    def setUp(self):
+        self.cwd = tempfile.mkdtemp(prefix="peerlink-shared-")
+        self.started, self.notes = [], []
+        for name, value in (("sessions", {}), ("resume_ask", {}), ("resume_one", self.start), ("save_running", lambda: None),
+                            ("config", dict(d.DEFAULT_CONFIG)),
+                            ("log", lambda *a: self.notes.append(" ".join(map(str, a))))):
+            p = mock.patch.object(d, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.then = None
+
+    def start(self, a):
+        self.started.append(a["name"])
+        if self.then:
+            self.then()
+        return "in a test terminal", ""
+
+    def saved(self, name, agent, sid, **kw):
+        return {"agent": agent, "sid": sid, "name": name, "cwd": self.cwd, "terminal": "", "space": d.DEFAULT_SPACE, **kw}
+
+    def live(self, name, agent, sid, **kw):
+        d.sessions[sid] = {"id": sid, "agent": agent, "name": name, "cwd": self.cwd, "last_seen": time.time(), **kw}
+
+    def resume(self, *saved):
+        ask = {"id": "b1", "agents": list(saved)}
+        d.resume_ask.update(ask)
+        d.resume_all(ask, gap_s=0)
+        return self.started
+
+    def test_live_under_its_saved_session(self):
+        self.live("web", "a1", "s1")
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1"), self.saved("api", "a2", "s2")), ["api"])
+        self.assertEqual(d.resume_ask["note"], "resumed 1; already running 1: web")
+        self.assertTrue(any("not resuming web s1 : already running as web (s1)" in n for n in self.notes), self.notes)
+
+    def test_the_same_agent_under_a_new_session(self):
+        self.live("renamed", "a1", "s9")
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1")), [])
+
+    def test_its_name_space_and_folder_under_another_agent_id(self):
+        self.live("Web", "a9", "s9")
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1")), [])
+
+    def test_another_agent_in_the_folder_doesnt_count(self):
+        self.live("ops", "a9", "s9")
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1")), ["web"])
+
+    def test_the_name_in_another_space_or_folder_or_gone_or_outside_claude_code_doesnt_count(self):
+        self.live("web", "a9", "s9", cwd=tempfile.mkdtemp())
+        self.live("web", "a8", "s8", last_seen=1)
+        self.live("web", "a7", "s7", plugin="peerlink-mcp 1.0")
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1")), ["web"])
+        self.started.clear()
+        self.live("web", "a6", "s6")
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", space="elsewhere")), ["web"])
+
+    def test_a_name_the_folder_gave_doesnt_count(self):
+        base = d.folder_name(self.cwd)
+        self.live(base, "a9", "s9")
+        self.live(base + "-2", "a8", "s8")
+        self.assertEqual(self.resume(self.saved(base, "a1", "s1"), self.saved(base + "-2", "a2", "s2")), [base, base + "-2"])
+
+    def test_another_agent_on_the_list_doesnt_count_by_name(self):
+        self.live("web", "a2", "s2")  # took the name while web wasn't running
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1"), self.saved("web-b", "a2", "s2")), ["web"])
+
+    def test_checked_before_each_start(self):
+        self.then = lambda: self.live("api", "a2", "s9")  # opened by hand while the first one starts
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1"), self.saved("api", "a2", "s2")), ["web"])
+
+    def named(self, *names):
+        p = mock.patch.object(d, "named_agent", lambda n: {"name": n} if n in names else None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_named_agent_live_under_its_declared_name(self):
+        self.named("web")
+        # Anywhere: another folder, space, session and agent id than the saved ones.
+        self.live("web", "a9", "s9", declared="web", cwd=tempfile.mkdtemp())
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", declared="web", space="elsewhere")), [])
+        self.assertEqual(d.resume_ask["note"], "resumed 0; already running 1: web")
+
+    def test_a_named_agent_whose_process_runs_but_is_quiet_still_holds_its_name(self):
+        self.named("web")
+        self.live("web", "a9", "s9", declared="web", last_seen=1, pid=os.getpid())
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", declared="web")), [])
+
+    def test_a_named_agent_isnt_taken_for_another_session(self):
+        self.named("web", "api")
+        self.live("api", "a9", "s9", declared="api")
+        self.live("web-2", "a8", "s8")  # a guest in its folder
+        with mock.patch.object(d, "pid_alive", lambda pid: False):  # its own last process ended
+            self.live("web", "a7", "s7", declared="web", pid=4242)
+            self.assertEqual(self.resume(self.saved("web", "a1", "s1", declared="web")), ["web"])
+
+
 class AfterARestart(unittest.TestCase):
     """The real daemon on the rig: agents run, the machine restarts (a new boot time and kill -9), you're asked."""
 
@@ -165,8 +266,8 @@ class AfterARestart(unittest.TestCase):
             a = Agent(rig, name, rig.folder(name))
             a.register()
             out[name] = a
-        rig.call("DELETE", f"/api/sessions/{out['done'].sid}?reason=prompt_input_exit")  # /exit: on purpose
-        rig.call("DELETE", f"/api/sessions/{out['shut'].sid}?reason=other")  # a signal, as a shutdown sends
+        rig.call("DELETE", f"/api/sessions/{out['done'].sid}?reason=prompt_input_exit", {"secret": out['done'].secret})  # /exit: on purpose
+        rig.call("DELETE", f"/api/sessions/{out['shut'].sid}?reason=other", {"secret": out['shut'].secret})  # a signal, as a shutdown sends
         return out
 
     def question(self, rig):
@@ -189,6 +290,31 @@ class AfterARestart(unittest.TestCase):
         self.assertIsNone(self.question(rig))
         rig.crash()  # the same boot: a daemon restart doesn't ask again
         self.assertIsNone(self.question(rig))
+
+    def test_one_opened_since_the_question_isnt_started_again(self):
+        rig = self.rig()
+        team = self.team(rig)
+        self.reboot(rig)
+        q = self.question(rig)
+        team["web"].register()
+        rig.user("POST", "/api/inbox", {"kind": "approval", "id": q["id"], "action": "approve"})
+        rig.wait(lambda: len(self.launched()) == 2, "the other two to start", timeout=15)
+        rig.wait(lambda: "already running as web" in rig.output(), "the log to say so", timeout=15)
+        self.assertEqual({x["dir"] for x in self.launched()}, {team["api"].cwd, team["shut"].cwd})
+
+    def test_a_named_agent_comes_back_as_itself_unless_its_name_is_running(self):
+        rig = self.rig()
+        web, api = (rig.agent(n, named=True) for n in ("web", "api"))
+        self.reboot(rig)
+        q = self.question(rig)
+        web.sid = str(uuid.uuid4())  # started by hand since: a fresh session that declares its name, in another folder
+        web.cwd = rig.folder("elsewhere")
+        self.assertEqual(web.register()["declared"], "web")
+        rig.user("POST", "/api/inbox", {"kind": "approval", "id": q["id"], "action": "approve"})
+        rig.wait(lambda: "already running as web" in rig.output(), "the log to say so", timeout=15)
+        rig.wait(lambda: len(self.launched()) == 1, "the other one to start", timeout=15)
+        got = self.launched()[0]
+        self.assertEqual((got["dir"], got["args"][:2], got["agent"]), (api.cwd, ["--resume", api.sid], "api"))
 
     def test_only_you_answer_and_no_means_nothing_starts(self):
         rig = self.rig()

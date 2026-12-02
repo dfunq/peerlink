@@ -112,7 +112,7 @@ class Daemon:
         self.seen = {}     # id -> True for every message addressed to us, so a reply_to on one is ours to make
         self.read = {}     # id -> True for those read, which the daemon may still hand again until it hears the ack
         self.space = ""
-        self.user_names = {"user", "you"}  # what the daemon reads as your user: their Inbox, which voice must not fill
+        self.user_names = {"user", "you"}  # what the daemon reads as your user, whom voice must not message
         self.limit = 0
         self.registered = False
         self.wrong = ""    # why this peer's tools refuse while it's in another space than --space, else empty
@@ -182,7 +182,8 @@ class Daemon:
         code, out = self.call("GET", "/api/config")
         if code == 200:
             self.limit = int(out.get("max_message_chars") or 0)
-        code, out = self.call("GET", "/api/inbox")
+        # The whole inbox is your browser's: a key caller asks for its own session's share, which carries your name.
+        code, out = self.call("GET", f"/api/inbox?session={quote(self.id)}")
         if code == 200 and out.get("user"):
             self.user_names.add(str(out["user"]).strip().lower())
 
@@ -258,6 +259,8 @@ class Daemon:
         # The same words the daemon's chat_target reads as a chat.
         if word.partition("#")[0] in ("discord", "telegram", "slack", "teams", "agents"):
             raise Refused("this endpoint can't post to Discord or another chat: name a peer")
+        if args.get("files"):
+            raise Refused("this endpoint can't attach files: name the file's whole path in the text")
         if self.limit and len(text) > self.limit:
             raise Refused(f"message is {len(text)} characters, over the {self.limit} limit: shorten it")
         if reply_to:
@@ -276,7 +279,7 @@ class Daemon:
         with self.lock:
             if mid in self.seen:
                 return
-        code, out = self.call("GET", "/api/messages?limit=1000")
+        code, out = self.call("GET", f"/api/messages?session={quote(self.id)}&limit=1000")  # its own mail only
         parent = next((m for m in (out.get("messages") or []) if m.get("id") == mid), None) if code == 200 else None
         if not parent or self.id not in (parent.get("from"), parent.get("to")):
             raise Refused(f"{mid} isn't a message you sent or received")

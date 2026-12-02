@@ -221,7 +221,10 @@ class RecordsTest(unittest.TestCase):
         # While the lead is offline, another agent can't take its name, and one going by it anyway isn't the lead.
         was = lead["last_seen"]
         lead["last_seen"] = 0
-        self.assertIn("rules lead's name", peerlinkd.rename_self("s-other", "lead")[1]["error"])
+        self.assertIn("routes by", peerlinkd.rename_self("s-other", "lead")[1]["error"])  # a word no agent picks
+        keep, peerlinkd.config["rules_lead"] = peerlinkd.config["rules_lead"], "chief"  # the lead's name, any other
+        self.assertIn("rules lead's name", peerlinkd.rename_self("s-other", "chief")[1]["error"])
+        peerlinkd.config["rules_lead"] = keep
         other["name"] = "lead"
         self.assertEqual(peerlinkd.propose_lead_change(other, {"op": "add", "text": "z"})[0], 403)
         other["name"] = "other"

@@ -109,9 +109,10 @@ class Rig:
         except OSError:
             return ""
 
-    def call(self, method, path, body=None, user=False, token=""):
-        """One request: as an agent's plugin (the key), or as the user in the browser (a signed-in session)."""
-        headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{self.port}"}
+    def call(self, method, path, body=None, user=False, token="", headers=None):
+        """One request: as an agent's plugin (the key), or as the user in the browser (a signed-in session). `headers`
+        go with it besides, such as a cookie beside the key."""
+        headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{self.port}", **(headers or {})}
         if user:
             headers["Cookie"] = self.signed_in()
             if method != "GET":
@@ -197,10 +198,12 @@ class Agent:
         self.seen = []      # every message that reached this agent, in order
         self.config = {}
         self.declares = None
+        self.secret = ""    # what the daemon gave it to prove it's this session
 
     def register(self, succeeds=None):
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": self.name, "had_name": self.name if succeeds else None,
-                                                             "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds, "agent": self.declares})
+                                                             "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds, "agent": self.declares, "secret": self.secret})
+        self.secret = out.get("secret", self.secret)
         if code != 200:
             raise AssertionError(f"{self.name} couldn't register: {code} {out}")
         self.name, self.config = out.get("name", self.name), out.get("config", {})
@@ -208,17 +211,17 @@ class Agent:
 
     def poll(self, ack=True, holding=()):
         """One heartbeat: the new messages (and any handed out again). Registers again when the daemon forgot it."""
-        code, out = self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "ack": [], "holding": list(holding)})
+        code, out = self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "ack": [], "holding": list(holding), "secret": self.secret})
         if code == 404:
             self.register()
-            code, out = self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "ack": [], "holding": list(holding)})
+            code, out = self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "ack": [], "holding": list(holding), "secret": self.secret})
         if code != 200:
             raise AssertionError(f"{self.name}'s heartbeat: {code} {out}")
         self.name, self.config = out.get("name", self.name), out.get("config", self.config)
         inbox = out.get("inbox", [])
         self.seen += inbox
         if ack and inbox:
-            self.rig.call("POST", f"/api/sessions/{self.sid}/ack", {"ids": [m["id"] for m in inbox]})
+            self.rig.call("POST", f"/api/sessions/{self.sid}/ack", {"ids": [m["id"] for m in inbox], "secret": self.secret})
         return inbox
 
     def texts(self):
@@ -233,14 +236,14 @@ class Agent:
         return self.rig.wait(found, f"{self.name} to get a message with {part!r}; it has {[m['text'][:60] for m in self.seen]}", timeout)
 
     def send(self, ok=True, **body):
-        code, out = self.rig.call("POST", "/api/messages", {"from": self.sid, "from_name": self.name, **body})
+        code, out = self.rig.call("POST", "/api/messages", {"from": self.sid, "from_name": self.name, "secret": self.secret, **body})
         if ok and code != 200:
             raise AssertionError(f"{self.name} couldn't send {body}: {code} {out}")
         return out if ok else (code, out)
 
     def quit(self):
         """Claude Code exits: the plugin says so on its way out."""
-        self.rig.call("DELETE", f"/api/sessions/{self.sid}")
+        self.rig.call("DELETE", f"/api/sessions/{self.sid}", {"secret": self.secret})
 
     def restart(self):
         """Claude Code quit and started again in the folder: a new session that says nothing of the old one but the
@@ -249,14 +252,15 @@ class Agent:
         self.sid = str(uuid.uuid4())
         self.seen = []
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": os.path.basename(self.cwd), "had_name": self.name,
-                                                             "cwd": self.cwd, "plugin": "rig", "agent": self.declares})
+                                                             "cwd": self.cwd, "plugin": "rig", "agent": self.declares, "secret": ""})
+        self.secret = out.get("secret", "")
         if code != 200:
             raise AssertionError(f"{self.name} couldn't register: {code} {out}")
         self.name, self.config = out.get("name", self.name), out.get("config", {})
         return out
 
     def summary(self, text):
-        self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "summary": text, "summary_kind": "model"})
+        self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "summary": text, "summary_kind": "model", "secret": self.secret})
 
     def clear(self):
         """A /clear or resume: the same agent under a new session id, as the plugin announces it."""
