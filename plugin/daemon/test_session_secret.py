@@ -196,7 +196,8 @@ class SessionSecret(unittest.TestCase):
     def test_the_key_reads_no_party_that_is_not_a_session_here(self):
         # The user, a space, a chat channel and a named agent's queue have no secret of their own: ?session= is for
         # a session's own mail, so those (and ids nobody has) get the same answer, and nothing tells them apart.
-        lead, boss = self.rig.agent("lead", space="acme"), self.rig.agent("boss", space="acme")
+        lead = self.rig.agent("lead", space="acme")
+        self.rig.agent("boss", space="acme")
         self.rig.user("POST", "/api/web/send", {"to": "boss", "text": "from the user to boss"})
         lead.send(to="space", kind="announcement", text="to the space")
         log = json.dumps(self.rig.user("GET", "/api/messages")["messages"])
