@@ -4,6 +4,8 @@ import copy
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -643,7 +645,8 @@ class HerdrLaunchTest(unittest.TestCase):
         words = [w.replace("''", "'") for w in re.findall(r"'((?:[^']|'')*)'", command)]
         if not ps5:
             return words
-        line = " ".join(f'"{w}"' if re.search(r"\s", w) else w for w in words)
+        wrapped = [any(c.isspace() and w[:i].count('"') % 2 == 0 for i, c in enumerate(w)) for w in words]
+        line = " ".join(f'"{w}"' if wrap else w for w, wrap in zip(words, wrapped))
         args, cur, quoted, i = [], "", False, 0
         while i < len(line):
             run = re.match(r'(\\*)("?)', line[i:])
@@ -701,6 +704,55 @@ class HerdrLaunchTest(unittest.TestCase):
                     # And when the program itself is started by that first PowerShell.
                     direct = d.declared_argv({"declares": "web"}, ["claude.exe", *extra])[-1].split("& ", 1)[1]
                     self.assertEqual(self.native_args(direct, ps == self.PS5), ["claude.exe", *extra])
+
+    def real_ps5(self):
+        """Windows PowerShell, checked to be 5.1, and a program that prints the arguments and agent name it was given."""
+        ps = shutil.which("powershell")
+        self.assertTrue(ps, "Windows has no powershell.exe")
+        version = subprocess.run([ps, "-NoProfile", "-Command", "\"$($PSVersionTable.PSVersion)\""],
+                                 timeout=60, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+        self.assertTrue(version.startswith("5.1"), version)
+        folder = os.path.join(tempfile.mkdtemp(prefix="ps5-"), "it's a dir")
+        os.mkdir(folder)
+        show = os.path.join(folder, "show.py")
+        with open(show, "w") as f:
+            f.write("import json, os, sys\nprint(json.dumps([os.environ.get('PEERLINK_AGENT'), sys.argv[1:]]))\n")
+        return ps, show
+
+    def received(self, argv):
+        r = subprocess.run(argv, timeout=60, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            self.fail(f"{argv} printed {r.stdout!r} {r.stderr!r}")
+
+    @unittest.skipUnless(os.name == "nt", "runs the real Windows PowerShell")
+    def test_settings_arrive_through_the_real_windows_powershell(self):
+        ps, show = self.real_ps5()
+        self.windows(ps)
+        # `claude` as a profile would define it: a function that passes its arguments to the program.
+        function = f"function claude {{ & {d.ps_quote(sys.executable)} {d.ps_quote(show)} @args }}; "
+        for folder in ("D:\\mem", "D:\\my mem", "D:\\it's", "D:\\mem\\", "D:\\", "D:\\it's\\my mem\\"):
+            extra = ["--model", "opus[1m]", "--settings", json.dumps({"autoMemoryDirectory": folder})]
+            inner = d.claude_argv("claude.exe", extra)
+            inner[-1] = function + inner[-1]
+            with self.subTest(folder=folder, hops="one, claude a function"):
+                self.assertEqual(self.received(inner)[1], extra)
+            with self.subTest(folder=folder, hops="one, the program"):
+                self.assertEqual(self.received(d.declared_argv({"declares": "web"}, [sys.executable, show, *extra])), ["web", extra])
+            with self.subTest(folder=folder, hops="two"):
+                self.assertEqual(self.received(d.declared_argv({"declares": "web"}, inner)), ["web", extra])
+
+    @unittest.skipUnless(os.name == "nt", "runs the real Windows PowerShell")
+    def test_the_model_matches_windows_powershell(self):
+        ps, show = self.real_ps5()
+        words = ["plain", "two words", "it's", "D:\\mem\\", "D:\\my mem\\", self.SETTINGS, '{"d":"my mem"}', '"a b" c', '{"d": "D:\\\\"}']
+        for word in words:
+            for quote in (d.ps_quote, lambda w: d.ps_arg(ps, w)):
+                with self.subTest(word=quote(word)):
+                    command = f"{quote(word)} 'end'"
+                    real = self.received([ps, "-NoProfile", "-Command", f"& {d.ps_quote(sys.executable)} {d.ps_quote(show)} {command}"])[1]
+                    self.assertEqual(real, self.native_args(command, True))
 
     def test_an_agent_starts_in_a_herdr_terminal_that_outlives_the_daemons(self):
         sp = {"id": "s9", "dir": "/x/api", "name": "shop-client", "space": "shopfront"}
