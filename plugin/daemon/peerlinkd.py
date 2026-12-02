@@ -9543,6 +9543,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.teams_api(rest[1:], method)
 
         if len(rest) == 2 and rest[0] == "issues" and method == "POST":
+            # Triage is yours, in the browser: accepting makes a task for the maintainer, so an agent holding the key
+            # must not accept, dismiss, close or note a report, not even with your cookie beside the key.
+            if not browser or self.key_ok():
+                return self.reply(403, {"error": "feedback is triaged from the web UI, in your browser"})
             code, out = update_feedback(rest[1], self.body())
             return self.reply(code, out)
         if rest == ["issues"]:
