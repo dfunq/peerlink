@@ -193,6 +193,28 @@ class SessionSecret(unittest.TestCase):
         self.start("s-1", pid=self.process().pid)
         self.assertEqual(self.mail("s-1")[0], 403)
 
+    def test_the_key_reads_no_party_that_is_not_a_session_here(self):
+        # The user, a space, a chat channel and a named agent's queue have no secret of their own: ?session= is for
+        # a session's own mail, so those (and ids nobody has) get the same answer, and nothing tells them apart.
+        lead, boss = self.rig.agent("lead", space="acme"), self.rig.agent("boss", space="acme")
+        self.rig.user("POST", "/api/web/send", {"to": "boss", "text": "from the user to boss"})
+        lead.send(to="space", kind="announcement", text="to the space")
+        log = json.dumps(self.rig.user("GET", "/api/messages")["messages"])
+        for text in ("from the user to boss", "to the space"):
+            self.assertIn(text, log)  # control: they are in the log, for the browser
+        unknown = self.mail("nobody-here")
+        self.assertIn(unknown[0], (403, 404))
+        for sid in ("user", "space:acme", "space", "discord:1", "discord", "agent:boss", "agent:lead", "nobody-here"):
+            for secret in (None, "", "guess"):
+                with self.subTest(sid=sid, secret=secret):
+                    code, out = self.mail(sid, secret)
+                    self.assertEqual((code, out), unknown)
+                    self.assertNotIn("messages", out)
+        # Control: a session here with no secret still reads its own mail by its id.
+        self.older("v-1")
+        self.rig.agent("x").send(to="v-1", text="to v-1")
+        self.assertEqual([m["text"] for m in self.mail("v-1")[1]["messages"]], ["to v-1"])
+
     def test_the_cli_lists_its_sessions_mail_inside_an_agent_and_points_to_the_web_ui_outside(self):
         self.older("v-1")
         boss = self.rig.agent("boss")

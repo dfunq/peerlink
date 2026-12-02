@@ -4549,11 +4549,20 @@ NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart
 
 
 def mail_readable(sid, secret):
-    """Whether a key caller may read session `sid`'s mail. Stricter than secret_ok: a session that was ever given a
-    secret is read only with it, also before it was shown back and after its process ended, since reading takes
-    nothing away from anyone. Called with the lock held."""
+    """Whether a key caller may read session `sid`'s mail. Only a session this daemon knows has mail of its own: the
+    user, a space, a chat channel or a named agent's queue ("user", "space:*", "discord:*", "agent:*") is none, and
+    is read only in the browser. Stricter than secret_ok: a session that was ever given a secret is read only with
+    it, also before it was shown back and after its process ended, since reading takes nothing away from anyone.
+    Called with the lock held."""
+    if sid not in sessions and sid not in session_secrets:
+        return False
     s = session_secrets.get(sid) or {}
     return not s.get("hash") or hmac.compare_digest(s["hash"], secret_hash(secret))
+
+
+# One answer for every refused read, so a caller can't tell an id that exists from one that doesn't.
+NOT_YOUR_MAIL = {"error": "no session here with that id and secret: a session reads only its own mail, with its own "
+                          "secret; the whole log is read in the web UI, in your browser"}
 
 
 def session_mail(sid, limit):
@@ -9296,7 +9305,7 @@ class Handler(BaseHTTPRequestHandler):
                     sid = q["session"][0]
                     given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
                     if not mail_readable(sid, given):
-                        return self.reply(403, NOT_THAT_SESSION)
+                        return self.reply(403, NOT_YOUR_MAIL)
                     return self.reply(200, {"messages": session_mail(sid, limit)})
             if method == "POST":
                 b = self.body()
