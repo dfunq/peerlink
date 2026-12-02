@@ -4466,6 +4466,67 @@ AGENT_SESSIONS_KEPT = 2000
 AGENT_KEPT_S = 60 * 86400
 
 
+# session id -> {"hash", "pid", "new"}: the secret a session proves itself with when it registers again, ends, or hands
+# its agent on to the next session (a /clear). Ids and pids are no secret, every key holder sees them. Only a hash is
+# kept, through a daemon restart. "new": given out but not shown back yet, so a reply that got lost locks nobody out.
+session_secrets = {}
+SESSION_SECRET = secrets.token_hex(32)  # what they're made from; a session that asks twice before using it gets the same
+
+
+def secret_hash(secret):
+    return hashlib.sha256(str(secret).encode("utf-8", "replace")).hexdigest() if secret else ""
+
+
+def secret_held(sid):
+    """Whether a session's secret still counts: while its process runs, or, with no pid, while a session with that
+    secret is registered. One that ended lets go, so a resume without it works. Called with the lock held."""
+    s = session_secrets.get(sid)
+    if not s or s.get("new"):
+        return False
+    if s.get("pid"):
+        return pid_alive(s["pid"])
+    return any((session_secrets.get(r) or {}).get("hash") == s["hash"] for r in sessions)
+
+
+def secret_ok(sid, secret):
+    """Whether a caller may act as session `sid` or continue it. One with no secret (an older plugin's) asks for none."""
+    return not secret_held(sid) or hmac.compare_digest(session_secrets[sid]["hash"], secret_hash(secret))
+
+
+def secret_shown(sid, secret):
+    """A session showed the secret it was given: from now on it counts. Called with the lock held."""
+    s = session_secrets.get(sid)
+    if s and s.get("new") and hmac.compare_digest(s["hash"], secret_hash(secret)):
+        s.pop("new")
+        save_agents()
+
+
+def secret_for(sid, b, old):
+    """The secret a session registering now uses: the one it already has, or that of the session it continues, else a
+    new one. '' for a plugin that doesn't say it keeps one. Called once secret_ok, with the lock held."""
+    given = str(b.get("secret") or "")
+    pid = b.get("pid") or (session_secrets.get(sid) or {}).get("pid")
+    for known in (sid, old):
+        s = session_secrets.get(known or "")
+        if s and given and hmac.compare_digest(s["hash"], secret_hash(given)):
+            session_secrets[sid] = {"hash": s["hash"], "pid": pid}
+            return given
+    if "secret" not in b:
+        session_secrets.pop(sid, None)
+        return ""
+    given = sign(f"session:{sid}", SESSION_SECRET)
+    session_secrets[sid] = {"hash": secret_hash(given), "pid": pid, "new": True}
+    return given
+
+
+def agent_kept(aid, sid):
+    """Whether the session an agent last ran in still runs and keeps it from session `sid`, which has another secret
+    or none. Called with the lock held."""
+    last = (agents.get(aid or "") or {}).get("sid")
+    mine = (session_secrets.get(sid) or {}).get("hash")
+    return bool(last) and last != sid and secret_held(last) and session_secrets[last]["hash"] != mine
+
+
 agent_seq = [0]  # the highest agent id ever handed out: kept in agents.json, so a deleted agent's id never returns
 
 
@@ -4481,6 +4542,8 @@ def load_agents():
             agents[a["id"]] = a
         agent_of.update({k: v for k, v in data.get("sessions", {}).items() if v in agents})
         agent_seq[0] = int(data.get("seq") or 0)
+        if not reboot.rebooted(data.get("boot") or 0, reboot.boot_time()):  # after a reboot the pids are other processes'
+            session_secrets.update({k: v for k, v in (data.get("secrets") or {}).items() if v.get("hash")})
     except (KeyError, TypeError, AttributeError, ValueError):
         pass
     # Ids handed out before the counter was kept can live on where their agent no longer does: in a spawn, or a
@@ -4500,8 +4563,14 @@ def new_agent_id():
 def save_agents():
     for gone in list(agent_of)[:-AGENT_SESSIONS_KEPT]:
         agent_of.pop(gone)
+    for gone in [s for s, v in session_secrets.items() if not v.get("new") and s not in sessions and not secret_held(s)]:
+        session_secrets.pop(gone)
+    for gone in [s for s, v in session_secrets.items() if v.get("new") and s not in sessions]:
+        session_secrets.pop(gone)
+    kept = {s: v for s, v in session_secrets.items() if not v.get("new")}
     try:
-        write_json(AGENTS_PATH, {"agents": list(agents.values()), "sessions": agent_of, "seq": agent_seq[0]})
+        write_json(AGENTS_PATH, {"agents": list(agents.values()), "sessions": agent_of, "seq": agent_seq[0],
+                                 "secrets": kept, "boot": BOOT[0]})
     except OSError as err:
         log("could not save agents:", err)
 
@@ -4601,6 +4670,8 @@ def declare(rec, b):
     if not named_agent(name):
         return "", f"there is no agent called {name}: peerlink agent new {name} makes one"
     pid, old = b.get("pid"), b.get("succeeds")
+    if agent_kept(next((a["id"] for a in agents.values() if a.get("declared") == name), None), rec["id"]):
+        return "", f"{name} is already running: this session is a guest"
     for r in sessions.values():
         if r["id"] == rec["id"] or r.get("declared") != name:
             continue
@@ -4651,9 +4722,12 @@ def agent_for(rec, old=None):
     if holder:
         split_warning(aid, holder, rec)
         aid = None
+    elif agent_kept(aid, rec["id"]):  # an id it once had is no proof of being it
+        log("agent", rec["id"], "isn't", aid, "which still runs: it didn't show that session's secret")
+        aid = None
     if aid not in agents:
         known = [a for a in agents.values() if claim and not a.get("declared") and claim in (a["name"].lower(), str(a.get("reg") or "").lower())
-                 and not ((r := agent_session(a["id"])) and r["id"] != rec["id"])]
+                 and not ((r := agent_session(a["id"])) and r["id"] != rec["id"]) and not agent_kept(a["id"], rec["id"])]
         # A worker a spawn just started is new each time: a hire under the name of one that just retired here is
         # another agent, and never takes that one's id, its identity or its unread mail.
         hire = any(sp.get("worker") and sp.get("agent_id") == rec["id"] and not sp.get("agent") for sp in spawns.values())
@@ -8560,6 +8634,14 @@ class Handler(BaseHTTPRequestHandler):
             if not sid:
                 return self.reply(400, {"error": "id required"})
             with lock:
+                # A session's id and pid are known to every key holder; only its secret makes the caller that session.
+                if not secret_ok(sid, b.get("secret")):
+                    log("agent", sid, "refused: it's running, and the caller doesn't have its secret")
+                    return self.reply(403, {"error": "this session is running and has a secret you didn't show: restart Claude Code to register again"})
+                if b.get("succeeds") and not secret_ok(b["succeeds"], b.get("secret")):
+                    log("agent", sid, "doesn't continue", b["succeeds"], "whose secret it doesn't have: it's a new session")
+                    b["succeeds"] = None
+                secret = secret_for(sid, b, b.get("succeeds"))
                 fresh = sid not in sessions and not b.get("succeeds")
                 rec = sessions.get(sid, {"id": sid, "started": time.time()})
                 declared, refused = declare(rec, b)
@@ -8665,6 +8747,8 @@ class Handler(BaseHTTPRequestHandler):
             save_running()
             with lock:  # client_config walks the sessions, which every other agent registering now is changing
                 out = {"id": sid, "name": display_name(rec), "config": client_config(sid), "previous": previous, "declared": declared, "guest": refused}
+                if secret:
+                    out["secret"] = secret
             return self.reply(200, out)
 
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "heartbeat" and method == "POST":
@@ -8674,6 +8758,7 @@ class Handler(BaseHTTPRequestHandler):
                 rec = sessions.get(sid)
                 if rec is None:
                     return self.reply(404, {"error": "unknown agent; register again"})
+                secret_shown(sid, b.get("secret"))
                 back = not is_live(rec)
                 rec["last_seen"] = time.time()
                 if back:  # it was silent past its ttl without being dropped: what was held for it meanwhile is its own
@@ -8770,7 +8855,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(code, {**out, "config": client_config(rec["id"])})
 
         if len(rest) == 2 and rest[0] == "sessions" and method == "DELETE":
+            b = self.body()
             with lock:
+                if not secret_ok(rest[1], b.get("secret")):
+                    return self.reply(403, {"error": "only the session itself says it ended"})
+                session_secrets.pop(rest[1], None)
                 session_left(rest[1], (q.get("reason") or [""])[0])
                 session_gone(rest[1])
             save_running()

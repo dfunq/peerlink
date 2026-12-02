@@ -27,7 +27,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
       state.forget = false
       return { value: { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: 'unknown agent; register again' }) } }
     }
-    if (path === '/api/sessions') return ok({ id: body.id, name: body.name, config: { poll_interval_ms: 600000, ...config }, previous })
+    if (path === '/api/sessions') return ok({ ...(config.secret ? { secret: config.secret } : {}), id: body.id, name: body.name, config: { poll_interval_ms: 600000, ...config }, previous })
     if (path === '/api/peers') return ok({ peers })
     if (path.endsWith('/threads')) return ok(state.threads)
     if (path === '/api/web/link') return ok({ url: 'http://127.0.0.1:7899/login?t=x', expires_in_s: 60 })
@@ -1612,6 +1612,36 @@ test('after /clear the agent stays registered, and its new session takes over th
   const again = daemon.posted.filter(p => p.path === '/api/sessions').at(-1)!.body
   expect(again.id).toBe('new-session')
   expect(again.succeeds).toBe('me-session')
+})
+
+test('a session shows the secret the daemon gave it when it registers again, after a /clear, a reload and at its end', async ($, on) => {
+  const { clock, ids, store } = engine(on)
+  const daemon = fakeDaemon(on, 1, null, [], { secret: 's3cret' })
+  on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
+  await $.session.start(START)
+  expect(daemon.posted.find(p => p.path === '/api/sessions')!.body.secret).toBe('')
+  expect(store.secrets).toEqual({ 'me-session': 's3cret' })
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(daemon.posted.filter(p => p.path.endsWith('/heartbeat') && 'busy' in p.body).at(-1)!.body.secret).toBe('s3cret')
+  ids.current = 'new-session'
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  const again = daemon.posted.filter(p => p.path === '/api/sessions').at(-1)!.body
+  expect([again.id, again.succeeds, again.secret]).toEqual(['new-session', 'me-session', 's3cret'])
+  expect(store.secrets).toEqual({ 'me-session': 's3cret', 'new-session': 's3cret' })
+  await $.session.end({ reason: 'other', sessionId: 'new-session' } as any)
+  for (let i = 0; i < 5; i++) await settle()
+  expect(daemon.posted.at(-1)!.path).toBe('/api/sessions/new-session')
+  expect(daemon.posted.at(-1)!.body).toEqual({ secret: 's3cret' })
+})
+
+test('a reloaded plugin finds its session\'s secret', async ($, on) => {
+  const { store } = engine(on)
+  store.secrets = { 'me-session': 'kept' }
+  const daemon = fakeDaemon(on)
+  await $.session.start(START)
+  expect(daemon.posted.find(p => p.path === '/api/sessions')!.body.secret).toBe('kept')
 })
 
 for (const reason of ['prompt_input_exit', 'other'])

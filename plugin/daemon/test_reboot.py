@@ -165,8 +165,8 @@ class AfterARestart(unittest.TestCase):
             a = Agent(rig, name, rig.folder(name))
             a.register()
             out[name] = a
-        rig.call("DELETE", f"/api/sessions/{out['done'].sid}?reason=prompt_input_exit")  # /exit: on purpose
-        rig.call("DELETE", f"/api/sessions/{out['shut'].sid}?reason=other")  # a signal, as a shutdown sends
+        rig.call("DELETE", f"/api/sessions/{out['done'].sid}?reason=prompt_input_exit", {"secret": out['done'].secret})  # /exit: on purpose
+        rig.call("DELETE", f"/api/sessions/{out['shut'].sid}?reason=other", {"secret": out['shut'].secret})  # a signal, as a shutdown sends
         return out
 
     def question(self, rig):
