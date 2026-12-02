@@ -34,7 +34,9 @@ class WholePath(unittest.TestCase):
             self.assertTrue(peerlinkd.whole_path(p, ntpath), p)
 
     def test_this_system(self):
-        for p in RELATIVE + (WINDOWS_RELATIVE if os.name == "nt" else []):
+        # Windows expands ~user to a folder beside your home whether or not that user exists: a whole path there.
+        here = [p for p in RELATIVE if not (os.name == "nt" and p.startswith("~"))]
+        for p in here + (WINDOWS_RELATIVE if os.name == "nt" else []):
             self.assertIn("absolute", peerlinkd.attachments([p])[1] or "", p)
         self.assertEqual(peerlinkd.attachments([os.path.abspath(__file__)]), ([os.path.abspath(__file__)], None))
 
