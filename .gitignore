@@ -8,3 +8,4 @@ plugin/.claude-plugin/types/
 .jira-tickets.md
 node_modules/
 plans/
+.hallmark/
