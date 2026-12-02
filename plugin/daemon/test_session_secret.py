@@ -1,5 +1,6 @@
 """A session's id and pid are known to every key holder: only the secret the daemon gave it lets a caller register as
 it, continue it (a /clear), take its agent or end it. A session on an older plugin has none and works as before."""
+import json
 import os
 import subprocess
 import sys
@@ -139,29 +140,146 @@ class SessionSecret(unittest.TestCase):
         self.older("v")
         second = self.process()
         self.older("v", pid=second.pid)
-        self.end(self.proc)  # the first one closes: the second still runs without a secret
+        self.assertNotIn("secret", self.reg("v", secret="", pid=os.getpid()))
+        self.end(self.proc)  # the first one closes: the second registers again and counts from now on
+        self.older("v", pid=second.pid)
         self.assertNotIn("secret", self.reg("v", secret="", pid=os.getpid()))
         self.assertEqual(self.drop("v"), 200)
 
-    def test_a_clear_gives_a_secret_but_a_stranger_cant_keep_the_agent_with_one(self):
+    def test_a_clear_gives_a_secret_and_the_older_id_is_no_way_back(self):
         mine = self.older("v-1")
         secret = self.start("v-2", succeeds="v-1")
         self.assertEqual(self.agent_of("v-2"), mine)
-        self.reg("v-2", code=403, secret="")  # its id is its own
-        self.assertEqual(self.drop("v-2"), 403)
-        self.reg("v-2", secret=secret)
-        # Were v-2 a stranger quoting v-1's pid, v-1 gets its agent back once the stranger is gone quiet, as before.
-        self.rig.crash()
-        self.reg("v-1")
-        self.assertEqual(self.agent_of("v-1"), mine)
+        for how in ("live", "after a daemon restart"):
+            with self.subTest(how=how):
+                if how == "after a daemon restart":
+                    self.rig.crash()
+                self.reg("v-2", code=403, secret="")
+                self.assertEqual(self.drop("v-2"), 403)
+                self.reg("v-1")
+                self.assertNotEqual(self.agent_of("v-1"), mine)
+                self.reg("v-2", secret=secret)
+                self.assertEqual(self.agent_of("v-2"), mine)
 
-    def test_a_stranger_cant_keep_a_named_agent_from_a_session_without_a_secret(self):
+    def planted(self, plant):
+        """A guest agent whose session ended and came back, and what a caller gets that (plant) was it in between."""
+        caller = self.process()
+        self.drop("s", secret=self.start("s"))
+        mine = self.agents_of("s")
+        if plant:
+            self.assertEqual(self.older("x", pid=caller.pid, succeeds="s"), mine)
+            self.assertEqual(self.drop("x"), 200)
+        secret = self.start("s")
+        self.assertEqual(self.agent_of("s"), mine)
+        return mine, secret, caller
+
+    def agents_of(self, sid):
+        with open(os.path.join(self.rig.home, "agents.json"), encoding="utf-8") as f:
+            return json.load(f)["sessions"].get(sid)
+
+    def test_a_planted_session_without_a_secret_takes_no_guest_agent(self):
+        for plant in (False, True):
+            for how in ("live", "after a daemon restart"):
+                with self.subTest(plant=plant, how=how):
+                    mine, secret, caller = self.planted(plant)
+                    if how != "live":
+                        self.rig.crash()
+                    for pid in (None, self.proc.pid, caller.pid):
+                        self.reg("x", pid=pid, succeeds="s")
+                        self.assertNotEqual(self.agent_of("x"), mine)
+                        self.reg("x", pid=pid, secret="")
+                        self.assertNotEqual(self.agent_of("x"), mine)
+                    self.reg("s", secret=secret)
+                    self.assertEqual(self.agent_of("s"), mine)
+                    self.drop("x"), self.drop("s", secret=secret)
+                    self.end(caller)
+
+    def test_a_planted_session_without_a_secret_takes_no_named_agent(self):
         self.rig.agent("web", named=True).quit()
-        self.older("v", agent="web")
-        self.assertEqual(self.reg("x", agent="web", succeeds="v", secret="")["declared"], "web")
-        self.beat("x", secret=self.reg("x", agent="web", secret="")["secret"])
-        self.rig.crash()
-        self.assertEqual(self.reg("v", agent="web")["declared"], "web")
+        for plant in (False, True):
+            with self.subTest(plant=plant):
+                caller = self.process()
+                if plant:
+                    self.assertEqual(self.reg("x", agent="web", pid=caller.pid)["declared"], "web")
+                    self.assertEqual(self.drop("x"), 200)
+                secret = self.reg("s", agent="web", secret="")["secret"]
+                self.beat("s", secret=secret)
+                self.rig.crash()
+                self.assertIn("already running", self.reg("x", agent="web", pid=caller.pid)["guest"])
+                self.assertEqual(self.reg("s", agent="web", secret=secret)["declared"], "web")
+                self.drop("x"), self.drop("s", secret=secret)
+
+    def test_a_callers_pid_doesnt_keep_a_session_without_a_secret(self):
+        for claim in (False, True):
+            for how in ("live", "after a daemon restart"):
+                with self.subTest(claim=claim, how=how):
+                    sid, proc, caller = f"v-{claim}-{how.replace(' ', '-')}", self.process(), self.process()
+                    self.older(sid, pid=proc.pid)
+                    if claim:
+                        self.older(sid, pid=caller.pid)
+                    self.end(proc)
+                    if how != "live":
+                        self.rig.crash()
+                    self.assertTrue(self.start(sid))
+                    self.reg(sid, code=403, pid=caller.pid)
+
+    def test_a_caller_with_no_pid_denies_an_ended_session_no_secret(self):
+        for n, forged in enumerate((None, {}, {"pid": 0}, {"pid": -1}, {"pid": "x"}, {"pid": 10 ** 20}, {"pid": True, "secret": ""}, {"secret": ""})):
+            for how in ("live", "after a daemon restart", "after a crash"):
+                with self.subTest(forged=forged, how=how):
+                    sid, proc = f"s-{n}-{how.replace(' ', '-')}", self.process()
+                    secret = self.start(sid, pid=proc.pid)
+                    if how == "after a crash":
+                        self.end(proc)
+                    else:
+                        self.drop(sid, secret=secret)
+                    if forged is not None:
+                        out = self.reg(sid, **{"pid": None, **forged})
+                        self.assertNotIn("secret", out)
+                        self.beat(sid)
+                    if how == "after a daemon restart":
+                        self.rig.crash()
+                    self.start(sid)
+                    self.reg(sid, code=403, pid=None)
+
+    def test_a_session_that_lost_its_agent_is_told_and_gets_it_and_its_mail_back_after_a_restart(self):
+        for named in (False, True):
+            for cleared in (False, True):
+                with self.subTest(named=named, cleared=cleared):
+                    b = {"agent": f"web{int(cleared)}"} if named else {}
+                    if named:
+                        self.rig.agent(b["agent"], named=True).quit()
+                    tag = f"{named}-{cleared}"
+                    proc, other = self.process(), self.process()
+                    boss = self.rig.agent(f"boss-{tag}".lower())
+                    mine = self.older(f"v-{tag}", pid=proc.pid, **b)
+                    # A caller who quotes the session's pid continues it, then goes quiet with mail unread.
+                    self.start(f"x-{tag}", succeeds=f"v-{tag}", pid=proc.pid, **b)
+                    self.assertEqual(self.agent_of(f"x-{tag}"), mine)
+                    code, sent = self.rig.call("POST", "/api/messages", {"from": boss.sid, "to": f"x-{tag}", "text": f"hold {tag}"})
+                    self.assertEqual(code, 200, sent)
+                    self.rig.crash()
+                    sid = f"v-{tag}"
+                    if cleared:
+                        sid = f"w-{tag}"
+                    self.reg(sid, pid=proc.pid, **b, **({"succeeds": f"v-{tag}"} if cleared else {}))
+                    self.assertNotEqual(self.agent_of(sid), mine)
+                    told = self.beat(sid)[1]["inbox"]
+                    got = [m["text"] for m in told]
+                    self.assertTrue(any("Restart Claude Code" in t for t in got), got)
+                    self.assertFalse(any("hold" in t for t in got), got)
+                    self.reg(sid, pid=proc.pid, **b)
+                    self.assertEqual(self.beat(sid, ack=[m["id"] for m in told])[1]["inbox"], [])  # said once
+                    self.end(proc)
+                    self.start_quiet(sid, other.pid, b)
+                    self.assertEqual(self.agent_of(sid), mine)
+                    texts = [m["text"] for m in self.beat(sid)[1]["inbox"]]
+                    self.assertIn(f"hold {tag}", " ".join(texts))
+
+    def start_quiet(self, sid, pid, b):
+        out = self.reg(sid, secret="", pid=pid, **b)
+        self.assertTrue(out.get("secret"))
+        return out
 
     def test_a_secret_is_never_given_out_again(self):
         first = self.start("s-1")

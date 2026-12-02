@@ -4470,8 +4470,9 @@ AGENT_KEPT_S = 60 * 86400
 # on to the next session (a /clear). Ids and pids are no secret, every key holder sees them. Only a hash is kept, through
 # a daemon restart. One given out but not shown back yet also has "new", the secret itself, in memory only: asked again
 # after a reply that got lost, the same process gets the same one.
-# With no "hash": a session running without a secret (an older plugin's), and the "agents" it has been. A caller can't be
-# told from it, so nobody gets a secret as it while its process runs: that would lock the real one out.
+# With no "hash": a session running without a secret (an older plugin's). A caller can't be told from it, so nobody gets a
+# secret as it while the process it was first seen with runs: that would lock the real one out. It says this of the
+# session id alone, never of an agent.
 session_secrets = {}
 
 
@@ -4491,13 +4492,11 @@ def secret_held(sid):
 
 
 def unsecured(sid):
-    """Whether a session was seen running without a secret and its process may still run (no pid: can't be told).
-    Called with the lock held, before a registering caller's pid is taken."""
+    """Whether a session was seen running without a secret and that process may still run (no pid: can't be told). A pid
+    it registers with later doesn't count: anyone can say one, and would keep it without a secret. Called with the
+    lock held."""
     s = session_secrets.get(sid)
-    if not s or s.get("hash"):
-        return False
-    other = (sessions.get(sid) or {}).get("pid")  # the same session resumed in a second terminal
-    return pid_alive(s.get("pid")) or bool(other and pid_alive(other))
+    return bool(s) and not s.get("hash") and pid_alive(s.get("pid"))
 
 
 def secret_ok(sid, secret):
@@ -4519,33 +4518,53 @@ def secret_for(sid, b, old):
     given, s = str(b.get("secret") or ""), session_secrets.get(sid) or {}
     matches = lambda kept: bool(given and kept and hmac.compare_digest(kept.get("hash") or "", secret_hash(given)))
     if unsecured(sid):
-        if not pid_alive(s.get("pid")):
-            s["pid"] = sessions[sid]["pid"]
         return ""
-    pid = b.get("pid") or s.get("pid")
+    pid = known_pid(b) or s.get("pid")
     if not matches(s) and s.get("new") and pid_alive(s.get("pid")):  # another process neither gets it nor replaces it
         return s["new"] if "secret" in b and str(b.get("pid")) == str(s.get("pid")) else ""
     if matches(s) or matches(session_secrets.get(old or "")):
         session_secrets[sid] = {"hash": secret_hash(given), "pid": pid}
         return given
+    # With no pid nothing says when it ends, so an id from before gets no mark and no secret that way: either would keep
+    # the real session, resumed later, from getting its own.
+    if not known_pid(b) and sid in agent_of:
+        return ""
     if "secret" not in b:
-        session_secrets[sid] = {"pid": b.get("pid")}
+        session_secrets[sid] = {"pid": known_pid(b)}
         return ""
     new = secrets.token_hex(32)  # never made from anything: one given out earlier under this id is no use later
-    session_secrets[sid] = {"hash": secret_hash(new), "pid": b.get("pid"), "new": new}
+    session_secrets[sid] = {"hash": secret_hash(new), "pid": known_pid(b), "new": new}
     return new
+
+
+def known_pid(b):
+    """The pid a registering session gives, or None when it's none a process can have."""
+    try:
+        pid = 0 if isinstance(b.get("pid"), bool) else int(b.get("pid") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return pid if 0 < pid <= (0xFFFFFFFF if os.name == "nt" else 0x7FFFFFFF) else None
 
 
 def agent_kept(aid, sid):
     """Whether the session an agent last ran in still runs and keeps it from session `sid`, which has another secret
-    or none. Not while a session without a secret that has been this agent still runs: whoever continued that one may
-    be a stranger, and the real one must be able to come back. Called with the lock held."""
+    or none. Called with the lock held."""
     last = (agents.get(aid or "") or {}).get("sid")
     if not last or last == sid or not secret_held(last):
         return False
-    if session_secrets[last]["hash"] == (session_secrets.get(sid) or {}).get("hash"):
-        return False
-    return not any(aid in (s.get("agents") or ()) and unsecured(k) for k, s in session_secrets.items())
+    return session_secrets[last]["hash"] != (session_secrets.get(sid) or {}).get("hash")
+
+
+def restart_notice(aid, rec):
+    """Tell a session without a secret that the agent it was runs in another session now, and how to get it back.
+    Called with the lock held."""
+    name = agents[aid]["name"]
+    log("agent", rec["id"], "lost", name, "to another session: told to restart Claude Code")
+    again = "start it again as that agent" if agents[aid].get("declared") else "resume this conversation (claude --resume)"
+    task_message(None, rec.get("cwd", ""), f"This session is no longer {name}: another session runs as {name} now, with a secret this "
+                 f"one doesn't have, because this Claude Code was already running when peerlink was updated. Tell your user: "
+                 f"Restart Claude Code and {again} to be {name} again once that session has ended; a /clear isn't enough. "
+                 f"What {name} hasn't read waits for it as mail for an agent that isn't running does.", prefer=rec)
 
 
 agent_seq = [0]  # the highest agent id ever handed out: kept in agents.json, so a deleted agent's id never returns
@@ -4689,7 +4708,7 @@ def declare(rec, b):
     if not named_agent(name):
         return "", f"there is no agent called {name}: peerlink agent new {name} makes one"
     pid, old = b.get("pid"), b.get("succeeds")
-    if agent_kept(next((a["id"] for a in agents.values() if a.get("declared") == name), None), rec["id"]):
+    if agent_kept(declared_id(name), rec["id"]):
         return "", f"{name} is already running: this session is a guest"
     for r in sessions.values():
         if r["id"] == rec["id"] or r.get("declared") != name:
@@ -4706,6 +4725,11 @@ def declare(rec, b):
         rec.pop("agent", None)
     rec.pop("_space", None)
     return name, ""
+
+
+def declared_id(name):
+    """The id of the agent record a named agent has, or None. Called with the lock held."""
+    return next((a["id"] for a in agents.values() if a.get("declared") == name), None)
 
 
 def named_record(name):
@@ -4730,19 +4754,27 @@ def agent_for(rec, old=None):
     and the session it last ran in (None when it's new or the same). Called with the lock held."""
     now = time.time()
     aid = rec.get("agent") or agent_of.get(old or "") or agent_of.get(rec["id"])
+    open_id = unsecured(rec["id"]) or bool(old and unsecured(old))
+    lost = ""
     claim = str(rec.pop("_claim", "") or "").lower()
     if rec.get("declared"):
         aid = named_record(rec["declared"])["id"]
     elif (agents.get(aid) or {}).get("declared"):
+        lost = aid if open_id and agent_kept(aid, rec["id"]) else ""
         aid = None  # the named agent it was runs elsewhere, or it declares no name now: a guest
     # An agent runs in one session. One still running in another terminal keeps it, and this session is another agent:
     # two sessions sharing one would take turns as it (its name, its lead badge) on every heartbeat.
+    was = (agents.get(aid) or {}).get("lost")  # the agent this one was before another session took it: back once let go
+    if was in agents and not agent_kept(was, rec["id"]) and not any(r.get("agent") == was and r["id"] != rec["id"] and is_live(r)
+                                                                   and pid_alive(r.get("pid")) for r in sessions.values()):
+        aid = was
     holder = next((r for r in sessions.values() if aid and r.get("agent") == aid and running_elsewhere(r, rec)), None)
     if holder:
         split_warning(aid, holder, rec)
         aid = None
     elif agent_kept(aid, rec["id"]):  # an id it once had is no proof of being it
         log("agent", rec["id"], "isn't", aid, "which still runs: it didn't show that session's secret")
+        lost = aid if open_id else ""
         aid = None
     if aid not in agents:
         known = [a for a in agents.values() if claim and not a.get("declared") and claim in (a["name"].lower(), str(a.get("reg") or "").lower())
@@ -4765,8 +4797,10 @@ def agent_for(rec, old=None):
     if rec.get("terminal") and not held:
         a["terminal"] = rec["terminal"]
     rec["agent"] = agent_of[rec["id"]] = aid
-    if unsecured(rec["id"]) and aid not in (been := session_secrets[rec["id"]].setdefault("agents", [])):
-        been.append(aid)
+    if lost:
+        if not agents[lost].get("declared"):  # a named one is its again by starting as it
+            a["lost"] = lost
+        restart_notice(lost, rec)
     # The spawn that started it knows its agent for good: agent_of forgets old sessions.
     for sp in spawns.values():
         if sp.get("agent_id") == rec["id"] and not sp.get("agent"):
@@ -8881,7 +8915,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not secret_ok(rest[1], b.get("secret")):
                     return self.reply(403, {"error": "only the session itself says it ended"})
                 if not unsecured(rest[1]):  # its process still runs, so it may be someone else saying it ended
-                    session_secrets.pop(rest[1], None)
+                    if session_secrets.pop(rest[1], None):
+                        save_agents()  # or a daemon restart brings it back, and the resume is refused
                 session_left(rest[1], (q.get("reason") or [""])[0])
                 session_gone(rest[1])
             save_running()
