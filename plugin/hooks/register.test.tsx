@@ -57,7 +57,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
         task: { id: 't3', title: 'Add /health', owner: 'web', requester: 'acme', status: 'in_progress', updated: 950, blocked: '', depth: 0, log: [{ ts: 950, by: 'web', kind: 'progress', text: 'Route added' }] },
         below: [{ id: 't5', title: 'Probe config', owner: 'api', requester: 'web', status: 'open', updated: 960, blocked: 'needs the staging URL', depth: 1, log: [], last: null, note: '' }],
       })
-    if (path === '/api/messages' && body?.default) return ok({ id: 'm9', to: 'x', status: 'waiting in their Inbox', note: 'they have 30 min to answer; after that you\'re told to go with your default', about_task: 't3' })
+    if (path === '/api/messages' && body?.default) return ok({ id: 'm9', to: 'x', status: 'delivered', note: 'they have 30 min to answer; after that you\'re told to go with your default', about_task: 't3' })
     if (path.startsWith('/api/tasks/')) return ok({ task: { id: path.split('/').pop(), status: body.status, title: 'Add /health', requester: { name: 'acme' } } })
     if (path === '/api/messages' && body?.kind === 'task') return ok({ id: 'm9', to: body.to, status: 'queued', task: 't3' })
     if (path === '/api/schedules' && body)

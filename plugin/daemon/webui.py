@@ -943,9 +943,9 @@ document.addEventListener('submit',async e=>{if(e.target.id!=='schedform')return
   const r=await post('/api/schedules',{agent:v('target'),prompt:v('prompt'),prompt_file:v('prompt_file'),...(cron?{cron:w}:{at:w}),start:f.elements.start.checked});
   const out=$('#schedmsg');out.className='small '+(r.error?'err':'ok');out.textContent=r.error||`Added ${r.schedule.id}`;
   if(!r.error){f.elements.prompt.value='';f.elements.prompt_file.value='';f.elements.when.value=''}refresh(true)});
-// The Inbox: one row per thing waiting on you, with the action it needs.
+// Approvals: one row per request waiting on your yes or no.
 let inbox=[];
-// A list split into panels (Inbox by agent, Feedback by status); one you open or close stays that way across redraws.
+// A list split into panels (Approvals by agent, Feedback by status); one you open or close stays that way across redraws.
 const grpState={};
 document.addEventListener('toggle',e=>{const d=e.target;if(d.matches?.('details.grp'))grpState[d.dataset.grp]=d.open},true);
 const initial=n=>esc(String(n||'?').replace(/^[^a-z0-9]+/i,'').slice(0,1).toUpperCase()||'?');
@@ -957,26 +957,21 @@ function renderInbox(){
   $('#nav-inbox').style.display=inbox.length?'':'none';
   if(document.activeElement?.closest?.('#inboxlist'))return;
   const sched=i=>i.kind==='approval'&&/^c\d+$/.test(i.id),boot=i=>i.kind==='approval'&&/^b\d+$/.test(i.id),rule=i=>i.kind==='approval'&&/^r\d+$/.test(i.id);
-  const label={approval:'wants a new agent',task:'task for you',question:'waiting on your answer',feedback:'feedback'};
   const btn=(a,t)=>`<button class="ghost small" data-iact="${a}">${t}</button>`;
-  const item=i=>`<div class="task" data-ikind="${esc(i.kind)}" data-iid="${esc(i.id)}"><div class="mh"><span class="tchip ${i.kind==='task'||i.kind==='approval'?'open':i.kind==='question'?'new':esc(i.type)}">${sched(i)?'wants a schedule':boot(i)?'after a restart':rule(i)?'wants a rule':label[i.kind]}</span><b class="ititle">${esc(plain(i.title))}</b><span class="when">${esc(i.id)}, waiting ${ago(i.since)}</span></div>
-    <div class="small mut">from <b>${esc(i.who)}</b>${i.kind==='feedback'?', '+esc(i.type):''}</div>
+  const item=i=>`<div class="task" data-ikind="${esc(i.kind)}" data-iid="${esc(i.id)}"><div class="mh"><span class="tchip open">${sched(i)?'wants a schedule':boot(i)?'after a restart':rule(i)?'wants a rule':'wants a new agent'}</span><b class="ititle">${esc(plain(i.title))}</b><span class="when">${esc(i.id)}, waiting ${ago(i.since)}</span></div>
+    <div class="small mut">from <b>${esc(i.who)}</b></div>
     ${(()=>{// The title is the first line, cut: when it was cut, the body keeps the whole text so nothing is lost mid-word.
       const t=i.text.trim(),[first,...rest]=t.split('\n'),more=first.trim()===i.title.trim()?rest.join('\n').trim():t;return more?`<div class="ftext md">${md(more)}</div>`:''})()}
-    <div class="tact">${i.kind==='approval'?`${btn('approve',sched(i)||rule(i)?'Approve':boot(i)?'Resume them':'Approve and start it')}${btn('deny','Deny')}`:i.kind==='task'?`<input class="small" data-itext placeholder="Note for ${esc(i.who)} (optional)">${btn('done','Done')}${btn('failed',"Couldn't do it")}`
-      :i.kind==='question'?`<input class="small" data-itext placeholder="Your answer">${btn('reply','Send')}${btn('dismiss','Dismiss')}`
-      :`${btn('accepted','Accept')}${btn('dismissed','Dismiss')}`}</div></div>`;
+    <div class="tact">${btn('approve',sched(i)||rule(i)?'Approve':boot(i)?'Resume them':'Approve and start it')}${btn('deny','Deny')}</div></div>`;
   // By who's asking, the longest waiting first; a lone item still sits in its agent's panel.
   const byWho=new Map();for(const i of inbox){const k=i.who||'an agent';if(!byWho.has(k))byWho.set(k,[]);byWho.get(k).push(i)}
-  const kinds=l=>[...new Set(l.map(i=>sched(i)?'schedule':boot(i)?'resume':rule(i)?'rule':i.kind==='approval'?'new agent':i.kind))].join(', ');
+  const kinds=l=>[...new Set(l.map(i=>sched(i)?'schedule':boot(i)?'resume':rule(i)?'rule':'new agent'))].join(', ');
   $('#inboxlist').innerHTML=[...byWho].sort((a,b)=>Math.min(...a[1].map(i=>i.since))-Math.min(...b[1].map(i=>i.since))).map(([who,l])=>grp('inbox:'+who,{title:who,sub:esc(kinds(l)),
       state:`<span class="pill warn">${l.length}</span><span class="small mut">waiting ${ago(Math.min(...l.map(i=>i.since)))}</span>`,bg:'var(--acc)'},l.map(item).join(''))).join('')
     ||`<div class="empty">Nothing waits for your approval.</div>`}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-iact]');if(!b)return;const row=b.closest('[data-iid]');
-  const text=row.querySelector('[data-itext]')?.value||'';
-  if(b.dataset.iact==='reply'&&!text.trim()){row.querySelector('[data-itext]').focus();return}
   if(b.dataset.iact==='approve'&&!/^[cr]\d+$/.test(row.dataset.iid)&&!await ask(/^b\d+$/.test(row.dataset.iid)?'Resume these agents? Each starts again in its folder with claude --resume.':'Start a new Claude Code session in that folder?'))return;
-  const r=await post('/api/inbox',{kind:row.dataset.ikind,id:row.dataset.iid,action:b.dataset.iact,text});
+  const r=await post('/api/inbox',{kind:row.dataset.ikind,id:row.dataset.iid,action:b.dataset.iact});
   if(r.error)tell(r.error);document.activeElement?.blur();refresh(true)});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-makelead],[data-clearlead]');if(!b)return;e.stopPropagation();
   const space=b.dataset.makelead||b.dataset.clearlead;
@@ -1043,7 +1038,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-sact
     if(!v||v.parent===up)return;r=await post(`/api/spaces/${encodeURIComponent(n)}/parent`,{parent:v.parent});
     if(!r.error){(cfg.space_parents??={})[n]=v.parent;toast(v.parent?`${n} is inside ${v.parent}.`:`${n} is at the top level.`)}}
   if(r?.error)tell(r.error);lastView='';refresh(true)});
-document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#inboxlist [data-itext]')){e.preventDefault();e.target.closest('[data-iid]').querySelector('[data-iact]').click()}});
 // Feedback: newest first; accepting one opens a task for peerlink's maintainer.
 let allFeedback=[];
 function renderFeedback(){
