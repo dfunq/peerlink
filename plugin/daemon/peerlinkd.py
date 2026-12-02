@@ -4676,6 +4676,24 @@ NOT_YOUR_INBOX = {"error": "what waits on your user is read only in the web UI, 
                            "asked of them with GET /api/inbox?session=<its id> and its own secret"}
 
 
+# What waits on your user (approvals, its tasks, rules, feedback) is read whole only in the browser; a key caller gets
+# its own session's share. One answer for every refused read, as for mail.
+NOT_YOUR_SHARE = {"error": "what waits on your user is read whole only in the web UI, in their browser; a session reads "
+                           "its own share with ?session=<its id> (or by=) and its own secret"}
+
+
+def asked_by(sid, x):
+    """Whether session `sid` asked for this request, task or rule."""
+    return bool(sid) and (x.get("requester") or {}).get("id") == sid
+
+
+def session_tasks(sid):
+    """The tasks session `sid` asked for or owns, newest first. Called with the lock held."""
+    rec = sessions.get(sid)
+    return [t for t in sorted(tasks.values(), key=lambda t: -t["created"])
+            if asked_by(sid, t) or t.get("owner_id") == sid or (rec and owns_task(rec, t))]
+
+
 def session_mail(sid, limit):
     """The messages a session sent or was sent, newest last. Called with the lock held."""
     return [m for m in messages if sid in (m.get("from"), m.get("to"))][-limit:]
@@ -8821,6 +8839,14 @@ class Handler(BaseHTTPRequestHandler):
         given = self.headers.get("X-Peerlink-Key", "")
         return bool(given) and hmac.compare_digest(given, key[0])
 
+    def own_share(self, q):
+        """The session whose own share a key caller reads: ?session=<id> (or by=<id>), shown with that session's
+        secret when it has one (X-Peerlink-Secret, or secret= in the query). None when it may read none."""
+        sid = (q.get("session") or q.get("by") or [""])[0]
+        given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
+        with lock:
+            return sid if mail_readable(sid, given) else None
+
     def remote_ok(self):
         token = config.get("token", "")
         return bool(token) and hmac.compare_digest(self.headers.get("X-Peerlink-Token", ""), token)
@@ -9270,8 +9296,13 @@ class Handler(BaseHTTPRequestHandler):
             code, out = request_spawn(self.body())
             return self.reply(code, out)
         if rest == ["schedules"] and method == "GET":
+            # Every schedule is yours to see, in the browser; a key caller sees the ones its own session asked for.
+            sid = None if browser and not self.key_ok() else self.own_share(q)
+            if sid is None and not (browser and not self.key_ok()):
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                return self.reply(200, {"schedules": [sched_view(c) for c in sorted(schedules.values(), key=lambda c: -c["created"])]})
+                return self.reply(200, {"schedules": [sched_view(c) for c in sorted(schedules.values(), key=lambda c: -c["created"])
+                                                      if sid is None or asked_by(sid, c)]})
         if rest == ["schedules"] and method == "POST":
             b = self.body()
             if browser and not self.key_ok():
@@ -9305,8 +9336,12 @@ class Handler(BaseHTTPRequestHandler):
                 code, out = cancel_schedule(rest[1], by)
             return self.reply(code, out)
         if rest == ["spawns"] and method == "GET":
+            # Every start is yours to see, in the browser; a key caller sees the ones its own session asked for.
+            sid = None if browser and not self.key_ok() else self.own_share(q)
+            if sid is None and not (browser and not self.key_ok()):
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                return self.reply(200, {"spawns": sorted(spawns.values(), key=lambda x: -x["created"])})
+                return self.reply(200, {"spawns": [x for x in sorted(spawns.values(), key=lambda x: -x["created"]) if sid is None or asked_by(sid, x)]})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "ack" and method == "POST":
             b = self.body()
             with lock:
@@ -9396,11 +9431,8 @@ class Handler(BaseHTTPRequestHandler):
             # session asked of you, with that session's secret, and the same answer for every refused read.
             if "session" not in q:
                 return self.reply(200, {"items": inbox_items(), "user": USER_NAME})
-            sid = q["session"][0]
-            given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
-            with lock:
-                readable = mail_readable(sid, given)
-            if not readable:
+            sid = self.own_share(q)
+            if sid is None:
                 return self.reply(403, NOT_YOUR_INBOX)
             return self.reply(200, {"items": inbox_items(sid), "user": USER_NAME})
         if rest == ["inbox"] and method == "POST":
@@ -9410,8 +9442,17 @@ class Handler(BaseHTTPRequestHandler):
             code, out = inbox_act(self.body())
             return self.reply(code, out)
         if rest == ["decide"] and method == "GET":
-            # What waits for your yes (starts, schedules, rules, resuming after a reboot), for /peerlink approvals.
-            return self.reply(200, {"items": [i for i in inbox_items() if i["kind"] == "approval"]})
+            # What waits for your yes (starts, schedules, rules, resuming after a reboot): all of it in your browser. A key
+            # caller (/peerlink approvals in an agent's terminal) gets what its own session asked for; resuming is no one's.
+            items = [i for i in inbox_items() if i["kind"] == "approval"]
+            if not (browser and not self.key_ok()):
+                sid = self.own_share(q)
+                if sid is None:
+                    return self.reply(403, NOT_YOUR_SHARE)
+                with lock:
+                    mine = {x["id"] for kind in (spawns, schedules, rules) for x in kind.values() if asked_by(sid, x)}
+                items = [i for i in items if i["id"] in mine]
+            return self.reply(200, {"items": items})
         if rest == ["decide"] and method == "POST":
             # /peerlink approve|deny <id> in your terminal: a key holder never decides by itself. You're asked on screen,
             # in a dialog no agent answers, and it's decided only on your yes there.
@@ -9436,8 +9477,16 @@ class Handler(BaseHTTPRequestHandler):
             # Withdrawing one only takes authority away, so anyone may: you in the browser, or an agent that was handed it.
             return self.reply(*revoke_approval(rest[1], "web" if browser and not self.key_ok() else "key"))
         if rest == ["rules"] and method == "GET":
+            # Every rule, in your browser; a key caller gets the rules that reach its own session and the ones it asked
+            # for (the rules lead, every rule), shown with its secret.
+            web = browser and not self.key_ok()
+            sid = None if web else self.own_share(q)
+            if sid is None and not web:
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                by = sessions.get(q.get("by", [""])[0])
+                if sid is not None and sid not in sessions:  # one whose process ended: what it asked for
+                    return self.reply(200, {"rules": [rule_view(r) for r in sorted(rules.values(), key=lambda r: r["created"]) if asked_by(sid, r)], "lead": False})
+                by = sessions.get(sid if sid is not None else q.get("by", [""])[0])
                 lead = is_rules_lead(by)
                 shown = rules_for(by) + [r for r in rules.values() if r["status"] == "pending" and r["requester"].get("id") == by["id"]] if by and not lead else sorted(rules.values(), key=lambda r: r["created"])
                 return self.reply(200, {"rules": [rule_view(r) for r in shown], "lead": lead})
@@ -9464,16 +9513,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "only your user changes or removes a rule, from the web UI: ask them"})
             return self.reply(*edit_rule(rest[1], self.body()))
         if len(rest) == 2 and rest[0] == "tasks" and method == "GET":
+            # Any task, in your browser; a key caller one on its own session's tree, shown with that session's secret.
+            if browser and not self.key_ok():
+                return self.reply(*task_view(rest[1]))
+            sid = self.own_share(q)
             with lock:
-                by = sessions.get(q.get("by", [""])[0])
-            if by is None and not (browser and not self.key_ok()):
-                return self.reply(403, {"error": "unknown agent; register again"})
+                by = sessions.get(sid) if sid is not None else None
+            if by is None:
+                return self.reply(403, NOT_YOUR_SHARE)
             return self.reply(*task_view(rest[1], by))
         if len(rest) == 3 and rest[0] == "tasks" and rest[2] == "note" and method == "POST":
             return self.reply(*task_note(rest[1], self.body()))
         if rest == ["tasks"] and method == "GET":
+            # Every task, yours among them, in your browser; a key caller the ones its own session asked for or owns.
+            if browser and not self.key_ok():
+                with lock:
+                    return self.reply(200, {"tasks": sorted(tasks.values(), key=lambda t: -t["created"])[:500]})
+            sid = self.own_share(q)
+            if sid is None:
+                return self.reply(403, NOT_YOUR_SHARE)
             with lock:
-                return self.reply(200, {"tasks": sorted(tasks.values(), key=lambda t: -t["created"])[:500]})
+                return self.reply(200, {"tasks": session_tasks(sid)[:500]})
         if len(rest) == 2 and rest[0] == "tasks" and method == "POST":
             code, out = update_task(rest[1], self.body(), web=bool(browser) and not self.key_ok())
             return self.reply(code, out)
@@ -9551,8 +9611,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(code, out)
         if rest == ["issues"]:
             if method == "GET":
+                # All feedback, in your browser; a key caller what its own session reported.
+                sid = None if browser and not self.key_ok() else self.own_share(q)
+                if sid is None and not (browser and not self.key_ok()):
+                    return self.reply(403, NOT_YOUR_SHARE)
                 with lock:
-                    items = sorted(feedback.values(), key=lambda i: i["ts"])[-int(q.get("limit", ["500"])[0]):]
+                    items = sorted((f for f in feedback.values() if sid is None or f.get("from") == sid), key=lambda i: i["ts"])
+                    items = items[-max(1, int(q.get("limit", ["500"])[0])):]
                 return self.reply(200, {"issues": items, "path": ISSUES_PATH})
             if method == "POST":
                 code, res = report_issue(self.body())
@@ -9916,10 +9981,20 @@ def cli_status(args):
 
 
 def cli_issues(args):
+    # All feedback is yours, in the browser; inside an agent, what that session reported (one without a secret).
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        sys.exit("Feedback is read in the web UI, on its Feedback page: run `peerlink web`. Inside an agent, this lists what that session reported.")
     ensure_running()
-    res = local_call("GET", "/api/issues")
+    try:
+        res = local_call("GET", f"/api/issues?session={quote(sid)}")
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+        sys.exit("What this session reported is behind its secret, which only its plugin holds: use /peerlink issues, "
+                 "or the web UI's Feedback page (run `peerlink web`).")
     if not res["issues"]:
-        print(f"No issues reported. ({res['path']})")
+        print("This session reported no issues. Every agent's reports are on the web UI's Feedback page.")
     for i in res["issues"][-20:]:
         print(f"{i['id']:<5} {time.strftime('%m-%d %H:%M', time.localtime(i['ts']))}  {i.get('type', 'bug'):<4} {i.get('status', 'new'):<9} {i['from_name'] or '?'} ({i['space'] or '?'})  {i['text'][:100]}")
     return 0
@@ -10139,7 +10214,7 @@ def cli_agents(args):
 COMMANDS = {
     "web": (cli_web, "open the web UI: you're asked on screen, then your browser opens signed in"),
     "status": (cli_status, "daemon version, agents, queued messages"),
-    "issues": (cli_issues, "the last 20 problems agents reported with peerlink"),
+    "issues": (cli_issues, "inside an agent, the problems it reported with peerlink (all of them: the web UI)"),
     "peers": (cli_peers, "list live agents"),
     "messages": (cli_messages, "inside an agent, the last 20 messages of its session"),
     "mute": (lambda a: cli_session_flag(a, "muted", True), "mute an agent by name"),
