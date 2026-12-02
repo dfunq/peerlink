@@ -78,8 +78,8 @@ const SETTLE_SUMMARY_MS = 3 * 60_000
 const HELP = `peerlink commands:
   /peerlink [status]       daemon, this agent, its summary
   /peerlink web            open the web UI (one-time sign-in link)
-  /peerlink issues         the last problems agents reported with peerlink
-  /peerlink approvals      what waits for your yes: new agents, schedules, rules, resuming after a restart
+  /peerlink issues         the problems this agent reported with peerlink (every agent's: the web UI)
+  /peerlink approvals      what this agent asked for that waits for your yes (all of it: the web UI)
   /peerlink approve <id> | deny <id>   answer one, confirmed on your screen
   /peerlink update         install the latest peerlink; every agent reloads itself when idle
   /peerlink restart        restart the daemon
@@ -337,7 +337,8 @@ async function call($: EngineInterface, method: string, path: string, body?: unk
   if (!key) await loadKey($)
   const res = await $.http.fetch(DAEMON + path, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Peerlink-Key': key },
+    // The session's secret goes with every call: a read of its own share (?session=, by=) takes it.
+    headers: { 'Content-Type': 'application/json', 'X-Peerlink-Key': key, ...(secret ? { 'X-Peerlink-Secret': secret } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   // The key was rotated: read it again once.
@@ -1661,19 +1662,23 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return `${out.join('\n')}\nEvery agent picks it up by itself when it's next idle.`
     }
     case 'issues': {
-      const res = await call($, 'GET', '/api/issues?limit=10')
+      // All feedback is read in the web UI; here, what this agent reported.
+      const res = await call($, 'GET', `/api/issues?limit=10&session=${encodeURIComponent(sessionId)}`)
       if (!res.ok) return `Daemon error: ${res.data.error ?? res.status}`
       const list = res.data.issues as any[]
-      if (!list.length) return `No issues reported. (${res.data.path})`
-      return list.map(i => `${i.id}  ${i.from_name || '?'} (${i.space || '?'}): ${clip(i.text, 140)}`).join('\n') + `\n\nAll reports: ${res.data.path}`
+      const all = '\n\nEvery agent\'s reports are on the Feedback page of the web UI (/peerlink web).'
+      if (!list.length) return `This agent reported no issues.${all}`
+      return list.map(i => `${i.id}  ${i.from_name || '?'} (${i.space || '?'}): ${clip(i.text, 140)}`).join('\n') + all
     }
     case 'approvals': {
-      const res = await call($, 'GET', '/api/decide')
+      // Everything that waits for your yes is on the web UI's Approvals page; an agent's key reads only what it asked for.
+      const res = await call($, 'GET', `/api/decide?session=${encodeURIComponent(sessionId)}`)
       if (!res.ok) return `Daemon error: ${res.data.error ?? res.status}`
       const list = res.data.items as any[]
-      if (!list.length) return 'Nothing waits for your approval.'
+      const all = "\nWhat other agents asked for is on the web UI's Approvals page (/peerlink web)."
+      if (!list.length) return `Nothing this agent asked for waits for your approval.${all}`
       // The request's own words under each title: what you approve is what it says, not what an agent says it is.
-      return list.map(i => `${i.id}  ${i.who || 'peerlink'}: ${clip(i.title, 160)}` + (i.text ? `\n    ${clip(String(i.text).replace(/\s+/g, ' '), 300)}` : '')).join('\n') + '\n\nAnswer one with /peerlink approve <id> or /peerlink deny <id>; you confirm it on your screen.'
+      return list.map(i => `${i.id}  ${i.who || 'peerlink'}: ${clip(i.title, 160)}` + (i.text ? `\n    ${clip(String(i.text).replace(/\s+/g, ' '), 300)}` : '')).join('\n') + '\n\nAnswer one with /peerlink approve <id> or /peerlink deny <id>; you confirm it on your screen.' + all
     }
     case 'approve':
     case 'deny': {
@@ -1943,7 +1948,7 @@ export const register: Register = (on, options) => {
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['create', 'list', 'cancel'], description: 'create (the default), list, or cancel' },
+          action: { type: 'string', enum: ['create', 'list', 'cancel'], description: 'create (the default), list (the ones you asked for), or cancel' },
           prompt: { type: 'string', description: 'create: what the agent should do when it runs, written so it stands on its own' },
           prompt_file: {
             type: 'string',
@@ -2283,7 +2288,7 @@ export const register: Register = (on, options) => {
     const input = e as any
     const action = input.action || 'create'
     if (action === 'list') {
-      const res = await call($, 'GET', '/api/schedules')
+      const res = await call($, 'GET', `/api/schedules?session=${encodeURIComponent(sessionId)}`)
       if (!res.ok) return text(`Couldn't list them: ${res.data.error ?? res.status}`)
       const all = res.data.schedules as any[]
       const live = all.filter(c => c.status === 'active' || c.status === 'pending')
@@ -2292,7 +2297,7 @@ export const register: Register = (on, options) => {
       const row = (c: any) => `- ${c.id} ${c.status} · ${c.when_text} · ${c.agent ? `${c.agent} ` : ''}${c.folder}`
       const lines = live.map(c => `${row(c)}${c.next_run ? ` · next ${new Date(c.next_run * 1000).toLocaleString()}` : ''} · ${clip(c.prompt, 100)}${c.prompt_file && !c.prompt.includes(c.prompt_file.split(/[\\/]/).pop()) ? ` (playbook ${c.prompt_file})` : ''}`)
       if (ended.length) lines.push('Ended this past week:', ...ended.map(c => `${row(c)} ${new Date(c.updated * 1000).toLocaleString()}${c.status === 'expired' ? ' (never approved)' : ''} · ${clip(c.prompt, 100)}`))
-      return text(lines.length ? (live.length ? '' : 'No schedules are active.\n') + lines.join('\n') : 'No schedules are active.')
+      return text(lines.length ? (live.length ? '' : 'None of your schedules are active.\n') + lines.join('\n') : 'None of your schedules are active.')
     }
     if (action === 'cancel') {
       const res = await call($, 'POST', `/api/schedules/${encodeURIComponent(String(input.id ?? '').trim())}/cancel`, { by: sessionId })
