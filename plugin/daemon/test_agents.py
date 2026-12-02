@@ -70,6 +70,10 @@ class AgentsChannelTest(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
         peerlinkd.next_msg[0] = 1
+        # Nor what they kept for a client: a reply dated ahead of the clock would answer the next test's waiting read.
+        replies = os.path.join(peerlinkd.HOME, "agents", "replies")
+        for name in os.listdir(replies) if os.path.isdir(replies) else ():
+            os.remove(os.path.join(replies, name))
 
     def rpc(self, token, method, params=None, headers=None, path="/mcp"):
         self.n += 1
@@ -397,12 +401,25 @@ class AgentsChannelTest(unittest.TestCase):
         finally:
             agentslink.WAITERS_TOTAL = old
 
+    def test_a_test_starts_with_no_replies_kept_by_the_one_before(self):
+        """A reply an earlier test left behind, dated a moment ahead, made the next test's waiting read answer at once
+        with it instead of waiting. The control leaves nothing behind; the second pass leaves that reply."""
+        for leftover in (False, True):
+            if leftover:
+                with open(self.bot.store("grok"), "a") as f:
+                    f.write(json.dumps({"id": "rx", "ts": time.time() + 60, "text": "late", "reply_to": None}) + "\n")
+            self.tearDown()
+            self.setUp()
+            out, err = self.call(GROK, "read_replies", {"since": time.time()})
+            self.assertIsNone(err)
+            self.assertEqual(out["replies"], [], "left over" if leftover else "control")
+
     def test_switching_the_channel_off_ends_waiting_reads(self):
         # A wait far longer than the test, so only the close can end it; and closed only once the read says it waits,
         # or it never tests the wake. A slow runner can take seconds to get there.
         t, box = self.background(GROK, {"since": time.time(), "wait_s": 60})
         with self.bot.arrived:
-            self.assertTrue(self.bot.arrived.wait_for(lambda: self.bot.waiting, timeout=30), "the read never started waiting")
+            self.assertTrue(self.bot.arrived.wait_for(lambda: self.bot.waiting, timeout=30), f"the read never started waiting: {box}")
         self.bot.close()
         t.join(3)
         self.assertFalse(t.is_alive())
