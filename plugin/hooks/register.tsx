@@ -564,8 +564,9 @@ function parseFrames(text: string): Frame[] {
 // Agents talk to each other a lot: their messages show as one line until ctrl+o. Yours, and what goes to you, show whole.
 const PEEK = 100
 const WHOLE = 600
-const fromPerson = (name: string) => / on \S|\(web UI\)$/.test(name)
-const isPerson = (m: PeerMessage) => m.from === 'user' || m.from.startsWith('discord:')
+const fromPerson = (name: string) => !name.startsWith('agent ') && / on \S|\(web UI\)$/.test(name)
+// An outside client (discord:agents:<name>) comes in through the chat bridge, but it's an agent.
+const isPerson = (m: PeerMessage) => m.from === 'user' || (m.from.startsWith('discord:') && !m.from.startsWith('discord:agents:'))
 
 // A message as one transcript line: an agent's is cut to its first words.
 function logLine(m: PeerMessage) {
@@ -594,11 +595,22 @@ function inboundTags(f: Frame) {
   return [f.id, f.task ? `task ${f.task}` : '', f.re ? `re ${f.re}` : '', f.task ? '' : f.reply ? 'reply expected' : '', f.unanswered ? 'unanswered from your last turn' : ''].filter(Boolean)
 }
 
+// Who a message is from, as its header says it: your user, a chat or peerlink only when the daemon's `from` says so
+// ("user", "discord:<channel>", "peerlink"), never because of a name, which agents choose. Anyone else is plainly an
+// agent, by its name on one line, so a peer named like you ("alex (web UI)") still reads as an agent.
+const flatName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
+function sender(m: PeerMessage) {
+  const named = flatName(m.from_name) || flatName(m.from)
+  if (isPerson(m) || m.from === 'peerlink') return named
+  return `agent ${m.from.includes('@') ? flatName(m.from) : named}`
+}
+
 function frame(m: PeerMessage) {
-  const from = m.from.includes('@') ? m.from : m.from_name
+  const from = sender(m)
   // A task is always answered, through update_task, so it needs no "reply expected".
   const tags = [m.id, m.kind === 'announcement' ? 'announcement' : '', m.task ? `task ${m.task}` : '', m.reply_to ? `re ${m.reply_to}` : '', m.expects_reply && !m.task ? 'reply expected' : '', m.unanswered ? 'unanswered from your last turn' : ''].filter(Boolean)
-  return `${MESSAGE_MARK}${from} · ${tags.join(' · ')}\n${m.text}`
+  // A line in the text that starts like a header is moved in, so it can't pass for a message of its own.
+  return `${MESSAGE_MARK}${from} · ${tags.join(' · ')}\n${String(m.text ?? '').replace(/^(?=↘)/gm, '  ')}`
 }
 
 // A message's id in its header line, as frame() writes it: "↘ <from> · m123 · …".
@@ -713,7 +725,7 @@ async function deliverOnce($: EngineInterface) {
     midTurn.push(...batch.filter(m => m.expects_reply && !m.task && !chased.has(m.id)))
     // The model reads the row above, which the person never sees: show each message as a transcript line too.
     for (const m of batch) $.ui.log(logLine(m))
-    $.ui.toast(`Message from ${batch.map(m => m.from_name).join(', ')}`)
+    $.ui.toast(`Message from ${batch.map(sender).join(', ')}`)
     return
   }
   if (limit) {
@@ -729,7 +741,7 @@ async function deliverOnce($: EngineInterface) {
     for (const m of batch.filter(m => !shownWaiting.has(m.id))) {
       shownWaiting.add(m.id)
       $.ui.log(`${logLine(m)}  (wake is off: read with your next prompt)`)
-      $.ui.toast(`Message from ${m.from_name}, waiting for your next prompt`)
+      $.ui.toast(`Message from ${sender(m)}, waiting for your next prompt`)
     }
     showStatus($)
     return
@@ -761,7 +773,7 @@ async function deliverOnce($: EngineInterface) {
   wakeAt = undefined
   pending = []
   busy = true
-  $.ui.toast(`Message from ${batch.map(m => m.from_name).join(', ')}`)
+  $.ui.toast(`Message from ${batch.map(sender).join(', ')}`)
   submitted = { batch, at: now }
   const text = await withContext($, framed(batch))
   const res: any = await $.prompt.submit({ text }).catch(err => ({ drop: String(err) }))
@@ -779,7 +791,7 @@ async function deliverOnce($: EngineInterface) {
     stuckHeld.push(...batch)
     stuckSince ||= now
     for (const m of batch) $.ui.log(`${logLine(m)}  (couldn't start a turn: read with your next prompt)`)
-    $.ui.toast(`Message from ${batch.map(m => m.from_name).join(', ')}, waiting for your next prompt`)
+    $.ui.toast(`Message from ${batch.map(sender).join(', ')}, waiting for your next prompt`)
     return
   }
   turnGiven.push(...batch.map(m => m.id))
