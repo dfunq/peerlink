@@ -4548,14 +4548,27 @@ def secret_ok(sid, secret):
 NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
 
 
+# Words a send reads as something other than a session here: you, peerlink itself, a space or its lead, a chat.
+NOT_SESSION_WORDS = {"peerlink", "space", "lead", "everyone", "all", "discord", "telegram", "slack", "teams", "agents"}
+
+
+def reserved_id(sid):
+    """Whether `sid` is an address the daemon uses for a party that isn't a session here, so no caller may register
+    under it, read its mail by key or send as it: the user by any of its names, peerlink, the bare words above, and
+    any form with ":", "@" or "#" (space:*, lead:*, agent:*, folder:*, discord:*, telegram:*, tg:*, slack:*, teams:*,
+    id@host, discord#channel). Case is ignored. A session's own id (Claude Code's is a UUID) has none of these."""
+    word = str(sid or "").strip().lower()
+    return not word or word in USER_ALIASES or word in NOT_SESSION_WORDS or any(c in word for c in ":@#")
+
+
 def mail_readable(sid, secret):
     """Whether a key caller may read session `sid`'s mail. Only a session this daemon knows has mail of its own: the
     user, a space, a chat channel or a named agent's queue ("user", "space:*", "discord:*", "agent:*") is none, and
     is read only in the browser. Stricter than secret_ok: a session that was ever given a secret is read only with
     it, also before it was shown back and after its process ended, since reading takes nothing away from anyone.
     Called with the lock held."""
-    if sid not in sessions and sid not in session_secrets:
-        return False
+    if reserved_id(sid) or (sid not in sessions and sid not in session_secrets):
+        return False  # one kept from before ids were checked is no session either
     s = session_secrets.get(sid) or {}
     return not s.get("hash") or hmac.compare_digest(s["hash"], secret_hash(secret))
 
@@ -8829,6 +8842,12 @@ class Handler(BaseHTTPRequestHandler):
             sid = b.get("id")
             if not sid:
                 return self.reply(400, {"error": "id required"})
+            if not isinstance(sid, str) or reserved_id(sid):
+                # "user", a space, a chat or another machine's id@host is never a session: registered as one, a key
+                # holder could read its mail or speak as it.
+                log("agent", str(sid)[:80], "refused: a reserved id")
+                return self.reply(400, {"error": f"'{str(sid)[:80]}' is reserved: a session id has no ':', '@' or '#' and isn't "
+                                                 "user, peerlink, space, lead or a chat's name"})
             with lock:
                 # A session's id and pid are known to every key holder; only its secret makes the caller that session.
                 if not secret_ok(sid, b.get("secret")):
@@ -9313,12 +9332,15 @@ class Handler(BaseHTTPRequestHandler):
                     # Another machine's daemon forwards its agents as id@host; it can't speak as you or as a local agent.
                     return self.reply(403, {"error": "a remote message comes from id@host"})
                 # The key is every agent's: it speaks only as an agent registered here, never as you or a chat.
-                if not self.via_remote and b.get("from") not in sessions:
+                if not self.via_remote and (b.get("from") not in sessions or reserved_id(b.get("from"))):
                     return self.reply(404, {"error": "unknown agent; register again"})
                 if not self.via_remote:
                     with lock:
                         if not secret_ok(b["from"], b.get("secret")):
                             return self.reply(403, NOT_THAT_SESSION)
+                    # Who it comes from is the daemon's to say: send() names a local sender from its own record.
+                    for k in ("from_name", "from_host", "origin_id", "space", "spaces"):
+                        b.pop(k, None)
                 b.pop("secret", None)  # never stored with the message or handed to another machine
                 code, res = send(b)
                 return self.reply(code, res)

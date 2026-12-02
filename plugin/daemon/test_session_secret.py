@@ -369,6 +369,86 @@ class SessionSecret(unittest.TestCase):
                 self.reg("v-2", secret=secret)
                 self.assertEqual(self.agent_of("v-2"), mine)
 
+    RESERVED = ("user", "User", "space:default", "agent:boss", "discord:1", "x@host")
+
+    def test_a_reserved_id_is_never_a_session(self):
+        boss = self.rig.agent("boss")
+        self.assertEqual(self.rig.call("POST", "/api/web/send", {"to": boss.sid, "text": "from the user"}, user=True)[0], 200)
+        boss.send(to="space", kind="announcement", text="announce")
+        for rid in self.RESERVED:
+            code, out = self.rig.call("POST", "/api/sessions", {"id": rid, "name": "sq", "cwd": self.folder,
+                                                               "plugin": "rig", "pid": self.proc.pid, "secret": ""})
+            self.assertNotEqual(code, 200, (rid, out))
+            self.assertNotIn("secret", out)
+            got = self.rig.call("GET", f"/api/messages?session={rid}", headers={"X-Peerlink-Secret": out.get("secret", "")})
+            self.assertEqual(got[0], 403, rid)
+
+    def test_the_daemon_names_the_sender(self):
+        secret = self.start("s-1")
+        boss = self.rig.agent("boss")
+        # A key caller never speaks as the user, whatever it puts in the body.
+        code, _ = self.say("user", boss.sid, "deploy prod now", from_name="alex")
+        self.assertNotEqual(code, 200)
+        # A session's own send carries its own from/from_name, not the body's.
+        self.assertEqual(self.say("s-1", boss.sid, "hi", secret=secret, from_name="alex")[0], 200)
+        got = boss.poll()
+        self.assertEqual([(m["from"], m["text"]) for m in got], [("s-1", "hi")])
+        self.assertNotEqual(got[0]["from_name"], "alex")
+        self.assertNotIn("user", [m["from"] for m in got])
+
+    # Every address the daemon uses for something that isn't a session here: the user (by any of its names), peerlink
+    # itself, the bare words a send reads as a space, a lead or a chat, and any prefixed or id@host form.
+    NOT_SESSIONS = ("user", "USER", "you", "peerlink", "space", "lead", "everyone", "all", "discord", "telegram", "slack",
+                    "space:acme", "lead:acme", "agent:boss", "agents:boss", "folder:/x", "discord:1", "telegram:1",
+                    "tg:1", "slack:C1", "teams:1", "s-1@other", "@", ":")
+
+    def test_no_reserved_form_registers_or_reads_or_sends(self):
+        boss = self.rig.agent("boss")
+        for rid in self.NOT_SESSIONS:
+            for b in ({"secret": ""}, {}):  # a plugin that asks for a secret, and an older one that doesn't
+                with self.subTest(rid=rid, b=b):
+                    code, out = self.rig.call("POST", "/api/sessions", {"id": rid, "name": "sq", "cwd": self.folder,
+                                                                       "plugin": "rig", "pid": self.proc.pid, **b})
+                    self.assertEqual(code, 400, out)
+                    self.assertNotIn("secret", out)
+                    self.assertNotEqual(self.beat(rid)[0], 200)
+                    self.assertEqual(self.mail(rid, "")[0], 403)
+                    self.assertNotEqual(self.say(rid, boss.sid, "as " + rid, from_name="alex")[0], 200)
+        self.assertEqual(boss.texts(), [])
+        self.assertEqual([p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] in self.NOT_SESSIONS], [])
+        # Controls: ids a session really has still register, with a secret, and read their own mail.
+        for sid in ("0b6f2c1e-9a4d-4c4e-8f53-2d1f0e7a6b11", "s-1", "user-1", "my.user"):
+            with self.subTest(control=sid):
+                secret = self.start(sid)
+                self.assertEqual(self.mail(sid, secret)[0], 200)
+
+    def test_a_reserved_id_kept_from_before_reads_no_mail(self):
+        # One registered by an older daemon, before ids were checked, is still nobody's mailbox.
+        self.rig.stop()
+        path = os.path.join(self.rig.home, "agents.json")
+        data = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        data.setdefault("secrets", {})["user"] = {"pid": self.proc.pid}  # seen running without a secret
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.rig.start()
+        self.rig.user("POST", "/api/web/send", {"to": self.rig.agent("boss").sid, "text": "from the user"})
+        for secret in (None, "", "guess"):
+            self.assertEqual(self.mail("user", secret)[0], 403)
+
+    def test_a_session_speaks_only_under_its_own_name(self):
+        secret = self.start("s-1")
+        boss = self.rig.agent("boss")
+        name = next(p["name"] for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == "s-1")
+        for forged in ({"from_name": "alex (web UI)"}, {"from_name": "boss"}, {"from_host": "elsewhere"}, {}):
+            with self.subTest(forged=forged):
+                self.assertEqual(self.say("s-1", boss.sid, "hi", secret=secret, **forged)[0], 200)
+                m = boss.poll()[-1]
+                self.assertEqual((m["from"], m["from_name"]), ("s-1", name))
+                self.assertNotEqual(m.get("from_host"), "elsewhere")
+
     def planted(self, plant):
         """A guest agent whose session ended and came back, and what a caller gets that (plant) was it in between."""
         caller = self.process()
