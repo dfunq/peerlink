@@ -1755,6 +1755,19 @@ test('a session with a secret shows it on every heartbeat, ack and message it se
   }
 })
 
+test('a report shows the session\'s secret, and a report that waits in a file keeps none', async ($, on) => {
+  const { writes } = engine(on)
+  const daemon = fakeDaemon(on, 1, null, [], { secret: 's3cret' })
+  await $.session.start(START)
+  await $.tool.call({ tool: 'mcp__peerlink__report_issue', what: 'reply never arrived' } as any)
+  expect(daemon.posted.find(p => p.path === '/api/issues')!.body.secret).toBe('s3cret')
+  daemon.state.down = true
+  await $.tool.call({ tool: 'mcp__peerlink__report_issue', what: 'daemon keeps dying' } as any)
+  const pending = writes.find(w => w.path.includes('/issues-pending/'))!
+  expect(JSON.parse(pending.text).text).toBe('daemon keeps dying')
+  expect(pending.text).not.toContain('s3cret')
+})
+
 test('a session the daemon gave no secret sends none', async ($, on) => {
   const { clock } = engine(on)
   const daemon = fakeDaemon(on)

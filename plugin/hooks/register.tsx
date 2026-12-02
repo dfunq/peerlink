@@ -1587,7 +1587,7 @@ async function reportIssue($: EngineInterface, what: string, details: string, ty
   const context = `agent ${myName}, ${spaceLine()}, cwd ${await $.session.cwd()}`
   const body = { from: sessionId, from_name: myName, type, text: details ? `${what}\n\n${details}` : what, context, plugin: DAEMON_VERSION, space: cfg?.space ?? '' }
   if (await ensureDaemon($).catch(() => false)) {
-    const res = await call($, 'POST', '/api/issues', body).catch(() => undefined)
+    const res = await call($, 'POST', '/api/issues', { ...body, secret: secret || undefined }).catch(() => undefined)
     if (res?.ok)
       return `${type === 'idea' ? 'Suggested' : 'Reported'} as ${res.data.id}${res.data.sent_to ? ` and sent to ${res.data.sent_to}` : ''}; it's in the feedback queue your user reviews.`
   }

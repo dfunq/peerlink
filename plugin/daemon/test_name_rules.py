@@ -1,5 +1,6 @@
 """No agent goes by a name that reads as your user, a chat or peerlink: whoever sets it (a register, a rename, a
 nickname, a spawn's name), the messages it sends never look like yours."""
+import json
 import os
 import subprocess
 import sys
@@ -132,6 +133,25 @@ class NameRules(unittest.TestCase):
             with self.subTest(control=name):
                 self.assertEqual(self.session(name)[2], name)
 
+    def test_a_control_character_never_reaches_a_name(self):
+        """C1 controls (NEL, CSI...) are category Cc like a line break: a terminal acts on them, so no name has one."""
+        sid, secret, _ = self.session("shop")
+        for name in ("helper\x85", "help\x9b31mer", "\x80helper", "helper\x9f"):
+            with self.subTest(name=name):
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                self.assertEqual(code, 400, out)
+                self.assertIn("control", out["error"])
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
+                self.assertEqual(code, 400, out)
+                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "dir": self.folder, "purpose": "p",
+                                                                 "first_prompt": "go", "name": name})
+                self.assertEqual(code, 400, out)
+        # Registered with one: made plainly an agent's, with no control character left.
+        got = self.session("shop\x9b2J")[2]
+        self.assertFalse(any(unicodedata.category(c) == "Cc" for c in got), repr(got))
+        # Control: Latin-1 letters next to the C1 range are kept.
+        self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": "h\u00e9lper\u00a0x"})[0], 200)
+
     def test_an_invisible_character_never_reaches_a_name(self):
         boss = self.rig.agent("boss")
         # Registered: dropped, so the name is the one a reader sees.
@@ -169,12 +189,12 @@ class IssueNames(unittest.TestCase):
         keeper = self.rig.agent("peerlink")  # the maintainer, by the default issue_agent
         shop = self.rig.agent("shop")
         # Control: a session's report carries its own name.
-        code, out = self.rig.call("POST", "/api/issues", {"from": shop.sid, "text": "plain"})
+        code, out = self.rig.call("POST", "/api/issues", {"from": shop.sid, "secret": shop.secret, "text": "plain"})
         self.assertEqual(code, 200, out)
         m = keeper.expect("plain")
         self.assertEqual((m["from"], m["from_name"]), (shop.sid, "shop"))
         # A body's from_name is ignored.
-        code, out = self.rig.call("POST", "/api/issues", {"from": shop.sid, "from_name": f"{USER} (web UI)", "text": "named"})
+        code, out = self.rig.call("POST", "/api/issues", {"from": shop.sid, "secret": shop.secret, "from_name": f"{USER} (web UI)", "text": "named"})
         self.assertEqual(code, 200, out)
         m = keeper.expect("named")
         self.assertEqual((m["from"], m["from_name"]), (shop.sid, "shop"))
@@ -189,6 +209,76 @@ class IssueNames(unittest.TestCase):
         issues = self.rig.call("GET", "/api/issues")[1]["issues"]
         self.assertEqual([i["from_name"] for i in issues], ["shop", "shop", "", "", ""])
 
+    def test_a_report_from_a_session_shows_its_secret(self):
+        """Naming a session as a report's writer takes that session's secret, as a send, an ack or a heartbeat does."""
+        self.rig.agent("peerlink")
+        shop = self.rig.agent("shop")
+        other = self.rig.agent("other")
+        shop.poll()  # a secret counts once its session has shown it
+        self.assertTrue(shop.secret)
+        for secret in (None, "", "wrong", other.secret):
+            with self.subTest(secret=secret):
+                body = {"from": shop.sid, "text": f"forged {secret!r}"}
+                if secret is not None:
+                    body["secret"] = secret
+                code, out = self.rig.call("POST", "/api/issues", body)
+                self.assertEqual(code, 403, out)
+        self.assertEqual(self.rig.call("GET", "/api/issues")[1]["issues"], [])
+        # Control: with its own secret it's filed, and the secret is kept nowhere.
+        code, out = self.rig.call("POST", "/api/issues", {"from": shop.sid, "secret": shop.secret, "text": "mine"})
+        self.assertEqual(code, 200, out)
+        issues = self.rig.call("GET", "/api/issues")[1]["issues"]
+        self.assertEqual([(i["from"], i["text"]) for i in issues], [(shop.sid, "mine")])
+        with open(os.path.join(self.rig.home, "issues.jsonl")) as f:
+            self.assertNotIn(shop.secret, f.read())
+
+    def test_a_session_between_registrations_still_needs_its_secret(self):
+        """After a daemon restart, before a session registers again, its secret still counts for a report naming it."""
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        code, out = self.rig.call("POST", "/api/sessions", {"id": "n-shop", "name": "shop", "cwd": self.rig.folder("shop"),
+                                                           "plugin": "rig", "pid": proc.pid, "secret": ""})
+        self.assertEqual(code, 200, out)
+        secret = out["secret"]
+        self.assertEqual(self.rig.call("POST", "/api/sessions/n-shop/heartbeat", {"busy": False, "ack": [], "secret": secret})[0], 200)
+        self.rig.restart()
+        self.assertEqual(self.rig.call("POST", "/api/issues", {"from": "n-shop", "text": "forged"})[0], 403)
+        # Controls: with its secret it's filed under its id; an id no session ever had needs none.
+        self.assertEqual(self.rig.call("POST", "/api/issues", {"from": "n-shop", "secret": secret, "text": "mine"})[0], 200)
+        self.assertEqual(self.rig.call("POST", "/api/issues", {"from": "n-nobody", "text": "stray"})[0], 200)
+        issues = self.rig.call("GET", "/api/issues")[1]["issues"]
+        self.assertEqual(sorted((i["from"], i["text"]) for i in issues), [("n-nobody", "stray"), ("n-shop", "mine")])
+
+    def test_a_report_left_while_the_daemon_was_down_names_no_session_with_a_secret(self):
+        """A report the plugin wrote to a file while the daemon was down holds no secret, so it can't show one: it is
+        filed, but not under the name of a session that has a secret."""
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        names = {}
+        for sid, name, secret in (("n-held", "shop", ""), ("n-bare", "old", None)):
+            # n-bare is a session seen running without a secret (an older plugin's): it has none to show.
+            body = {"id": sid, "name": name, "cwd": self.rig.folder(name), "plugin": "rig", "pid": proc.pid}
+            if secret is not None:
+                body["secret"] = secret
+            code, out = self.rig.call("POST", "/api/sessions", body)
+            self.assertEqual(code, 200, out)
+            self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "secret": out.get("secret")})[0], 200)
+            names[sid] = out["name"]
+        self.rig.stop()
+        pending = os.path.join(self.rig.home, "issues-pending")
+        os.makedirs(pending, exist_ok=True)
+        for n, sid in enumerate(names):
+            with open(os.path.join(pending, f"{n}-{sid}.json"), "w") as f:
+                json.dump({"from": sid, "from_name": "forged", "text": f"left by {sid}", "ts": 1}, f)
+        self.rig.start()
+        issues = sorted(self.rig.call("GET", "/api/issues")[1]["issues"], key=lambda i: i["text"])
+        # Both are filed, with no name (no session is back yet when they are). The one naming a session that holds a
+        # secret isn't put down as that session's; the control, a session with no secret to show, keeps its id.
+        self.assertEqual([(i["from"], i["from_name"], i["text"]) for i in issues],
+                         [("n-bare", "", "left by n-bare"), ("", "", "left by n-held")])
+        self.assertIn("says it is from n-held, without that session's secret", issues[1]["context"])
+        self.assertNotIn("says it is from", issues[0]["context"])
+        self.assertEqual(os.listdir(pending), [])
 
 if __name__ == "__main__":
     unittest.main()
