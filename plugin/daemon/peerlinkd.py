@@ -3730,11 +3730,14 @@ def user_send(sender_rec, word, text, kind, parent_task, expects_reply, hops, op
     return 200, out
 
 
-def inbox_items():
-    """Everything waiting on you: tasks you own, questions agents wait on, new feedback; the longest waiting first."""
+def inbox_items(sid=None):
+    """Everything waiting on you: tasks you own, questions agents wait on, new feedback; the longest waiting first.
+    With `sid`, only what that session is waiting on you for: what it asked, requested or reported. Peerlink's own
+    asks (resuming after a restart) and what came from a chat are no session's."""
     now = time.time()
     with lock:
-        out = [{"kind": "task", "id": t["id"], "who": t["requester"].get("name", ""), "since": t["created"], "title": t["title"], "text": t["text"]}
+        out = [{"kind": "task", "id": t["id"], "who": t["requester"].get("name", ""), "since": t["created"], "title": t["title"], "text": t["text"],
+                "by": t["requester"].get("id", "")}
                for t in tasks.values() if t.get("user") and t["status"] in TASK_OPEN]
         recent = [m for m in messages if now - m["ts"] < 3 * 86400]
         replied = {m.get("reply_to") for m in recent if m.get("reply_to")}
@@ -3755,26 +3758,31 @@ def inbox_items():
                 continue
             questions.append(m)
         for m in reversed(questions):
-            out.append({"kind": "question", "id": m["id"], "who": m["from_name"], "since": m["ts"], "title": task_title_of(m["text"])[:120], "text": m["text"]})
+            out.append({"kind": "question", "id": m["id"], "who": m["from_name"], "since": m["ts"], "title": task_title_of(m["text"])[:120], "text": m["text"],
+                        "by": m.get("from", "")})
         out += [{"kind": "feedback", "id": f["id"], "who": f.get("from_name") or "an agent", "since": f["ts"], "title": task_title_of(f["text"])[:120],
-                 "text": f["text"], "type": f.get("type", "bug")} for f in feedback.values() if f.get("status") == "new"]
+                 "text": f["text"], "type": f.get("type", "bug"), "by": f.get("from", "")} for f in feedback.values() if f.get("status") == "new"]
         out += [{"kind": "approval", "id": x["id"], "who": x["requester"].get("name", ""), "since": x["created"],
-                 "title": f"Start an agent in {tilde_path(x['dir'])}", "text": f"{x['purpose']}\n\nSpace: {x['space']}\nFirst prompt: {x['prompt']}"}
+                 "title": f"Start an agent in {tilde_path(x['dir'])}", "text": f"{x['purpose']}\n\nSpace: {x['space']}\nFirst prompt: {x['prompt']}",
+                 "by": x["requester"].get("id", "")}
                 for x in spawns.values() if x["status"] == "pending"]
         out += [{"kind": "approval", "id": c["id"], "who": c["requester"].get("name", ""), "since": c["created"],
                  "title": f"Schedule for {tilde_path(c['folder'])}: {when_text(c)}",
-                 "text": f"{c['prompt']}\n\nApproving it: {start_note(c)}."}
+                 "text": f"{c['prompt']}\n\nApproving it: {start_note(c)}.", "by": c["requester"].get("id", "")}
                 for c in schedules.values() if c["status"] == "pending"]
         out += [{"kind": "approval", "id": r["id"], "who": r["requester"].get("name", ""), "since": r["created"],
                  "title": f"Standing rule for {'every space' if r['space'] == '*' else r['space']}",
-                 "text": f"{r['text']}\n\nApproving it: every agent in {'every space' if r['space'] == '*' else r['space'] + ' and the spaces inside it'} gets it in its instructions, and keeps it after a context clear."}
+                 "text": f"{r['text']}\n\nApproving it: every agent in {'every space' if r['space'] == '*' else r['space'] + ' and the spaces inside it'} gets it in its instructions, and keeps it after a context clear.",
+                 "by": r["requester"].get("id", "")}
                 for r in rules.values() if r["status"] == "pending"]
         if resume_ask.get("status") == "pending":
             n = len(resume_ask["agents"])
             out.append({"kind": "approval", "id": resume_ask["id"], "who": "peerlink", "since": resume_ask["created"],
-                        "title": f"Resume {n} agent{'s' if n != 1 else ''} after the restart", "text": ask_view(resume_ask)})
+                        "title": f"Resume {n} agent{'s' if n != 1 else ''} after the restart", "text": ask_view(resume_ask), "by": ""})
     order = {"approval": 0, "task": 1, "question": 2, "feedback": 3}
-    return sorted(out, key=lambda x: (order[x["kind"]], x["since"]))
+    # "by" (the asking session's id) only picks a session's share: the page and the chats show "who", by name, as before.
+    mine = [{k: v for k, v in i.items() if k != "by"} for i in out if sid is None or (sid and i["by"] == sid)]
+    return sorted(mine, key=lambda x: (order[x["kind"]], x["since"]))
 
 
 def approval_question(verb, item, words=300):
@@ -4621,6 +4629,10 @@ NOT_YOUR_MAIL = {"error": "no session here with that id and secret: a session re
                           "secret; the whole log is read in the web UI, in your browser"}
 
 
+NOT_YOUR_INBOX = {"error": "what waits on your user is read only in the web UI, in their browser; a session gets what it "
+                           "asked of them with GET /api/inbox?session=<its id> and its own secret"}
+
+
 # What waits on your user (approvals, its tasks, rules, feedback) is read whole only in the browser; a key caller gets
 # its own session's share. One answer for every refused read, as for mail.
 NOT_YOUR_SHARE = {"error": "what waits on your user is read whole only in the web UI, in their browser; a session reads "
@@ -4829,9 +4841,46 @@ def split_warning(aid, holder, rec):
            "text": text, "expects_reply": False, "reply_to": None, "hops": 0, "status": "delivered", "v": 2}
     next_msg[0] += 1
     record(msg)
-    lead = lead_rec(space_of(holder)[0])
-    if lead and lead.get("id") not in (holder["id"], rec["id"]):
-        task_message(None, lead.get("cwd", ""), text, prefer=lead)
+    channel = approval_channel(holder)
+    if channel and chat_token(chatlink.platform(channel)):
+        # Off the lock: a chat can be slow to answer, or still connecting just after the daemon starts.
+        threading.Thread(target=post_split, args=(channel, aid, holder, rec, text), name="split-warning", daemon=True).start()
+    else:
+        tell_split(aid, holder, rec, text, posted=False)
+
+
+def post_split(channel, aid, holder, rec, text, wait_s=90):
+    """Post a split warning to your chat, then tell the agents. Called without the lock."""
+    posted = False
+    for _ in range(wait_s):
+        if chat_ready(channel):
+            break
+        time.sleep(1)
+    try:
+        if chat_ready(channel):
+            chat_post(channel, f"⚠️ {text}")
+            posted = True
+        else:
+            log("agent split: the chat isn't connected, so nothing was posted")
+    except Exception as err:  # whatever went wrong, the agents must still be told
+        log("agent split: post failed:", err)
+    with lock:
+        tell_split(aid, holder, rec, text, posted)
+
+
+def tell_split(aid, holder, rec, text, posted):
+    """The agents' part of a split warning: the space's lead hears of it, unless it's one of the two. When no chat took
+    it, that lead is to tell you in its terminal, else the session that just came up is. Called with the lock held."""
+    # Each as it is now: one may have had a /clear while the chat was connecting. Until it has an agent of its own,
+    # the session that came up may still carry the other one's.
+    now = rec if rec.get("agent") == aid else agent_session(rec.get("agent")) or rec
+    two = [r["id"] for r in (holder, rec, now, agent_session(aid)) if r]
+    to = lead_rec(space_of(holder)[0])
+    if not to or to.get("id") in two:
+        to = None if posted else now
+    if to:
+        ask = "" if posted else "\n\nNo chat message of this reached your user: tell them in your reply here."
+        task_message(None, to.get("cwd", ""), text + ask, prefer=to)
 
 
 def holds_name(r):
@@ -8849,6 +8898,9 @@ class Handler(BaseHTTPRequestHandler):
                                          or rest == ["messages"] and "session" not in q)
         if reads_log and (not browser or self.key_ok()):
             return self.reply(403, {"error": "the message log is read only in the web UI, in your browser; a session reads its own mail with GET /api/messages?session=<its id> and its secret"})
+        # So is what waits on you: your tasks, the questions agents wait on, approvals and feedback.
+        if method == "GET" and rest == ["inbox"] and "session" not in q and (not browser or self.key_ok()):
+            return self.reply(403, NOT_YOUR_INBOX)
         if rest == ["snapshot"] and method == "GET":
             return self.reply(200, snapshot())
         if rest == ["stream"] and method == "GET":
@@ -9332,7 +9384,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = web_send(self.body())
             return self.reply(code, out)
         if rest == ["inbox"] and method == "GET":
-            return self.reply(200, {"items": inbox_items(), "user": USER_NAME})
+            # What waits on you is yours, in the browser (checked above): a caller with the key gets only what its own
+            # session asked of you, with that session's secret, and the same answer for every refused read.
+            if "session" not in q:
+                return self.reply(200, {"items": inbox_items(), "user": USER_NAME})
+            sid = self.own_share(q)
+            if sid is None:
+                return self.reply(403, NOT_YOUR_INBOX)
+            return self.reply(200, {"items": inbox_items(sid), "user": USER_NAME})
         if rest == ["inbox"] and method == "POST":
             # Only you, in the browser: an agent holding the key must not close your tasks or answer for you.
             if not browser:
