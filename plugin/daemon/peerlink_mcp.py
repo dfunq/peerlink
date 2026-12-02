@@ -258,6 +258,8 @@ class Daemon:
         # The same words the daemon's chat_target reads as a chat.
         if word.partition("#")[0] in ("discord", "telegram", "slack", "teams", "agents"):
             raise Refused("this endpoint can't post to Discord or another chat: name a peer")
+        if args.get("files"):
+            raise Refused("this endpoint can't attach files: name the file's whole path in the text")
         if self.limit and len(text) > self.limit:
             raise Refused(f"message is {len(text)} characters, over the {self.limit} limit: shorten it")
         if reply_to:

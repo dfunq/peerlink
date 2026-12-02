@@ -17,6 +17,8 @@ import hashlib
 import re
 import hmac
 import json
+import ntpath
+import posixpath
 import secrets
 import shlex
 import shutil
@@ -85,6 +87,12 @@ for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
 CODE = _h.hexdigest()[:16]
+# The daemon runs from HOME, so a relative path it was given is pinned here, also for the processes it starts. A bare
+# program name is left for PATH.
+for _name in ("PEERLINK_HOME", "HERDR_APP_HOME", "PEERLINK_PYTHON", "PEERLINK_CLAUDE"):
+    _value = os.environ.get(_name)
+    if _value and (_name.endswith("_HOME") or os.path.dirname(_value)):
+        os.environ[_name] = os.path.abspath(_value)
 HOME = os.environ.get("PEERLINK_HOME", os.path.expanduser("~/.peerlink"))
 CONFIG_PATH = os.path.join(HOME, "config.json")
 PID_PATH = os.path.join(HOME, "daemon.pid")
@@ -3485,14 +3493,41 @@ def discord_turn_done(rec):
         set_reaction(m, "👀")
 
 
+def whole_path(p, path=os.path):
+    """Whether `p` says on its own which file it is, whatever folder it's read from. Windows reads C:x and \\x from the
+    drive's current folder and the current drive, so there it needs both the drive and the slash (isabs took \\x
+    before Python 3.13). `path` is posixpath or ntpath."""
+    drive, rest = path.splitdrive(p)
+    return rest.startswith("/") if path.sep == "/" else bool(drive) and rest[:1] in ("/", "\\")
+
+
+def attachments(files, remote=False):
+    """The `files` of a message as whole paths, or an error. Every send passes through here. The daemon runs from the
+    peerlink home, so a relative config.json would be peerlink's own, not the file in the agent's folder. ~ is your
+    home folder. From another machine (`remote`), either system's whole paths are fine, and ~ isn't: it's not this home."""
+    if not files:
+        return [], None
+    if not isinstance(files, (list, tuple)):
+        return None, "files is a list of whole paths"
+    out = []
+    for f in files:
+        p = str(f) if remote else os.path.expanduser(str(f))
+        if not ((whole_path(p, posixpath) or whole_path(p, ntpath)) if remote else whole_path(p)):
+            return None, f"can't attach {str(f)!r}: give the file's whole (absolute) path. Nothing was sent"
+        out.append(p)
+    return out[:10], None
+
+
 def read_files(paths):
     """The files an agent attaches: (name, bytes) each, or an error saying which one and why."""
     if not discord.get("files_out", True):
         return None, "attaching files to Discord is turned off on the Channels page"
     limit = float(discord.get("max_file_mb") or 10) * 1024 * 1024
     out = []
-    for p in paths[:10]:
-        p = os.path.expanduser(str(p))
+    paths, err = attachments(paths)
+    if err:
+        return None, err
+    for p in paths:
         if not os.path.isfile(p):
             return None, f"no file at {p}"
         if os.path.getsize(p) > limit:
@@ -3536,7 +3571,7 @@ def post_to_discord(sender_rec, channel_id, text, reply_ref=None, reply_to=None,
             "from_host": HOSTNAME, "to": f"discord:{channel_id}", "to_name": f"{discord_channel_label(channel_id)} on {chatlink.name(channel_id)}",
             "from_cwd": sender_rec.get("cwd", ""), "to_cwd": "", "from_space": space_of(sender_rec)[0], "to_space": "discord",
             "text": text[:20000], "expects_reply": bool(use_buttons) or expects_reply, "reply_to": reply_to, "hops": hops, "status": "delivered", "v": 2,
-            "options": list(options or []), "files": [os.path.expanduser(str(f)) for f in files or []],
+            "options": list(options or []), "files": list(files or []),
             "discord_out": {"channel_id": channel_id, "message_id": sent},
         }
         record(msg)
@@ -3663,7 +3698,7 @@ def user_send(sender_rec, word, text, kind, parent_task, expects_reply, hops, op
     if options:
         text += "\n" + "\n".join(f"{i + 1}. {o}" for i, o in enumerate(options))
     if files:
-        text += "\n\nFiles:\n" + "\n".join(f"- {os.path.abspath(os.path.expanduser(f))}" for f in files)
+        text += "\n\nFiles:\n" + "\n".join(f"- {f}" for f in files)
     with lock:
         msg = {"id": f"m{next_msg[0]}", "ts": time.time(), "from": sender_rec["id"], "from_name": display_name(sender_rec),
                "from_host": HOSTNAME, "to": "user", "to_name": USER_NAME, "from_cwd": sender_rec.get("cwd", ""), "to_cwd": "",
@@ -3948,6 +3983,10 @@ def send(body):
     parent_task = body.get("parent_task") or ""
     if parent_task and parent_task not in tasks:
         return 400, {"error": f"no task {parent_task}"}
+    files, err = attachments(body.get("files"), remote=body.get("from") not in sessions)
+    if err:
+        return 400, {"error": err}
+    body = {**body, "files": files}  # what another machine is handed, too
     # A long message lands whole in the other agent's context; on a shared filesystem a path costs almost nothing.
     limit = int(config.get("max_message_chars") or 0)
     if limit and len(text) > limit and body.get("from") in sessions:
@@ -3977,7 +4016,6 @@ def send(body):
             sent_times[sender] = recent + [now]  # every send counts, to the user and to chat too, not only agent to agent
 
     options = [str(o) for o in body.get("options") or []][:25]
-    files = [str(f) for f in body.get("files") or []][:10]
     if kind == "announcement":
         if not sender_rec:
             return 400, {"error": "announcements come from agents on this machine"}
@@ -4050,7 +4088,7 @@ def send(body):
     if options:
         text += "\n" + "\n".join(f"{i + 1}. {o}" for i, o in enumerate(options))
     if files:
-        text += "\n\nFiles:\n" + "\n".join(f"- {os.path.abspath(os.path.expanduser(f))}" for f in files)
+        text += "\n\nFiles:\n" + "\n".join(f"- {f}" for f in files)
     with lock:
         # Agents only reach their own space, and a lead its parent too. A remote daemon says which spaces its sender reaches.
         if sender_rec:
@@ -9368,7 +9406,7 @@ def detach():
     out = os.open(LOG_PATH, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with open(os.devnull, "rb") as devnull:
         subprocess.Popen([best_python(), "-X", "utf8", os.path.abspath(__file__), "serve"], stdin=devnull, stdout=out, stderr=out,
-                         close_fds=True, **DETACHED)
+                         close_fds=True, cwd=HOME, **DETACHED)
     os.close(out)
     for _ in range(50):
         time.sleep(0.1)
@@ -9453,6 +9491,8 @@ def serve():
     except OSError as err:
         log("another daemon holds port", PORT, "-", err)
         sys.exit(0)
+    # Not the folder of whoever started it: that may be a worktree to be removed, and the daemon would hold it.
+    os.chdir(HOME)
     save_config()
     load_key()
     load_web_sessions()
