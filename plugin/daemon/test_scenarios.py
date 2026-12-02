@@ -158,7 +158,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(theirs[back["reply_to"]]["text"], "Green.")
         # A send tried again after a timeout that did arrive stays one message.
         fwd = {"from": "x@hosta", "from_name": "x@hosta", "from_host": "hosta", "to": bob.sid, "text": "once", "origin_id": "m999"}
-        first, again = b.call("POST", "/api/messages", fwd)[1], b.call("POST", "/api/messages", fwd)[1]
+        first, again = b.call("POST", "/api/messages", fwd, token="t0k")[1], b.call("POST", "/api/messages", fwd, token="t0k")[1]
         self.assertEqual(first["id"], again["id"])
         self.assertEqual(sum(m["text"] == "once" for m in bob.poll()), 1)
 
@@ -295,11 +295,11 @@ class ScenarioTest(unittest.TestCase):
         code, view = chief.call("GET", f"/api/tasks/{top}?by={chief.sid}")
         self.assertEqual([(t["id"], t["blocked"]) for t in view["below"]], [(sub, "Need the dev key.")])
 
-        # The user's answer to the top lead's question goes to everyone under the task as well.
-        asked = chief.send(to="user", expects_reply=True, text=f"Raise the dev key's limit for {top}?")
-        self.assertEqual([i["id"] for i in rig.user("GET", "/api/inbox")["items"]], [asked["id"]])
-        rig.user("POST", "/api/inbox", {"kind": "question", "id": asked["id"], "action": "reply", "text": "Yes, raise it."})
-        for agent in (chief, core, loop):
+        # With no chat channel the top lead asks its user in its own terminal; the answer goes on the task for everyone.
+        code, out = chief.send(ok=False, to="user", expects_reply=True, text=f"Raise the dev key's limit for {top}?")
+        self.assertEqual((code, out["terminal"]), (409, True))
+        chief.call("POST", f"/api/tasks/{top}/note", {"text": "Yes, raise it."})
+        for agent in (core, loop):
             agent.expect("Yes, raise it.")
         self.assertEqual(rig.user("GET", "/api/inbox")["items"], [])
 

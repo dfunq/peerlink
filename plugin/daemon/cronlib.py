@@ -6,11 +6,16 @@ CRON_NAMES = ({}, {}, {}, {m: i + 1 for i, m in enumerate("jan feb mar apr may j
 CRON_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
 
 
+CRON_WORDS = {"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *", "@monthly": "0 0 1 * *", "@weekly": "0 0 * * 0",
+              "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@hourly": "0 * * * *"}
+
+
 def parse_cron(expr):
     """The five fields of a cron (minute hour day-of-month month weekday) as sets; ValueError when malformed."""
-    parts = str(expr or "").lower().split()
+    text = str(expr or "").strip().lower()
+    parts = CRON_WORDS.get(text, text).split()
     if len(parts) != 5:
-        raise ValueError("a cron has five fields: minute hour day-of-month month weekday, like 0 9 * * 1-5")
+        raise ValueError("a cron has five fields: minute hour day-of-month month weekday, like 0 9 * * 1-5 (or @daily, @hourly, @weekly, @monthly, @yearly)")
     fields = []
     for part, (lo, hi), names in zip(parts, CRON_RANGES, CRON_NAMES):
         values = set()
@@ -30,14 +35,30 @@ def parse_cron(expr):
         fields[4] = (fields[4] - {7}) | {0}
     # As cron reads it: with both day fields restricted, a day matching either runs.
     fields.append((parts[2].startswith("*"), parts[4].startswith("*")))
+    # And a job with * for its minute or hour goes by real time when the clocks go back; a fixed time runs once.
+    fields.append(parts[0].startswith("*") or parts[1].startswith("*"))
     return fields
 
 
 def cron_next(expr, after):
     """The first minute after `after` (epoch seconds) the cron matches, in local time."""
     import datetime as dt
-    minute, hour, dom, month, dow, (any_dom, any_dow) = parse_cron(expr)
-    t = dt.datetime.fromtimestamp(after).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+    minute, hour, dom, month, dow, (any_dom, any_dow), repeats = parse_cron(expr)
+    start = dt.datetime.fromtimestamp(after)
+    # In the hour before the clocks go back, the same wall-clock times come round again: the naive walk below would
+    # step past them, so look through the repeated hours first, minute by minute in real time.
+    ahead = dt.datetime.fromtimestamp(after + 3 * 3600)
+    if (ahead.replace(fold=0) - start.replace(fold=0)).total_seconds() < 3 * 3600:
+        at = (int(after) // 60 + 1) * 60
+        for at in range(at, at + 3 * 3600, 60):
+            t = dt.datetime.fromtimestamp(at)
+            wd = t.isoweekday() % 7
+            day_ok = (t.day in dom and wd in dow) if any_dom or any_dow else (t.day in dom or wd in dow)
+            if t.fold and not repeats:
+                continue
+            if t.month in month and day_ok and t.hour in hour and t.minute in minute:
+                return float(at)
+    t = start.replace(second=0, microsecond=0, fold=0) + dt.timedelta(minutes=1)
     for _ in range(100000):
         wd = t.isoweekday() % 7
         day_ok = (t.day in dom and wd in dow) if any_dom or any_dow else (t.day in dom or wd in dow)
@@ -51,7 +72,7 @@ def cron_next(expr, after):
             t += dt.timedelta(minutes=1)
         else:
             # When the clocks go back an hour comes twice: take the first reading of it that's still ahead.
-            for fold in (0, 1):
+            for fold in (0, 1) if repeats else (0,):
                 at = t.replace(fold=fold).timestamp()
                 if at > after:
                     return at

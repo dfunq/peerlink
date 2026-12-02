@@ -21,7 +21,6 @@ import json
 import os
 import queue
 import re
-import socket
 import threading
 import time
 import urllib.error

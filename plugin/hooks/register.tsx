@@ -1759,7 +1759,7 @@ export const register: Register = (on, options) => {
           to: {
             type: 'string',
             description:
-              'Peer agent name or id; "space:<name>" for that space\'s lead (or "space" for your own); or "user" for your user (it waits in their Inbox, or with the Inbox off goes to your chat channel). Leave it out when replying, the reply goes back to the sender',
+              'Peer agent name or id; "space:<name>" for that space\'s lead (or "space" for your own); or "user" for your user (goes to your chat channel; with none, ask in your own terminal). Leave it out when replying, the reply goes back to the sender',
           },
           text: { type: 'string', description: 'The message: what you need and why, briefly' },
           expects_reply: { type: 'boolean', description: 'True if you need an answer. It also starts a turn at once for an idle agent, while a plain message from anyone but its lead waits for its next turn: set it for anything time-boxed' },

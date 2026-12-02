@@ -109,13 +109,15 @@ class Rig:
         except OSError:
             return ""
 
-    def call(self, method, path, body=None, user=False):
+    def call(self, method, path, body=None, user=False, token=""):
         """One request: as an agent's plugin (the key), or as the user in the browser (a signed-in session)."""
         headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{self.port}"}
         if user:
             headers["Cookie"] = self.signed_in()
             if method != "GET":
                 headers["Origin"] = f"http://127.0.0.1:{self.port}"  # as a browser sends it
+        elif token:
+            headers["X-Peerlink-Token"] = token  # another machine's daemon
         else:
             headers["X-Peerlink-Key"] = self.key
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=headers,

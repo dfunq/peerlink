@@ -31,7 +31,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
 if os.name == "nt":
@@ -155,10 +155,8 @@ keeping, such as decisions, gotchas and where things are, to your memory \
 or the project's notes, then call clear_context with a short handoff.
 """
 
-# Where a message to your user goes, said in the default guidance: the Inbox, or (with the Inbox off) a chat channel
-# or the agent's own terminal.
-INBOX_ON_RULE = "It waits in their Inbox, and on Discord when you have a channel there;"
-INBOX_OFF_RULE = ("It goes to your chat channel (or your space lead's); with no channel, send_message says so, and "
+# Where a message to your user goes, said in the default guidance: a chat channel, or the agent's own terminal.
+TO_USER_RULE = ("It goes to your chat channel (or your space lead's); with no channel, send_message says so, and "
                   "you ask them in your own reply in this terminal instead;")
 
 DEFAULT_GUIDANCE = """\
@@ -199,14 +197,13 @@ CronCreate or /loop: the daemon keeps it after your session or terminal \
 closes, and starts an agent in the folder if none is running.
 - When you need your user to do something only they can (a login, an \
 approval, a decision), send_message to "user": kind "task" for something to \
-do, expects_reply for a question. {inbox_where} their answer comes back to you. Name the \
+do, expects_reply for a question. {to_user} their answer comes back to you. Name the \
 task a question is about (task): the answer is kept on it and sent to \
 everyone working under it. A question about something easy to undo can \
 carry a default you go with if they don't answer in time.
-{feedback_rule}""".replace("{clear_rule}", CLEAR_RULE).replace("{feedback_rule}", FEEDBACK_RULE).replace("{inbox_where}", INBOX_ON_RULE)
+{feedback_rule}""".replace("{clear_rule}", CLEAR_RULE).replace("{feedback_rule}", FEEDBACK_RULE).replace("{to_user}", TO_USER_RULE)
 
 DEFAULT_CONFIG = {
-    "inbox_enabled": True,  # what agents send you waits in the web UI's Inbox; off, it goes to a chat channel or the agent's own terminal; set only from the web UI
     "poll_interval_ms": 3000,
     "peer_ttl_s": 30,
     "auto_wake_idle": True,
@@ -709,7 +706,7 @@ CONFIG_MIN_1 = {"poll_interval_ms", "peer_ttl_s", "max_hops", "rate_limit_per_mi
 
 
 # What no agent changes for itself: who starts agents without asking, and how many workers run when.
-BROWSER_ONLY_SETTINGS = ("inbox_enabled", "auto_approve_all", "auto_approve_folders", "max_live_spawns", "night_guard", "herdr_mods_source", "rules_lead",
+BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_spawns", "night_guard", "herdr_mods_source", "rules_lead",
                          "start_at_login", "resume_after_reboot", "worktree_root", "lead_only_spaces")
 
 
@@ -763,16 +760,8 @@ def session_cfg(sid):
     return {"nickname": "", "muted": False, "auto_wake": None, **config["sessions"].get(sid, {})}
 
 
-def inbox_on():
-    """Whether what agents send you waits in the web UI's Inbox (the default). Off, it goes to a chat channel, or the
-    agent asks you in its own terminal; approvals still wait for you, answered by button, /peerlink or the web UI."""
-    return config.get("inbox_enabled", True) is not False
-
-
 def default_guidance():
     text = DEFAULT_GUIDANCE if config.get("clear_between_tasks", True) else DEFAULT_GUIDANCE.replace(CLEAR_RULE, "")
-    if not inbox_on():
-        text = text.replace(INBOX_ON_RULE, INBOX_OFF_RULE)
     return text if config.get("feedback") else text.replace(FEEDBACK_RULE, "")
 
 
@@ -1668,7 +1657,7 @@ def snapshot():
         status["limit"] = limit_view()
         offline = offline_agents()
     return {"schedules": {"schedules": [sched_view(c) for c in sched]},"status": status, "peers": {"host": HOSTNAME, "peers": peers, "leads": leads_view(), "offline": offline}, "messages": {"messages": msgs},
-            "tasks": {"tasks": task_list}, "issues": {"issues": issues, "path": ISSUES_PATH}, "inbox": {"items": inbox_items(), "user": USER_NAME, "enabled": inbox_on()}}
+            "tasks": {"tasks": task_list}, "issues": {"issues": issues, "path": ISSUES_PATH}, "inbox": {"items": inbox_items(), "user": USER_NAME}}
 
 
 # What the web UI is sent of what's done: the page is pushed whole on every change, and 500 finished tasks with their
@@ -1786,6 +1775,8 @@ def resolve(to, spaces=None, sender=None):
     A name is what the agent is shown as (its nickname once it has one), never the folder it was named after,
     so a renamed agent's old name can't land on someone else. A match outside `spaces` is an error, not a miss."""
     to = to.strip().lower()
+    if not to:
+        return None, None
     with lock:
         live = [r for r in sessions.values() if is_live(r)]
         linked = links_of(sender)
@@ -2966,7 +2957,7 @@ def auto_approved(rec):
 
 def approval_channel(rec):
     """The Discord channel to ask your approval in for an agent: one its folder is in, else its space lead's, else
-    the parent space lead's. '' when none of them has one, and the request waits in the Inbox only."""
+    the parent space lead's. '' when none of them has one, and the request waits under Approvals only."""
     space = space_of(rec)[0]
     for cwd, name in ((rec.get("cwd", ""), display_name(rec)), (space_lead(space)[0], ""), (space_lead(space_parent(space))[0] if space_parent(space) else "", "")):
         chans = [r for r in routes_for(cwd, name) if r["channel_id"] != "dm"] if cwd else []
@@ -2976,11 +2967,11 @@ def approval_channel(rec):
 
 
 def terminal_approval_note(item_id, channel):
-    """For the agent whose request waits for you: with the Inbox off and no chat channel to ask you in, how you answer
+    """For the agent whose request waits for you: with no chat channel to ask you in, how you answer
     it, for the agent to tell you in its terminal. '' otherwise."""
-    if inbox_on() or (channel and chat_ready(channel)):
+    if channel and chat_ready(channel):
         return ""
-    return (f" Your user turned the Inbox off and no chat channel reaches you: tell them in your reply here that {item_id} waits for them."
+    return (f" No chat channel reaches your user: tell them in your reply here that {item_id} waits for them."
             f" They answer it in a terminal with /peerlink approve {item_id} or /peerlink deny {item_id} (each confirmed on their screen),"
             " or in the web UI under Approvals. Nothing goes ahead until they do.")
 
@@ -3519,7 +3510,7 @@ def on_press(press):
         chat_post(press["channel_id"], "That question was already answered, so this choice wasn't sent.", (asked.get("discord_out") or {}).get("message_id"))
         return
     choice = options[int(idx)]
-    done = decide_relayed(choice, asked.get("text", ""), f"{chat_via(press['channel_id'], press['author'])}, on {asked.get('from_name', 'an agent')}'s question")
+    done = decide_relayed(choice, f"{chat_via(press['channel_id'], press['author'])}, on {asked.get('from_name', 'an agent')}'s question")
     chat_answer_press(press)
     with lock:
         msg = {
@@ -3575,26 +3566,25 @@ def send_discord(sender_rec, to, text, parent, hops, options=None, files=None, e
 
 
 def user_send(sender_rec, word, text, kind, parent_task, expects_reply, hops, options, files):
-    """A message or task for you: it waits in your Inbox, and is posted to Discord when the agent has a channel there."""
+    """A message or task for you: posted to the agent's chat channel, else its space lead's. With neither, nothing is
+    kept where you won't look: the agent asks you in its own terminal (herdr shows you it's waiting)."""
     chans = [r for r in routes_for(sender_rec.get("cwd", ""), display_name(sender_rec)) if r["channel_id"] != "dm" and r["sends"]] if chat_ready() else []
     target = chat_target(word)
     if target:
         chans = chats_matching(chans, target)
     if target and not chans:
-        instead = "put it in their Inbox" if inbox_on() else "reach them on another channel, or ask in your own terminal"
+        instead = "reach them on another channel, or ask in your own terminal"
         return 404, {"error": f"this agent isn't mapped to that {target[0] or 'chat'} channel; send it to \"user\" to {instead}, or map a channel under Channels"}
     channel = chans[0]["channel_id"] if chans else ""
-    # A question from an agent with no channel of its own goes where its approvals do, its space lead's channel, so it's
-    # answered (and leaves the Inbox) on Discord too. With the Inbox off, everything for you does: there's nowhere else.
-    if not channel and (expects_reply and kind != "task" or not inbox_on()) and word in USER_ALIASES and chat_ready():
+    # An agent with no channel of its own reaches you where its approvals do: its space lead's channel.
+    if not channel and word in USER_ALIASES and chat_ready():
         channel = approval_channel(sender_rec)
-    if not channel and not inbox_on():
-        # Nothing is kept where you won't look: the agent asks you in its own terminal instead.
-        log("to user", "not sent: the Inbox is off and", display_name(sender_rec), "has no chat channel")
-        return 409, {"error": "your user turned the Inbox off, and no chat channel reaches you. Ask them in your own reply here, "
+    if not channel:
+        log("to user", "not sent:", display_name(sender_rec), "has no chat channel")
+        return 409, {"error": "no chat channel reaches your user from here. Ask them in your own reply here, "
                               "in this terminal: write the " + ("task" if kind == "task" else "question" if expects_reply else "message")
                               + " out in full and end your turn, and their answer comes as your next prompt", "terminal": True}
-    if kind != "task" and channel:
+    if kind != "task":
         return post_to_discord(sender_rec, channel, text, None, None, hops, options, files, expects_reply)
     if options:
         text += "\n" + "\n".join(f"{i + 1}. {o}" for i, o in enumerate(options))
@@ -3612,7 +3602,7 @@ def user_send(sender_rec, word, text, kind, parent_task, expects_reply, hops, op
             task["user"], task["owner"] = True, USER_NAME
             save_tasks()
         record(msg)
-    if task and channel:
+    if task:
         try:
             sent = chat_post(channel, labelled(f"**{msg['from_name']}** has a task for you ({task['id']}):", text),
                              None, choices(["Done", "Couldn't do it"], f"pt:{task['id']}"))
@@ -3622,7 +3612,7 @@ def user_send(sender_rec, word, text, kind, parent_task, expects_reply, hops, op
         except ChatError as err:
             log("discord", "task post failed:", err)
     log("to user", msg["id"], msg["from_name"], task["id"] if task else "")
-    out = {"id": msg["id"], "to": USER_NAME, "status": "waiting in their Inbox" if inbox_on() else f"posted on {chatlink.name(channel)}"}
+    out = {"id": msg["id"], "to": USER_NAME, "status": f"posted on {chatlink.name(channel)}"}
     if task:
         out["task"] = task["id"]
     return 200, out
@@ -3771,11 +3761,10 @@ def inbox_text(channel):
     """Your Inbox as a numbered list; "1 done" and the like in this channel then refer to it."""
     items = inbox_items()
     inbox_lists[channel] = (time.time(), [(i["kind"], i["id"]) for i in items])
-    off = "" if inbox_on() else " The Inbox is off in the web UI, so this is the only list of them."
     if not items:
-        return "Nothing waits on you." + off if off else "Your Inbox is empty."
+        return "Nothing waits on you."
     icon = {"approval": "🚀", "task": "☑️", "question": "❓", "feedback": "💡"}
-    lines = [f"**Inbox** ({len(items)})" if not off else f"**Waiting on you** ({len(items)}).{off}"] + [
+    lines = [f"**Waiting on you** ({len(items)})"] + [
         f"{n}. {icon[i['kind']]} {i['id']} · {i['who']} · {ago_text(time.time() - i['since'])}: {i['title']}" for n, i in enumerate(items[:20], 1)]
     lines.append('Answer with the number: "1 approve" or "1 deny", "2 done" or "2 failed: why", "3 <your answer>", "4 accept" or "4 dismiss".')
     return "\n".join(lines)
@@ -4781,7 +4770,9 @@ def adopt(rec, old=None, spawn=None):
             continue
         if sid.startswith("agent:"):
             # Held for an agent by name (a schedule's run): only that agent takes it, never another in its folder.
-            box = list(inboxes[sid]) if sid == f"agent:{display_name(rec).lower()}" else []
+            # It knows its agent by id, so one that took the old name doesn't get it and a renamed one does.
+            named = sid == f"agent:{display_name(rec).lower()}"
+            box = [m for m in inboxes[sid] if (m["agent_id"] == rec.get("agent") if m.get("agent_id") in agents else named)]
         elif sid.startswith("spawn:"):
             # A first prompt for the agent a spawn started: that one takes it, found by its tmux pane, else the first
             # new one in that folder.
@@ -6777,7 +6768,7 @@ def ask_after_reboot(saved, now=None):
 
 def post_resume_ask(wait_s=90):
     """Post the question on Discord (or the chat you use), once the bot is connected: in a channel of the first
-    agent's folder, else your first channel. Without one, it waits in the Inbox."""
+    agent's folder, else your first channel. Without one, an agent asks you in its terminal."""
     with lock:
         ask = dict(resume_ask)
     if not ask or ask.get("status") != "pending" or ask.get("discord_out"):
@@ -6797,7 +6788,7 @@ def post_resume_ask(wait_s=90):
             break
         time.sleep(1)
     else:
-        log("reboot", "the chat isn't connected: the question waits in the Inbox")
+        log("reboot", "the chat isn't connected: the question waits under Approvals")
         resume_in_a_terminal(ask, wait_s)
         return
     try:
@@ -6810,10 +6801,8 @@ def post_resume_ask(wait_s=90):
 
 
 def resume_in_a_terminal(ask, wait_s=90):
-    """With the Inbox off and no chat to ask in: once an agent is running (the one you opened after the reboot, say),
+    """With no chat to ask in: once an agent is running (the one you opened after the reboot, say),
     it's told to ask you in its terminal. The question stays pending until you answer it."""
-    if inbox_on():
-        return
     for _ in range(max(1, wait_s)):
         with lock:
             if resume_ask.get("id") != ask["id"] or resume_ask.get("status") != "pending":
@@ -6828,10 +6817,10 @@ def resume_in_a_terminal(ask, wait_s=90):
                              + f"\n\nThey answer in a terminal with /peerlink approve {ask['id']} (resume them all) or /peerlink deny {ask['id']},"
                              " each confirmed on their screen, or in the web UI under Approvals. No answer within a day is a no.", prefer=rec)
                 resume_ask["told"] = display_name(rec)
-                log("reboot", "the Inbox is off: asked", display_name(rec), "to ask in its terminal")
+                log("reboot", "no chat channel: asked", display_name(rec), "to ask in its terminal")
                 return
         time.sleep(1)
-    log("reboot", "the Inbox is off and no agent is running yet: the question waits under Approvals and /peerlink approvals")
+    log("reboot", "no chat channel and no agent is running yet: the question waits under Approvals and /peerlink approvals")
 
 
 def decide_resume(bid, approve, via):
@@ -7030,19 +7019,16 @@ def close_buttons(item):
     threading.Thread(target=edit, daemon=True).start()
 
 
-def decide_relayed(choice, asked_text, via):
-    """You chose "Approve c10" (or "Deny s3", "Approve all 4") on an agent's question about a pending schedule or
-    start: the press is yours, so it decides them as peerlink's own prompt would. The ids come from the choice, or
-    from the question when the choice names none and either says "all" or the question names just one pending."""
+def decide_relayed(choice, via):
+    """You chose "Approve c10" (or "Deny s3") on an agent's question about a pending schedule or
+    start: the press is yours, so it decides them as peerlink's own prompt would. Only ids written on the button count: what
+    the agent's question says never decides anything."""
     verb = re.match(r"\s*(approve|deny)\b", choice, re.I)
     if not verb:
         return []
     with lock:
         pending = lambda ids: [i for i in dict.fromkeys(ids) if (schedules if i[0] == "c" else spawns).get(i, {}).get("status") == "pending"]
         ids = pending(re.findall(r"\b([cs]\d+)\b", choice.lower()))
-        if not ids:
-            named = pending(re.findall(r"\b([cs]\d+)\b", asked_text.lower()))
-            ids = named if re.search(r"\ball\b", choice, re.I) or len(named) == 1 else []
     approve, done = verb.group(1).lower() == "approve", []
     for i in ids:
         code, _ = (decide_schedule if i[0] == "c" else decide_spawn)(i, approve, via)
@@ -7338,7 +7324,7 @@ def enable_schedule(cid):
     return 200, {"schedule": dict(c)}
 
 
-starting = {}  # folder -> when the daemon last started an agent there for a schedule
+starting = {}  # (folder, agent name) -> when the daemon last started it for a schedule
 name_claims = {}  # folder -> names the next agents to register there take: ones started for a schedule
 
 
@@ -7418,7 +7404,10 @@ def follow_agent(rec):
     """A schedule for this agent starts it, when it isn't running, in the folder it's in now, not the one it was in
     when the schedule was made. Called with the lock held."""
     name, cwd = display_name(rec).lower(), rec.get("cwd") or ""
-    moved = [c for c in schedules.values() if cwd and (c.get("agent") or "").lower() == name and c["folder"] != cwd]
+    def mine(c):
+        aid = c.get("agent_id")
+        return aid == rec.get("agent") if aid in agents else (c.get("agent") or "").lower() == name
+    moved = [c for c in schedules.values() if cwd and c.get("agent") and mine(c) and c["folder"] != cwd]
     for c in moved:
         log("schedule", c["id"], "follows", c["agent"], "to", tilde_path(cwd))
         c["folder"] = cwd
@@ -7465,6 +7454,8 @@ def fire_schedule(c, now):
         if (agents.get(c.get("agent_id") or "") or {}).get("name"):
             c["agent"] = agents[c["agent_id"]]["name"]
         msg["to"], msg["to_name"] = f"agent:{c['agent'].lower()}", c["agent"]
+        if c.get("agent_id"):
+            msg["agent_id"] = c["agent_id"]
         inboxes.setdefault(msg["to"], []).append(msg)
         record(msg)
     agent = own or (None if c.get("agent") else queue_for_folder(c["folder"], msg))
@@ -7478,14 +7469,22 @@ def fire_schedule(c, now):
     c["note"] = f"sent to {display_name(agent)}" if agent else f"{c['agent']} wasn't running" if c.get("agent") else "no agent was running there"
     save_schedules()
     log("schedule", c["id"], "ran:", c["note"])
-    # One start per folder at a time: a second run while the first agent is still starting waits for it.
-    if agent or not c["start"] or now - starting.get(c["folder"], 0) < 120:
+    # One start per agent at a time: a second run while it's still starting waits for it.
+    if agent or not c["start"] or not start_due(c, now):
         return None
-    starting[c["folder"]] = now
     claims = name_claims.setdefault(c["folder"], [])
     if c.get("agent") and c["agent"] not in claims:
         claims.append(c["agent"])
     return c
+
+
+def start_due(c, now):
+    """Whether a schedule's agent may be started now, noting that it is. Called with the lock held."""
+    key = (c["folder"], (c.get("agent") or "").lower())
+    if now - starting.get(key, 0) < 120:
+        return False
+    starting[key] = now
+    return True
 
 
 def held_schedule_runs(sid, old, now):
@@ -7500,17 +7499,23 @@ def held_schedule_runs(sid, old, now):
         if not c:
             continue
         who = c.get("agent") or tilde_path(c["folder"])
-        if not m.get("retried") and c["status"] in ("active", "done") and c["start"] and sid.startswith("agent:"):
-            m["held_since"], m["ts"], m["retried"] = m["ts"], now, True
+        if usage_limit and m.get("retried"):
+            m["ts"] = now  # nothing can take it until the limit lifts: its last hour starts then
             kept.append(m)
+            continue
+        if not m.get("retried") and c["status"] in ("active", "done") and c["start"] and sid.startswith("agent:"):
+            kept.append(m)
+            # While the account's limit holds nothing can take it, and while another start of its agent is under way
+            # that one may: it waits, its retry unspent.
+            if usage_limit or not start_due(c, now):
+                continue
+            m["held_since"], m["ts"], m["retried"] = m["ts"], now, True
             c["note"] = f"{who} didn't take its prompt within an hour: starting it again"
             log("schedule", c["id"], c["note"], m["id"])
-            if now - starting.get(c["folder"], 0) >= 120:
-                starting[c["folder"]] = now
-                claims = name_claims.setdefault(c["folder"], [])
-                if c.get("agent") and c["agent"] not in claims:
-                    claims.append(c["agent"])
-                starts.append(c)
+            claims = name_claims.setdefault(c["folder"], [])
+            if c.get("agent") and c["agent"] not in claims:
+                claims.append(c["agent"])
+            starts.append(c)
         else:
             c["note"] = f"a run's prompt ({m['id']}) expired: {who} never took it"
             log("schedule", c["id"], c["note"])
@@ -8900,7 +8905,10 @@ class Handler(BaseHTTPRequestHandler):
                 rec = sessions.get(sid)
                 if rec is None:
                     return self.reply(404, {"error": "unknown agent; register again"})
+                back = not is_live(rec)
                 rec["last_seen"] = time.time()
+                if back:  # it was silent past its ttl without being dropped: what was held for it meanwhile is its own
+                    adopt(rec)
                 if "busy" in b:
                     if rec.get("busy") and not b["busy"]:
                         discord_turn_done(rec)
@@ -9144,16 +9152,16 @@ class Handler(BaseHTTPRequestHandler):
             code, out = web_send(self.body())
             return self.reply(code, out)
         if rest == ["inbox"] and method == "GET":
-            return self.reply(200, {"items": inbox_items(), "user": USER_NAME, "enabled": inbox_on()})
+            return self.reply(200, {"items": inbox_items(), "user": USER_NAME})
         if rest == ["inbox"] and method == "POST":
             # Only you, in the browser: an agent holding the key must not close your tasks or answer for you.
             if not browser:
-                return self.reply(403, {"error": "the Inbox is answered from the web UI or Discord"})
+                return self.reply(403, {"error": "approvals are answered from the web UI or Discord"})
             code, out = inbox_act(self.body())
             return self.reply(code, out)
         if rest == ["decide"] and method == "GET":
             # What waits for your yes (starts, schedules, rules, resuming after a reboot), for /peerlink approvals.
-            return self.reply(200, {"items": [i for i in inbox_items() if i["kind"] == "approval"], "inbox": inbox_on()})
+            return self.reply(200, {"items": [i for i in inbox_items() if i["kind"] == "approval"]})
         if rest == ["decide"] and method == "POST":
             # /peerlink approve|deny <id> in your terminal: a key holder never decides by itself. You're asked on screen,
             # in a dialog no agent answers, and it's decided only on your yes there.
@@ -9231,6 +9239,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.via_remote and "@" not in str(b.get("from", "")):
                     # Another machine's daemon forwards its agents as id@host; it can't speak as you or as a local agent.
                     return self.reply(403, {"error": "a remote message comes from id@host"})
+                # The key is every agent's: it speaks only as an agent registered here, never as you or a chat.
+                if not self.via_remote and b.get("from") not in sessions:
+                    return self.reply(404, {"error": "unknown agent; register again"})
                 code, res = send(b)
                 return self.reply(code, res)
 
