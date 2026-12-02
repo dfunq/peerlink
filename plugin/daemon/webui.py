@@ -313,11 +313,8 @@ input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32p
 .lrow,.node,nav a,button,input,select,textarea,details.plat>summary{transition:border-color var(--dur),background-color var(--dur),box-shadow var(--dur),color var(--dur)}
 :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--acc);outline-offset:2px;transition:none}
 .lrow:focus-visible{outline-offset:-2px}
-/* The list's scaffold: each indented agent, and each space inside another, hangs off a short rounded elbow from the
-   star or space icon of the level above; no line runs on through the rows below. */
-.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}.ltree .lspace .lspace>.lspace-h{position:relative}
-.ltree .lspace .lspace>.lspace-h::before,.ltree .lrow:not([style*="--d:0"])::before{content:"";position:absolute;left:calc(var(--d) * 20px + 4px);width:9px;border:0 solid color-mix(in srgb,var(--mut) 60%,transparent);border-left-width:1.5px;border-bottom-width:1.5px;border-bottom-left-radius:7px;pointer-events:none}
-.ltree .lrow:not([style*="--d:0"])::before{top:2px;height:20px}.ltree .lspace .lspace>.lspace-h::before{top:-12px;bottom:50%}
+/* Nesting in the list is shown by indentation alone: no guide or elbow lines. */
+.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}
 .badge.named{color:var(--fg-2);background:transparent;border-color:var(--line)}
 code,.mono,pre{font-family:var(--mono)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
