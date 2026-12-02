@@ -1361,9 +1361,12 @@ def find_agent(word):
         return None
     if w in agents:
         return w
-    live = [r for r in sessions.values() if is_live(r) and r.get("agent") and display_name(r).lower() == w]
+    own = named_agent(w)
+    live = [r for r in sessions.values() if is_live(r) and r.get("agent") and display_name(r).lower() == w and (r.get("declared") or not own)]
     if live:
         return max(live, key=lambda r: r["last_seen"])["agent"]
+    if own:
+        return (known_record(w) or {}).get("id")
     named = [a for a in agents.values() if (a.get("name") or "").lower() == w]
     return max(named, key=lambda a: a.get("seen") or 0)["id"] if named else None
 
@@ -1858,7 +1861,7 @@ ASK_KEPT_S = 7 * 86400
 
 def recent_messages(msgs, now=None):
     """What stays in memory of a list of messages, oldest first: the newest 500, and before them any question to you
-    still open (its default, its Inbox row and its buttons are found here), for a week."""
+    still open (its default, its /inbox line and its buttons are found here), for a week."""
     now = now or time.time()
 
     def open_ask(m):
@@ -3273,7 +3276,7 @@ def on_discord(d):
     bot = chat_bot(d["channel_id"])
     if not bot:
         return
-    # Your own words can work the Inbox: "/inbox", "1 done", or a reply to a task posted for you. Never a bot's.
+    # Your own words can answer what waits on you: "/inbox", "1 done", or a reply to a task posted for you. Never a bot's.
     if not d.get("bot") and (d["dm"] or d["mentioned"] or bot.reads_messages) and inbox_command(d):
         return
     if d["dm"]:
@@ -3829,7 +3832,7 @@ INBOX_VERBS = {"done": ("task", "done"), "failed": ("task", "failed"), "fail": (
 
 
 def inbox_text(channel):
-    """Your Inbox as a numbered list; "1 done" and the like in this channel then refer to it."""
+    """What waits on you as a numbered list; "1 done" and the like in this channel then refer to it."""
     items = inbox_items()
     inbox_lists[channel] = (time.time(), [(i["kind"], i["id"]) for i in items])
     if not items:
@@ -3842,7 +3845,7 @@ def inbox_text(channel):
 
 
 def inbox_command(d):
-    """Handle what you write on Discord to work your Inbox. True when it was one of those, not a message for an agent."""
+    """Handle what you write in a chat to answer what waits on you. True when it was one of those, not a message for an agent."""
     text, channel = d["text"].strip(), d["channel_id"]
     say = lambda line: chat_post(channel, line, d["message_id"])
     # A reply to a task posted for you settles it: "done", "done: it's set", "failed: no access".
@@ -3928,9 +3931,9 @@ def lead_target(sender_rec, word, spaces):
 
 def held_for(name):
     """Where a message to a named agent that isn't running waits: under its name, for as long as it has a file. It
-    carries the agent's id, so space_of() puts it in the space you set for it in the web UI."""
-    aid = next((a["id"] for a in agents.values() if a.get("declared") == name), "")
-    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name, **({"agent": aid} if aid else {})}
+    carries the id of the agent it starts as, so space_of() puts it in the space you set for that one in the web UI."""
+    a = known_record(name)
+    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name, **({"agent": a["id"]} if a else {})}
 
 
 def send(body):
@@ -4672,7 +4675,7 @@ split_warned = set()
 
 
 def split_warning(aid, holder, rec):
-    """Say once, to your Inbox and to the space's lead, that a session tried to be an agent another session runs as.
+    """Say once, in the message log and to the space's lead, that a session tried to be an agent another session runs as.
     Called with the lock held."""
     key = (aid, holder["id"], rec["id"])
     if key in split_warned:
@@ -4694,6 +4697,11 @@ def split_warning(aid, holder, rec):
         task_message(None, lead.get("cwd", ""), text, prefer=lead)
 
 
+def holds_name(r):
+    """Whether a session that declared a name still runs as it: a process that ended has let go of it."""
+    return pid_alive(r["pid"]) if r.get("pid") else is_live(r)
+
+
 def declare(rec, b):
     """(name, why not): the named agent a registering session says it is. One session runs as it: while another that
     holds the name is still running, this one is a guest. Called with the lock held."""
@@ -4708,7 +4716,7 @@ def declare(rec, b):
     if not named_agent(name):
         return "", f"there is no agent called {name}: peerlink agent new {name} makes one"
     pid, old = b.get("pid"), b.get("succeeds")
-    if agent_kept(declared_id(name), rec["id"]):
+    if agent_kept((known_record(name) or {}).get("id"), rec["id"]):
         return "", f"{name} is already running: this session is a guest"
     for r in sessions.values():
         if r["id"] == rec["id"] or r.get("declared") != name:
@@ -4716,8 +4724,7 @@ def declare(rec, b):
         # The pid is the caller's word, so it never lets one session take a name another still runs as: only the
         # session this one continues (a /clear or resume in the same process) hands it on.
         same = r["id"] == old and pid and str(r.get("pid") or "") == str(pid)
-        running = pid_alive(r["pid"]) if r.get("pid") else is_live(r)  # a process that ended has let go of it
-        if running and not same:
+        if holds_name(r) and not same:
             return "", f"{name} is already running (pid {r.get('pid') or '?'}): this session is a guest"
         r.pop("declared", None)  # it's gone, and this one is the agent now
     rec["declared"] = rec["name"] = name
@@ -4727,17 +4734,32 @@ def declare(rec, b):
     return name, ""
 
 
-def declared_id(name):
-    """The id of the agent record a named agent has, or None. Called with the lock held."""
-    return next((a["id"] for a in agents.values() if a.get("declared") == name), None)
+def record_holder(a, name):
+    """The running session that has a named agent's record without being that agent (it was, and its name was taken
+    while it was quiet), or None: the agent can't start as a record in use. Called with the lock held."""
+    return next((r for r in sessions.values() if r.get("agent") == a["id"] and r.get("declared") != name
+                 and is_live(r) and pid_alive(r.get("pid"))), None)
 
 
-def named_record(name):
-    """The agent record of a named agent, made the first time it starts. Called with the lock held."""
-    a = next((a for a in agents.values() if a.get("declared") == name), None)
+def known_record(name):
+    """The record a named agent starts as, and mail for it is held for; None when the start makes one. Of several
+    under its name: the one that started under it last, else the one seen last. Called with the lock held."""
+    known = [a for a in agents.values() if a.get("declared") == name and not record_holder(a, name)]
+    return max(known, key=lambda a: (a.get("named") or 0, a.get("seen") or 0)) if known else None
+
+
+def named_record(rec):
+    """The agent record of the named agent a session is, made the first time it starts. Called with the lock held."""
+    name = rec["declared"]
+    a = known_record(name)
     if a is None:
+        for other in [a for a in agents.values() if a.get("declared") == name]:
+            holder = record_holder(other, name)
+            if holder:
+                split_warning(other["id"], holder, rec)
         aid = new_agent_id()
         a = agents[aid] = {"id": aid, "created": time.time(), "declared": name}
+    a["named"] = time.time()
     return a
 
 
@@ -4758,7 +4780,7 @@ def agent_for(rec, old=None):
     lost = ""
     claim = str(rec.pop("_claim", "") or "").lower()
     if rec.get("declared"):
-        aid = named_record(rec["declared"])["id"]
+        aid = named_record(rec)["id"]
     elif (agents.get(aid) or {}).get("declared"):
         lost = aid if open_id and agent_kept(aid, rec["id"]) else ""
         aid = None  # the named agent it was runs elsewhere, or it declares no name now: a guest
@@ -5764,9 +5786,12 @@ def rules_lead_agent(name):
     """The agent id of the agent going by `name` now (the most recently seen, if more than one did), or ""."""
     name = str(name or "").strip().lower()
     with lock:
-        live = [r for r in sessions.values() if r.get("agent") and is_live(r) and display_name(r).lower() == name]
+        own = named_agent(name)  # only the agent itself goes by a named agent's name
+        live = [r for r in sessions.values() if r.get("agent") and is_live(r) and display_name(r).lower() == name and (r.get("declared") or not own)]
         if live:
             return max(live, key=lambda r: r.get("last_seen", 0))["agent"]
+        if own:
+            return (known_record(name) or {}).get("id") or ""
         known = [a for a in agents.values() if a.get("name", "").lower() == name]
         return max(known, key=lambda a: a.get("seen", 0))["id"] if name and known else ""
 
@@ -5894,8 +5919,8 @@ def ask_settled(m, among=None):
 
 
 def apply_defaults(now):
-    """Questions whose wait has run out unanswered: the agent is told to go with its default, the question leaves
-    your Inbox, and its chat post says what happened. Called with the lock held."""
+    """Questions whose wait has run out unanswered: the agent is told to go with its default, the question no
+    longer waits on you, and its chat post says what happened. Called with the lock held."""
     for m in [x for x in messages if x.get("default_at") and x["default_at"] <= now and not x.get("default_done")]:
         m["default_done"] = True
         change = {"id": m["id"], "default_done": True}
@@ -6563,7 +6588,7 @@ def launch(sp):
 
 # -- After a reboot ----------------------------------------------------------------------------------------------
 # A reboot ends every agent, and nothing starts them again. The daemon keeps the list of agents running now in
-# running.json; when it starts after a reboot, it asks you once (Inbox and Discord) whether to resume them, and does
+# running.json; when it starts after a reboot, it asks you once (in a chat, else an agent's terminal) whether to resume them, and does
 # so only on your yes. No answer within a day is a no. An agent you ended (Terminate, /exit) isn't on the list.
 BOOT = [0.0]          # when this machine started, read once
 left_sessions = {}    # session id -> its last record, for a session that ended without saying it was on purpose
@@ -6652,7 +6677,7 @@ def ask_after_reboot(saved, now=None):
         n = int(m.group(1)) + 1 if m else 1
         resume_ask.clear()
         resume_ask.update({"id": f"b{n}", "created": now, "updated": now, "status": "pending", "note": "",
-                           "agents": [{k: a.get(k, "") for k in ("agent", "sid", "name", "cwd", "terminal", "space")} for a in agents_then],
+                           "agents": [{k: a.get(k, "") for k in ("agent", "sid", "name", "cwd", "terminal", "space", "declared")} for a in agents_then],
                            "skipped": [{k: str(a.get(k) or "")[:300] for k in ("name", "cwd")} for a in skipped]})
     log("reboot", "asking whether to resume", len(resume_ask["agents"]), "agents:", ", ".join(a["name"] or a["sid"] for a in resume_ask["agents"]))
     threading.Thread(target=post_resume_ask, daemon=True).start()
@@ -6773,9 +6798,39 @@ def resumed_name(a):
     return own["name"] if own else ""
 
 
+def already_running(a, ask):
+    """The live session an agent on the list runs in by now, if any: its saved session, another one that is the same
+    agent, or a fresh one under another agent id with its name, space and folder (renamed by hand, say). A named agent
+    is the session holding its name, by the rule declare() goes by, wherever that runs. Agents share
+    folders, so there the name must be one of its own: a fresh session gets its folder's name (or name-2) whichever
+    agent it is. Nor does a session that is another agent on the list count by name. Called with the lock held."""
+    live = [r for r in sessions.values() if is_live(r)]
+    rec = next((r for r in live if r["id"] == a["sid"]), None) or agent_session(a.get("agent"))
+    if rec:
+        return rec
+    own = resumed_name(a)
+    if own:
+        return next((r for r in sessions.values() if r.get("declared") == own and holds_name(r)), None)
+    name, cwd = str(a.get("name") or "").lower(), a["cwd"]
+    defaults = {folder_name(cwd).lower(), os.path.basename(cwd.rstrip("/\\")).lower()} - {""}
+    if not name or any(re.fullmatch(re.escape(n) + r"(-\d+)?", name) for n in defaults):
+        return None
+    listed = {o["sid"] for o in ask["agents"]} | {o["agent"] for o in ask["agents"] if o.get("agent")}
+    return next((r for r in live if display_name(r).lower() == name and space_of(r)[0] == a.get("space")
+                 and same_folder(r.get("cwd") or "", cwd) and not is_client(r)
+                 and not {r["id"], r.get("agent")} & listed), None)
+
+
 def resume_all(ask, gap_s=2):
-    done, failed = [], []
+    done, failed, running = [], [], []
     for a in ask["agents"]:
+        with lock:  # just before each start: one may have come up since you were asked, or since the last start
+            rec = already_running(a, ask)
+            as_what = f"{display_name(rec)} ({rec['id']})" if rec else ""
+        if rec:
+            running.append(a.get("name") or a["sid"])
+            log("reboot", "not resuming", running[-1], a["sid"], ": already running as", as_what)
+            continue
         try:
             how, err = resume_one(a)
         except (OSError, subprocess.SubprocessError) as e:
@@ -6786,12 +6841,15 @@ def resume_all(ask, gap_s=2):
         time.sleep(gap_s)
     with lock:
         if resume_ask.get("id") == ask["id"]:
-            resume_ask["note"] = f"resumed {len(done)}" + (f"; failed {len(failed)}: " + "; ".join(failed) if failed else "")
+            resume_ask["note"] = f"resumed {len(done)}" + (f"; failed {len(failed)}: " + "; ".join(failed) if failed else "") \
+                + (f"; already running {len(running)}: " + ", ".join(running) if running else "")
     save_running()
     out = (ask.get("discord_out") or {}).get("channel_id")
     if out and chat_ready(out):
         try:
-            chat_post(out, f"Resumed {len(done)} of {len(ask['agents'])} agents." + (" Didn't start: " + "; ".join(failed) if failed else ""), None)
+            chat_post(out, f"Resumed {len(done)} of {len(ask['agents'])} agents."
+                      + (" Already running: " + ", ".join(running) + "." if running else "")
+                      + (" Didn't start: " + "; ".join(failed) if failed else ""), None)
         except ChatError as err:
             log("discord", "resume result post failed:", err)
 
@@ -9074,7 +9132,7 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["inbox"] and method == "POST":
             # Only you, in the browser: an agent holding the key must not close your tasks or answer for you.
             if not browser:
-                return self.reply(403, {"error": "approvals are answered from the web UI or Discord"})
+                return self.reply(403, {"error": "approvals are answered from the web UI, a chat (Discord, Telegram, Slack or Teams) or /peerlink approve or deny in a terminal"})
             code, out = inbox_act(self.body())
             return self.reply(code, out)
         if rest == ["decide"] and method == "GET":

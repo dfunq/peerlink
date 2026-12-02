@@ -139,6 +139,80 @@ class HeldMailTest(InProcess):
             self.assertEqual(d.approval_channel(web), "123")
 
 
+class HeldForTest(InProcess):
+    def setUp(self):
+        super().setUp()
+        self.named("web", space="home")
+        d.agents["a1"] = {"id": "a1", "declared": "web", "name": "web", "seen": 100}
+        d.agents["a2"] = {"id": "a2", "declared": "web", "name": "web", "seen": 200}
+        d.config["agent_spaces"] = {"a1": "secret", "a2": "acme"}
+
+    def start(self, sid="s-new", **kw):
+        """The agent id the named agent starts as."""
+        rec = d.sessions[sid] = {"id": sid, "name": "web", "cwd": "/x/web", "last_seen": time.time(), **kw}
+        self.assertEqual(d.declare(rec, {"agent": "web", "pid": kw.get("pid")}), ("web", ""))
+        return d.agent_for(rec)[0]["id"]
+
+    def test_of_two_records_it_starts_as_the_one_its_mail_is_held_for(self):
+        for seen, want, space in ((100, "a2", "acme"), (300, "a1", "secret")):
+            with self.subTest(seen=seen):
+                d.agents["a1"]["seen"] = seen
+                held = d.held_for("web")
+                self.assertEqual((held["agent"], d.space_of(held)[0]), (want, space))
+                self.assertEqual((d.find_agent("web"), d.rules_lead_agent("web")), (want, want))
+                with unittest.mock.patch.dict(d.agents, {k: dict(a) for k, a in d.agents.items()}):
+                    self.assertEqual(self.start(), want)
+                d.sessions.clear()
+
+    def test_the_one_it_started_as_last_stays_its_record_whichever_is_seen(self):
+        d.agents["a1"]["named"] = 50  # a2's record is seen later: another session had it
+        self.assertEqual(d.held_for("web")["agent"], "a1")
+        self.assertEqual(self.start(), "a1")
+
+    def test_a_session_split_off_from_its_record_keeps_the_record_it_got(self):
+        with unittest.mock.patch.object(d, "split_warning") as warned:
+            d.agents.pop("a2")
+            # Its name was taken while it was quiet; back now, it still has the record.
+            d.sessions["s-old"] = {"id": "s-old", "name": "web", "agent": "a1", "cwd": "/x/web", "terminal": "t1", "last_seen": time.time()}
+            held = d.held_for("web")
+            self.assertNotIn("agent", held)  # the start makes a record, in the space its file says
+            self.assertEqual(d.space_of(held)[0], "home")
+            split = self.start("s-web", terminal="t2")
+            self.assertNotEqual(split, "a1")
+            self.assertEqual(warned.call_args[0][:2], ("a1", d.sessions["s-old"]))
+            d.config["agent_spaces"][split] = "ops"
+            web = d.sessions["s-web"]
+            self.assertEqual(d.agent_for(web)[0]["id"], split)  # registering again
+            d.agent_seen(d.sessions["s-old"])  # the old session goes on, and is seen later
+            web["last_seen"] = 1
+            for old in ("running", "ended"):
+                with self.subTest(old=old):
+                    if old == "ended":
+                        d.sessions.pop("s-old")
+                    d.agents["a1"]["seen"] = time.time() + 100
+                    held = d.held_for("web")
+                    self.assertEqual((held["agent"], d.space_of(held)[0]), (split, "ops"))
+            d.sessions.clear()  # a daemon restart
+            held = d.held_for("web")["agent"]
+            self.assertEqual((held, self.start("s-next", terminal="t3")), (split, split))
+
+    def test_a_deleted_record_counts_for_nothing(self):
+        d.agents.pop("a2")
+        self.assertEqual(d.held_for("web")["agent"], "a1")
+        self.assertEqual(self.start(), "a1")
+
+    def test_a_guest_left_with_its_name_is_not_it(self):
+        d.agents["a9"] = {"id": "a9", "name": "web", "seen": 900}
+        d.sessions["s-g"] = {"id": "s-g", "name": "web", "agent": "a9", "cwd": "/x/web", "last_seen": time.time()}
+        self.assertEqual((d.find_agent("web"), d.rules_lead_agent("web")), ("a2", "a2"))
+
+    def test_one_that_never_ran_sits_where_its_file_says(self):
+        d.agents.clear()
+        held = d.held_for("web")
+        self.assertNotIn("agent", held)
+        self.assertEqual(d.space_of(held)[0], "home")
+
+
 class SpaceYouSetTest(unittest.TestCase):
     def test_a_stopped_one_is_reached_in_the_space_you_moved_it_to(self):
         with Rig(env={"PEERLINK_TEST": "1"}) as rig:

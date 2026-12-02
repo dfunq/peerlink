@@ -252,7 +252,7 @@ class DecideInTerminalTest(unittest.TestCase):
             self.assertEqual(self.raw(rig, "POST", "/api/decide", {"id": iid, "approve": True})[0], 401)
             self.assertEqual(self.raw(rig, "POST", "/api/decide", {"id": iid, "approve": True},
                                       {"Origin": f"http://127.0.0.1:{rig.port}", "Cookie": "peerlink_session=forged"})[0], 401)
-            # The Inbox's own answer route and editing a schedule are your browser's alone; the key is refused.
+            # The web UI's own answer route and editing a schedule are your browser's alone; the key is refused.
             code, out = self.raw(rig, "POST", "/api/inbox", {"kind": "approval", "id": iid, "action": "approve"}, key)
             self.assertEqual(code, 403, out)
         for path in (f"/api/schedules/{cid}", f"/api/schedules/{cid}/enable"):
