@@ -4280,8 +4280,10 @@ def report_issue(body):
             "status": "new",
             "note": "",
             "ts": issue_ts(body.get("ts")),
-            "from": body.get("from", ""),
-            "from_name": body.get("from_name") or (display_name(sender) if sender else ""),
+            # Who reported it is the session the daemon knows by that id, by the name it goes by here: a body's
+            # from_name is ignored, and an id that is no session here is kept only as written, with no name.
+            "from": str(body.get("from") or "")[:100],
+            "from_name": display_name(sender) if sender else "",
             "space": space_of(sender)[0] if sender else body.get("space", ""),
             "daemon": VERSION,
             "plugin": body.get("plugin", ""),
@@ -4300,8 +4302,10 @@ def report_issue(body):
             msg = {
                 "id": f"m{next_msg[0]}",
                 "ts": time.time(),
-                "from": issue["from"],
-                "from_name": issue["from_name"] or "peerlink",
+                # peerlink passes the report on: from the session that wrote it when it is one, else from peerlink,
+                # never from an address the caller made up ("user", "discord:1").
+                "from": sender["id"] if sender else "peerlink",
+                "from_name": issue["from_name"] if sender else "peerlink",
                 "from_host": HOSTNAME,
                 "to": agent["id"],
                 "to_name": display_name(agent),
@@ -4575,19 +4579,51 @@ def reserved_id(sid):
 CHAT_SUFFIX = re.compile(r"\bon (discord|telegram|slack|teams|agents)\b", re.I)
 
 
+# Characters that draw nothing, beyond the format (Cf) ones: zero-width and bidi controls are Cf already; these are
+# fillers and joiners in other categories that a name could hide behind ("alex" plus one of them still reads "alex").
+INVISIBLE = set("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180e\u180f\u2800\u3164\uffa0")
+
+
+def invisible(c):
+    """Whether `c` draws nothing: a format character (zero-width, bidi control, soft hyphen, BOM...), a filler or a
+    variation selector."""
+    return (unicodedata.category(c) == "Cf" or c in INVISIBLE or "\ufe00" <= c <= "\ufe0f"
+            or "\U000e0100" <= c <= "\U000e01ef")
+
+
+def drop_invisible(name):
+    """`name` without the characters that draw nothing: what a reader sees of it."""
+    return "".join(c for c in str(name or "") if not invisible(c))
+
+
+# Common Cyrillic and Greek letters drawn like Latin ones, so "аlex" in Cyrillic compares as "alex". Not the whole
+# Unicode confusables table: enough for a name to be checked the way it reads.
+LOOKALIKES = str.maketrans("аеорсухіјѕԁԛԝһӏαοѵνιкκρτυχεɡɑı", "aeopcyxijsdqwhlaovvikkptuxegai")
+
+
+def name_key(name):
+    """`name` as it reads, for comparing it with names it must not pass for: compatibility forms folded (NFKC, so a
+    full-width "＠" is "@"), invisible characters dropped, lookalike letters read as Latin, case and runs of spaces
+    ignored."""
+    n = unicodedata.normalize("NFKC", drop_invisible(name))
+    return " ".join(drop_invisible(n).casefold().translate(LOOKALIKES).split())
+
+
 def name_poses(name):
     """Why `name` would make an agent's messages read as someone else's: your user by any of its names, your words
     from the web UI ("(web UI)") or a chat ("alex on Telegram"), an address (":", "@", "#") or a line break that
-    could start a fake header. '' when it doesn't. No agent ever goes by such a name, whoever sets it."""
+    could start a fake header. '' when it doesn't. No agent ever goes by such a name, whoever sets it. The name is
+    read as it looks (name_key): invisible characters, compatibility forms and lookalike letters don't hide it."""
     n = str(name or "")
-    low = " ".join(n.split()).lower()
-    if any(ord(c) < 32 or ord(c) == 127 or c in "  " for c in n):
+    low = name_key(n)
+    if any(ord(c) < 32 or ord(c) == 127 or c in "\u2028\u2029" for c in n):
         return "a name is one line"
+    shown = drop_invisible(n).strip()
     if low in USER_ALIASES:
-        return f"'{n.strip()}' is your user's name"
-    if "(web ui)" in low or CHAT_SUFFIX.search(low):
-        return f"'{n.strip()}' reads as your user's words from the web UI or a chat"
-    if any(c in n for c in ":@#"):
+        return f"'{shown}' is your user's name"
+    if "(webui)" in low.replace(" ", "") or CHAT_SUFFIX.search(low):
+        return f"'{shown}' reads as your user's words from the web UI or a chat"
+    if any(c in low for c in ":@#"):
         return "a name has no ':', '@' or '#'"
     return ""
 
@@ -4595,9 +4631,11 @@ def name_poses(name):
 def name_refused(name):
     """Why an agent can't take `name` when one is chosen for it (a rename, a nickname, a spawn's name): name_poses, or
     a word peerlink routes by (peerlink, space, lead, everyone, a chat's name...). '' when it can."""
-    low = " ".join(str(name or "").split()).lower()
+    low = name_key(name)
     if not low:
         return "a name can't be empty"
+    if drop_invisible(name) != str(name):
+        return "a name has no invisible characters (zero-width, bidi controls, fillers)"
     if name_poses(name):
         return name_poses(name)
     return f"'{low}' is a word peerlink routes by" if low in NOT_SESSION_WORDS or low in agentfiles.RESERVED else ""
@@ -4605,10 +4643,15 @@ def name_refused(name):
 
 def safe_name(name):
     """`name` as an agent may go by it: one that would pass for someone else (name_poses) is made plainly an agent's.
-    A folder's name is taken as given otherwise, even a word peerlink routes by: its header says it's an agent."""
+    A folder's name is taken as given otherwise, even a word peerlink routes by: its header says it's an agent.
+    Characters that draw nothing are dropped first, so no reader sees one name and gets another."""
+    shown = drop_invisible(name)
+    if str(name or "").strip() and not shown.strip():
+        return "agent"  # nothing but invisible characters
+    name = shown
     if not name_poses(name):
         return name
-    plain = re.sub(r"[^A-Za-z0-9_.-]+", "-", " ".join(str(name).split()))[:34].strip("-.")
+    plain = re.sub(r"[^A-Za-z0-9_.-]+", "-", " ".join(unicodedata.normalize("NFKC", name).split()))[:34].strip("-.")
     return f"{plain}-agent" if plain else "agent"
 
 

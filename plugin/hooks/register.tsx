@@ -610,8 +610,12 @@ function frame(m: PeerMessage) {
   // A task is always answered, through update_task, so it needs no "reply expected".
   const tags = [m.id, m.kind === 'announcement' ? 'announcement' : '', m.task ? `task ${m.task}` : '', m.reply_to ? `re ${m.reply_to}` : '', m.expects_reply && !m.task ? 'reply expected' : '', m.unanswered ? 'unanswered from your last turn' : ''].filter(Boolean)
   // A line in the text that starts like a header is moved in, so it can't pass for a message of its own.
-  return `${MESSAGE_MARK}${from} · ${tags.join(' · ')}\n${String(m.text ?? '').replace(/^(?=↘)/gm, '  ')}`
+  return `${MESSAGE_MARK}${from} · ${tags.join(' · ')}\n${String(m.text ?? '').replace(HEADER_LIKE, '  ')}`
 }
+
+// A line that reads like a header: an arrow, any arrow, after nothing but blanks or characters that draw nothing
+// (spaces, NBSP, zero-width and bidi controls, fillers, variation selectors). Only the start of a line is looked at.
+const HEADER_LIKE = /^(?=[^\S\n]*(?:[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0f][^\S\n]*)*[\u2190-\u21ff\u2794-\u27bf\u27f0-\u27ff\u2900-\u297f\u2b00-\u2bff\u{1f800}-\u{1f8ff}])/gmu
 
 // A message's id in its header line, as frame() writes it: "↘ <from> · m123 · …".
 const FRAMED_ID = new RegExp(`^${MESSAGE_MARK}.*? · (m\\d+)(?= · |$)`, 'gm')
