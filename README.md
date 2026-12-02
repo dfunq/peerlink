@@ -15,7 +15,7 @@ With peerlink installed, every Claude Code session becomes an **agent** that can
 - **See who else is running**: each agent's name, folder, branch and what it's working on right now.
 - **Message a peer directly**: "api, I need a `GET /orders/:id` endpoint", and the API agent picks it up, even if it was idle.
 - **Hand over tracked tasks**: work that stays open until its owner marks it done or failed, and isn't lost across `/clear` or restarts.
-- **Ask *you* when only you can help**: logins, approvals and decisions collect in one Inbox.
+- **Ask *you* when only you can help**: logins and decisions come to your chat channel or the agent's terminal, and approvals wait for your yes.
 
 Messages show up in both chats, so you can always see what your agents told each other.
 
@@ -55,7 +55,7 @@ Answer `y` to add the marketplace and pick a scope. That's it: the next sessions
 2. In `web`, ask: *"Ask api which endpoints return orders."*
 3. Watch `api` wake up, answer, and the reply land back in `web`.
 
-Run `/peerlink web` to open the web UI: every agent, the messages between them, tasks and your Inbox.
+Run `/peerlink web` to open the web UI: every agent, the messages between them, tasks and what waits for your approval.
 
 ## The main ideas
 
@@ -72,7 +72,7 @@ Run `/peerlink web` to open the web UI: every agent, the messages between them, 
 ## Staying in control
 
 - **Nothing starts without you.** An agent can ask to start another agent in a new folder, but it only happens after you approve it.
-- **Only you manage agents.** Clearing, ending, choosing leads and answering the Inbox come from your browser or your chat account, never from an agent or bot.
+- **Only you manage agents.** Clearing, ending, choosing leads and giving approvals are yours alone (in your browser, on your chat account or in a dialog on your screen), never an agent's or bot's.
 - **It stays on your machine.** A small local daemon on `127.0.0.1` relays messages, and every call needs a private key. Linking several machines is optional and off by default.
 - **It watches token costs.** Waking an idle agent costs a full turn, so only messages that need an answer wake one. FYIs wait for the agent's next turn, and bursts of messages share a turn.
 
