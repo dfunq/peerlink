@@ -42,19 +42,20 @@ nav .brand{font-weight:600;font-size:var(--t-lg);padding:0 12px 4px;display:flex
 nav .host{font-size:var(--t-xs);color:var(--mut);padding:0 12px 16px}
 nav a{display:flex;justify-content:space-between;align-items:center;min-height:var(--ctl);padding:4px 12px;border-radius:var(--r-sm);color:var(--fg-2);text-decoration:none}
 nav a:hover{background:var(--hover);color:var(--fg)}nav a.on{background:var(--acc-soft);color:var(--fg);font-weight:600;box-shadow:inset 2px 0 0 var(--acc)}
+#navlinks{display:flex;flex-direction:column;gap:2px}#navtoggle{display:none}
 nav .count{font-size:var(--t-xs);color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}nav .grp{font-size:var(--t-xs);font-weight:400;color:var(--mut);padding:20px 12px 4px}
 main{flex:1;min-width:0;max-width:1200px;margin:0 auto;padding:32px 40px 80px}
 body.wide main{max-width:none}
 
 /* The roster, as a table: column heads, a header row per space, one row per agent. */
 #peers.charts{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}#peers.charts>.chart{margin:0;max-width:100%}
-.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,2fr) 80px 48px minmax(0,1fr) 148px}
+.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,2fr) 80px 48px minmax(0,1fr) 120px}
 .lhead{display:grid;grid-template-columns:var(--lcols);gap:0 16px;padding:0 12px 8px;font-size:var(--t-xs);color:var(--mut);border-bottom:1px solid var(--rule)}
 .lspace-h{display:flex;gap:8px;align-items:baseline;font-size:var(--t-sm);font-weight:600;color:var(--fg);padding:20px 12px 8px calc(12px + var(--d,0) * 20px);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cnt{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.lspace-h .small{font-weight:400;color:var(--mut)}
 .lsub,.lflat{display:block;margin:0;border:0;padding:0}.lsub>.lspace,.lflat>.lspace{margin:0}
-.lrow{display:grid;grid-template-columns:var(--lcols);gap:0 16px;align-items:center;width:100%;min-height:40px;background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.lrow{display:grid;grid-template-columns:var(--lcols);gap:0 16px;align-items:start;width:100%;min-height:40px;background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .lrow:hover{background:var(--hover)}.lrow.sel{background:var(--acc-soft);box-shadow:inset 2px 0 0 var(--acc)}.lrow.off{color:var(--mut);cursor:default}.lrow.off:hover{background:transparent}
-.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px)}.lrow .ln{font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}.lrow .ln>span:first-child{flex:none;max-width:100%;overflow-wrap:anywhere}
+.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px);display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:4px;align-items:center}.lrow .ln{font-weight:600;min-width:0;overflow-wrap:anywhere}.lrow .lst,.lrow .lctx,.lrow .ltasks,.lrow .lwhere{min-height:28px}.lrow .ltasks{display:flex;align-items:center}.lrow .lw{line-height:28px}.lrow .ln{line-height:28px}.lrow .lstar{height:28px}.lrow .lbadges{grid-column:2;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.lrow .lbadges:empty{display:none}.lstar{width:24px;height:24px;display:grid;place-items:center;color:var(--mut)}.lstar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.lstar.on{color:var(--acc)}.lstar.on svg{fill:currentColor}.lstar.only svg{fill-opacity:.45}button.ghost.lstar{min-height:24px;padding:0;border-color:transparent;background:transparent}button.lstar svg{stroke-dasharray:1.6 2.2}button.ghost.lstar:hover:not(:disabled){color:var(--acc);border-color:var(--line);background:var(--card)}button.lstar:hover svg{stroke-dasharray:none}
 .lrow .lst{display:flex;align-items:center;gap:4px;min-width:0;font-size:var(--t-sm);color:var(--fg-2);white-space:nowrap;font-variant-numeric:tabular-nums}.lrow .lidle{color:var(--mut)}
 .lrow .lw{font-size:var(--t-sm);color:var(--fg-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lrow .lw.old{color:var(--mut)}
 .lrow .lctx{display:flex;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--mut);font-variant-numeric:tabular-nums}.lrow .ltasks{font-size:var(--t-xs)}
@@ -63,8 +64,14 @@ body.wide main{max-width:none}
 .sacts{display:flex;gap:4px;flex-wrap:wrap;font-weight:400}.sacts button.small,.unit-h .sacts button.small{min-height:24px;padding:0 8px;font-size:var(--t-xs)}
 .unit-h{display:flex;flex-direction:column;align-items:center;gap:8px;white-space:normal}.unit-h .sacts{justify-content:center}
 .lgroup-h{font-size:var(--t-xs);color:var(--mut);padding:28px 12px 0}
-.lacts{display:grid;grid-template-columns:repeat(5,28px);gap:2px;justify-content:end}
+.lacts{display:grid;grid-template-columns:repeat(4,28px);gap:2px;justify-content:end}
 button.ract{min-height:28px;width:28px;padding:0;display:grid;place-items:center;border-color:transparent;background:transparent;color:var(--mut)}
+.kebab{display:none;position:relative}.kebab>summary{list-style:none;width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:var(--r-sm);color:var(--mut);cursor:pointer}.kebab>summary::-webkit-details-marker{display:none}
+.kebab>summary svg{width:16px;height:16px;fill:currentColor}.kebab>summary:hover,.kebab[open]>summary{color:var(--fg-hi);border-color:var(--line);background:var(--card)}
+.kmenu{position:absolute;right:0;top:32px;z-index:20;min-width:176px;display:flex;flex-direction:column;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+button.ghost.kitem{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 8px;border-color:transparent;background:transparent;text-align:left;font-size:var(--t-sm)}button.kitem svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mut)}
+button.ghost.kitem:hover:not(:disabled){background:var(--hover)}button.kitem.danger{color:var(--bad)}button.kitem.danger svg{color:var(--bad)}
+@media (max-width:720px){.lacts>button,.lacts>span,.sacts>button{display:none}.kebab{display:block}.lrow .lacts{display:flex}}
 button.ract svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 button.ract:hover:not(:disabled){color:var(--fg-hi);border-color:var(--line);background:var(--card)}button.ract.danger:hover:not(:disabled){color:var(--bad);border-color:var(--bad)}
 .lrow .lbusy{color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:0 8px;font-variant-numeric:tabular-nums}.pill.acc{color:var(--acc);border-color:var(--acc)}
@@ -79,7 +86,7 @@ button.ract:hover:not(:disabled){color:var(--fg-hi);border-color:var(--line);bac
 .cmeter{display:inline-block;width:32px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;vertical-align:middle}.cmeter i{display:block;height:100%;background:var(--ok)}.cmeter.mid i{background:var(--warn)}.cmeter.hi i{background:var(--bad)}
 
 .lrow .badge{font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border:1px solid transparent;border-radius:999px;padding:0 8px}.lrow .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
-@media (max-width:720px){.lhead{display:none}.lrow .lacts{grid-column:1/-1;justify-content:start}.lrow{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}.lrow .lw{grid-column:1/-1;white-space:normal}.lrow .lctx:empty,.lrow .ltasks:empty{display:none}.lrow .ltasks{justify-self:end}.lrow .lwhere{grid-column:1/-1}}
+@media (max-width:720px){.lhead{display:none}.lrow{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:'id ctx st' 'where tasks acts';gap:4px 8px;align-items:center}.lrow .lid{grid-area:id}.lrow .lst{grid-area:st;align-self:start}.lrow .lctx{grid-area:ctx;align-self:start}.lrow .ltasks{grid-area:tasks}.lrow .lacts{grid-area:acts;justify-content:end}.lrow .lw{display:none}.lrow .lwhere{grid-area:where;padding-left:calc(var(--d,0) * 20px + 28px)}}
 section{display:none}section.on{display:block}
 
 /* Page heads: small, because the tool is the content. */
@@ -96,13 +103,13 @@ h2{font-size:var(--t-sm);font-weight:600;color:var(--fg-2);margin:24px 0 8px}
 .orow{display:flex;gap:12px;align-items:flex-start;justify-content:safe center}
 .ocol{display:flex;flex-direction:column;align-items:center}.orow.stack{flex-direction:column;gap:8px}
 .down{width:1px;height:16px;background:var(--acc);flex:none}
-.node{width:200px;height:136px;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;cursor:pointer;text-align:left;font:inherit;color:inherit;overflow:hidden}
+.node{width:200px;min-height:136px;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;cursor:pointer;text-align:left;font:inherit;color:inherit;overflow:hidden}
 .node .state{margin-top:auto!important}
 .node:hover{border-color:var(--mut)}.node.is-lead{border-color:var(--acc)}.node.sel{box-shadow:0 0 0 2px var(--acc)}
-.node .nm{font-weight:600;display:flex;align-items:center;gap:4px 8px;justify-content:space-between;flex-wrap:wrap}.node .nm>span:first-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.node .nm{font-weight:600;display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}.node .nm .lstar{width:16px;height:16px;flex:none;margin-left:-2px}.node .nm .lstar svg{width:14px;height:14px}.node .nm>span:first-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .node .tag{font-size:var(--t-xs);font-weight:400;color:var(--acc);white-space:nowrap}
 .node .badge{display:inline-block;font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border:1px solid transparent;border-radius:999px;padding:0 8px;white-space:nowrap}
-.node .nm .rt{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}.node .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
+.node .nm .rt{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex-basis:100%}.node .nm .rt:empty{display:none}.node .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
 .lrow .badge.guest,.node .badge.guest{color:var(--mut);background:transparent;border-color:var(--line)}
 .node.off{opacity:.55;cursor:default;border-style:dashed}.node.off:hover{border-color:var(--acc)}
 .under{margin-left:16px;border-left:1px solid var(--acc);padding-left:12px;margin-top:8px}
@@ -290,9 +297,11 @@ th{font-size:var(--t-xs);color:var(--mut);font-weight:400}.msgtext{white-space:p
 input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32px;height:20px;margin:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;vertical-align:middle;transition:background-color var(--dur)}input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--knob);box-shadow:0 1px 2px var(--shadow-hi);transition:transform var(--dur)}input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked::before{transform:translateX(12px)}input[type=checkbox]:hover:not(:disabled){filter:brightness(1.08)}input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}input[type=checkbox]:disabled{background:var(--well);outline:1px dashed var(--line);cursor:not-allowed}.ilogo{flex:none;width:20px;height:20px;border-radius:4px}
 .err{color:var(--bad)}
 @media (max-width:720px){.app{flex-direction:column}
- nav{z-index:5;height:auto;flex:none;flex-direction:row;align-items:center;overflow-x:auto;scrollbar-width:none;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}
- nav::-webkit-scrollbar{display:none}nav .brand{padding:4px 8px 4px 4px;flex:none}nav .host{display:none}nav a{padding:4px 12px;flex:none;white-space:nowrap}nav .count{margin-left:8px}
- nav .grp{padding:0;width:1px;height:16px;background:var(--line);overflow:hidden;color:transparent;flex:none;margin:0 4px}
+ nav{z-index:5;height:auto;flex:none;flex-direction:row;flex-wrap:wrap;align-items:center;overflow:visible;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}
+ nav .brand{padding:4px 8px 4px 4px;flex:none}nav .host{display:none}nav .count{margin-left:8px}
+ #navtoggle{display:grid;place-items:center;margin-left:auto;width:36px;min-height:36px;padding:0;border-color:transparent;background:transparent;color:var(--fg-2)}#navtoggle svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+ #navtoggle[aria-expanded=true]{border-color:var(--line);background:var(--card)}
+ #navlinks{display:none;flex:0 0 100%;padding:8px 0 4px}nav.open #navlinks{display:flex}nav a{min-height:40px}
  details.how{margin-top:-8px}
  main{padding:16px}}
 
@@ -313,6 +322,8 @@ b,strong{font-weight:600}
 </style></head><body><div class="app">
 <nav>
 <div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--acc)"/><path d="M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Peerlink</div><div class="host" id="hostline"></div>
+<button type="button" class="ghost" id="navtoggle" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="navlinks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<div id="navlinks">
 <a href="#inbox" data-nav="inbox" id="nav-inbox"><span>Approvals</span> <span class="count hot" id="n-inbox"></span></a>
 <a href="#agents" data-nav="agents">Agents <span class="count" id="n-agents"></span></a>
 <a href="#tasks" data-nav="tasks">Tasks <span class="count" id="n-tasks"></span></a>
@@ -325,6 +336,7 @@ b,strong{font-weight:600}
 <a href="#feedback" data-nav="feedback">Feedback <span class="count" id="n-feedback"></span></a>
 <a href="#settings" data-nav="settings">Settings</a>
 <a href="#controls" data-nav="controls">Controls</a>
+</div>
 </nav>
 <main><div id="limitbar" style="display:none" class="small"></div><div id="stalebar" style="display:none" class="small"></div><div id="offline"><span id="offwhy">Can't reach the peerlink daemon. This page reconnects once it's back.</span></div><div id="signedout">Signed out. Run <span class="mono">/peerlink web</span> in any agent to sign in again.</div>
 
@@ -746,13 +758,20 @@ async function refresh(force,snap){
   const alsoBadges=x=>(x.also||[]).map(n=>`<span class="badge guest" title="Also a member of ${esc(n)}">+${esc(n)}</span>`).join('')
     +(x.links||[]).map(n=>`<span class="badge guest" title="Linked with ${esc(n)}">↔${esc(n)}</span>`).join('');
   const kindBadge=x=>x.remote||x.offline?'':x.declared?'':`<span class="badge guest" title="A plain claude session: start a named agent with peerlink start &lt;name&gt;">guest</span>`;
-  const leadBadge=x=>kindBadge(x)+(x.leads?`<span class="badge${x.leads==='only'?' only':''}" title="${x.leads==='only'?'Lead (only agent): it was the only agent in the space':'Lead'}">Lead</span>`:'');
-  const badge=x=>alsoBadges(x)+leadBadge(x);
+  // The lead shows a filled star left of its name; any other agent that can lead its space gets an outline star to click.
+  // An implicit lead (it was alone in the space) has a paler star, and says so on hover.
+  const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>';
+  const star=(x,click)=>{if(x.leads){const t=x.leads==='only'?`Lead of ${x.space} (it was the only agent in the space)`:`Lead of ${x.space}${x.offline?' (offline)':''}`;
+      return `<span class="lstar on${x.leads==='only'?' only':''}" role="img" title="${esc(t)}" aria-label="${esc(t)}">${STAR}</span>`}
+    if(!click||x.offline||x.remote||!x.space||x.space==='default')return '<span class="lstar"></span>';
+    const t=`Make ${x.name} lead of ${x.space}`;
+    return `<button type="button" class="ghost lstar" data-makelead="${esc(x.space)}" data-cwd="${esc(x.cwd)}" data-id="${esc(x.id)}" title="${esc(t)}" aria-label="${esc(t)}">${STAR}</button>`};
+  const badge=x=>kindBadge(x)+alsoBadges(x);
   // An offline lead stays pinned until you pick another, or remove it here (its agent is then under Offline agents).
   const offBtn=x=>x.leads&&x.offline?`<button class="ghost small" data-clearlead="${esc(x.space)}" data-off="${esc(x.name)}" data-offcwd="${esc(x.cwd)}" title="Delete this offline agent, or else clear it as the space's lead">Remove</button>`:'';
   const clearOff=x=>x.leads&&x.offline?`<div>${offBtn(x)}</div>`:'';
   const node=x=>`<${x.offline?'div':'button'} class="node${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}"`}${x.leads?` title="Leads the ${esc(x.space)} space${x.offline?' (offline)':''}"`:''}>
-    <div class="nm"><span title="${esc(x.name)}">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${esc(x.name)}</span><span class="rt">${badge(x)}</span></div>${clearOff(x)}
+    <div class="nm">${x.leads?star(x):''}<span title="${esc(x.name)}">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${esc(x.name)}</span><span class="rt">${badge(x)}</span></div>${clearOff(x)}
     <div class="dir" title="${esc(tilde(x.cwd))}${x.branch?' ⎇ '+esc(x.branch):''}">${esc(short(x.cwd))}${x.branch?` ⎇ ${esc(x.branch)}`:''}</div><div class="sum" title="${esc(x.summary||x.role||'')}">${esc(headline(x)||x.role)||'no summary yet'}</div>${x.offline?'':`<div class="state"><span>${state(x)}${x.sent_hour?', '+rate(x):''}${x.open_tasks?`, <span style="color:var(--acc)">${x.open_tasks} task${x.open_tasks>1?'s':''}</span>`:''}</span>${ctx(x)}</div>`}</${x.offline?'div':'button'}>`;
   // Every live agent gets its own card, two sessions in one folder included: a hidden one can't be found to message.
   const rank=(a,b)=>(b.busy-a.busy)||(a.last_seen_s-b.last_seen_s);
@@ -779,24 +798,32 @@ async function refresh(force,snap){
   allSpaces=[...new Set([...names,...empties])].filter(n=>n&&n!=='default').sort();spaceGroups=groups;spaceUp=upOf;
   // A space's header acts on the space: its lead, a new space inside it, where it sits, deleting it. Spaces have no rename.
   const spaceActs=n=>{if(n==='default')return '';const l=leadOf[n],live=(groups[n]||[]).some(x=>!x.remote&&!x.offline);
-    return `<span class="sacts">${live?`<button class="ghost small" data-sact="lead" data-space="${esc(n)}" title="Pick the agent that leads ${esc(n)}">${l?'Change lead':'Pick lead'}</button>`:''}${l?`<button class="ghost small" data-clearlead="${esc(n)}" title="${esc(l.name)} stops leading ${esc(n)}">Remove lead</button>`:''}<button class="ghost small" data-sact="sub" data-space="${esc(n)}" title="Make a new space inside ${esc(n)}">Add subspace</button><button class="ghost small" data-sact="parent" data-space="${esc(n)}" title="Choose the space ${esc(n)} sits inside">Move</button><button class="ghost small" data-delspace="${esc(n)}" title="Delete the ${esc(n)} space">Delete</button></span>`};
-  // An agent's row acts on the agent with one click: message, move, make lead, rename, terminate. A slot an agent
+    return acts('sacts','s:'+n,`Actions for the ${n} space`,[live&&['pick',l?`Change the lead of ${n}`:`Pick the agent that leads ${n}`,`data-sact="lead" data-space="${esc(n)}"`,l?'Change lead':'Pick lead'],
+      l&&['unlead',`Remove ${l.name} as lead of ${n}`,`data-clearlead="${esc(n)}"`,'Remove lead'],['sub',`Add a space inside ${n}`,`data-sact="sub" data-space="${esc(n)}"`,'Add subspace'],
+      ['parent',`Move ${n} inside another space`,`data-sact="parent" data-space="${esc(n)}"`,'Move'],['del',`Delete the ${n} space`,`data-delspace="${esc(n)}"`,'Delete',1]].filter(a=>a!==false&&a!==undefined&&a!==null))};
+  // An agent's row acts on the agent with one click: message, move, rename, terminate (the star makes it lead). A slot an agent
   // can't use stays empty, so the buttons line up down the table.
   const I=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-  const ICON={msg:I('M4 5h16v11H9l-5 4z'),move:I('M4 12h13M13 7l5 5-5 5M20 4v16'),lead:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'),
-    name:I('M4 20h4L19 9l-4-4L4 16zM13 7l4 4'),end:I('M12 3v8M6.3 7a8 8 0 1 0 11.4 0')};
-  const ract=(x,k,label,attrs)=>`<button type="button" class="ghost ract${k==='end'?' danger':''}" ${attrs} title="${label}" aria-label="${label}">${ICON[k]}</button>`;
-  const rowActs=x=>x.offline||x.remote?'<span class="lacts"></span>':`<span class="lacts">${ract(x,'msg',`Message ${esc(x.name)}`,`data-ract="msg" data-id="${esc(x.id)}"`)}${ract(x,'move',`Move ${esc(x.name)} to another space`,`data-ract="move" data-id="${esc(x.id)}"`)}${
-    x.leads||!x.space||x.space==='default'?'<span></span>':ract(x,'lead',`Make ${esc(x.name)} lead of ${esc(x.space)}`,`data-makelead="${esc(x.space)}" data-cwd="${esc(x.cwd)}" data-id="${esc(x.id)}"`)}${
-    x.declared?'<span></span>':ract(x,'name',`Rename ${esc(x.name)}`,`data-ract="rename" data-id="${esc(x.id)}"`)}${
-    ract(x,'end',x.terminating?`${esc(x.name)} is ending`:`Terminate ${esc(x.name)}`,`data-terminate="${esc(x.id)}"${x.terminating?' disabled':''}`)}</span>`;
+  const KEBAB='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>';
+  const ICON={msg:I('M4 5h16v11H9l-5 4z'),move:I('M4 12h13M13 7l5 5-5 5M20 4v16'),name:I('M4 20h4L19 9l-4-4L4 16zM13 7l4 4'),end:I('M12 3v8M6.3 7a8 8 0 1 0 11.4 0'),
+    pick:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'),unlead:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7zM4 4l16 16'),
+    sub:I('M3 7l9-4 9 4-9 4zM3 12l5 2.2M3 17l9 4 3-1.3M18 13v8M14 17h8'),parent:I('M4 6h6l2 2h8v11H4zM10 14h7M14 11l3 3-3 3'),
+    del:I('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3')};
+  // Each action is [icon, tooltip, data attributes, menu label, danger]; null keeps an empty slot so the columns line up.
+  // On a phone the buttons fold into a vertical-dots menu that lists the same actions with their labels.
+  const acts=(cls,key,menu,items)=>{const btn=(a,full)=>`<button type="button" class="ghost ${full?'kitem':'ract'}${a[4]?' danger':''}" ${a[2]} title="${esc(a[1])}"${full?'':` aria-label="${esc(a[1])}"`}>${ICON[a[0]]}${full?`<span>${esc(a[3])}</span>`:''}</button>`;
+    const live=items.filter(Boolean);
+    return `<span class="${cls}">${items.map(a=>a?btn(a):'<span></span>').join('')}${live.length?`<details class="kebab" data-k="${esc(key)}"${openKebab===key?' open':''}><summary title="${esc(menu)}" aria-label="${esc(menu)}">${KEBAB}</summary><div class="kmenu" role="menu">${live.map(a=>btn(a,1)).join('')}</div></details>`:''}</span>`};
+  const rowActs=x=>x.offline||x.remote?'<span class="lacts"></span>':acts('lacts','a:'+x.id,`Actions for ${x.name}`,[['msg',`Message ${x.name}`,`data-ract="msg" data-id="${esc(x.id)}"`,'Message'],
+    ['move',`Move ${x.name} to another space`,`data-ract="move" data-id="${esc(x.id)}"`,'Move'],x.declared?null:['name',`Rename ${x.name}`,`data-ract="rename" data-id="${esc(x.id)}"`,'Rename'],
+    ['end',x.terminating?`${x.name} is ending`:`Terminate ${x.name}`,`data-terminate="${esc(x.id)}"${x.terminating?' disabled':''}`,x.terminating?'Ending':'Terminate',1]]);
   // The list view: the same tree as the chart, one row per agent, each space indented under the lead that speaks for it.
   // The list view: one table. Each space is a header row; its lead and members are rows under it, a space inside it
   // indented one step. Columns: agent, status, what it's doing, context, open tasks, folder.
   const lrow=(x,d=0)=>{const where=[short(x.cwd),x.branch?'⎇ '+x.branch:''].filter(Boolean).map(esc).join(' ');
     const st=x.offline?'<span class="mut">offline</span>':x.stuck?`<span class="lbusy" style="color:var(--warn)" title="Claude Code refuses to start its turns: type a prompt in its terminal">${state(x)}</span>`:x.busy?`<span class="lbusy">${state(x)}</span>`:`<span class="lidle">${state(x)}</span>`;
     return `<div class="lrow${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}" role="button" tabindex="0" aria-label="${esc(x.name)}, show details"`} style="--d:${d}">
-      <span class="lid"><span class="ln"><span title="${esc(x.name)}">${esc(x.name)}</span>${leadBadge(x)}${alsoBadges(x)}</span></span>
+      <span class="lid">${star(x,true)}<span class="ln" title="${esc(x.name)}">${esc(x.name)}</span><span class="lbadges">${badge(x)}</span></span>
       <span class="lst">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${st}${x.sent_hour>=20?' '+rate(x):''}</span>
       <span class="lw${oldSummary(x)?' old':''}" title="${esc((x.summary||x.role||'')+(oldSummary(x)?` (set ${ago(x.summary_ts)} ago)`:''))}">${esc(headline(x)||x.role||(x.offline?'offline':''))}</span>
       <span class="lctx">${x.context==null?'':`${ctx(x)}<span>${x.context}%</span>`}</span>
@@ -960,7 +987,14 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-term
   const x=livePeers.find(p=>p.id===b.dataset.terminate);if(!await ask(`End ${x?x.name:'this agent'}? Its session closes after the turn it's in.`))return;
   const r=await post(`/api/sessions/${encodeURIComponent(b.dataset.terminate)}/terminate`);if(r.error)tell(r.error);refresh(true)});
 // A roster row opens its agent; a button in the row does its own thing instead.
-document.addEventListener('click',e=>{const r=e.target.closest('.lrow[data-sel]');if(!r||e.target.closest('button,a,input,select'))return;
+// The open vertical-dots menu survives a refresh; a click anywhere else, or on one of its actions, closes it.
+var openKebab='';
+document.addEventListener('click',e=>{const t=e.target.closest('#navtoggle'),n=document.querySelector('nav');if(!n)return;
+  const open=t?!n.classList.contains('open'):false;if(!t&&!(n.classList.contains('open')&&(e.target.closest('#navlinks a')||!e.target.closest('nav'))))return;
+  n.classList.toggle('open',open);document.getElementById('navtoggle').setAttribute('aria-expanded',String(open))});
+document.addEventListener('toggle',e=>{const k=e.target.closest?.('details.kebab');if(!k)return;if(k.open){openKebab=k.dataset.k;document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k)o.open=false})}else if(openKebab===k.dataset.k)openKebab=''},true);
+document.addEventListener('click',e=>{const k=e.target.closest('details.kebab');document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k||e.target.closest('.kmenu button'))o.open=false})});
+document.addEventListener('click',e=>{const r=e.target.closest('.lrow[data-sel]');if(!r||e.target.closest('button,a,input,select,details'))return;
   sel=sel===r.dataset.sel?'':r.dataset.sel;editing=false;refresh(true)});
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('.lrow[data-sel]')){e.preventDefault();e.target.click()}});
 // An agent row's one-click actions. Make lead and Terminate use the buttons the agent's panel has (data-makelead, data-terminate).
