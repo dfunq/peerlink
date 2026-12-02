@@ -49,13 +49,13 @@ body.wide main{max-width:none}
 
 /* The roster, as a table: column heads, a header row per space, one row per agent. */
 #peers.charts{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}#peers.charts>.chart{margin:0;max-width:100%}
-.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,2fr) 80px 48px minmax(0,1fr) 120px}
+.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,3fr) 80px 48px 120px}
 .lhead{display:grid;grid-template-columns:var(--lcols);gap:0 16px;padding:0 12px 8px;font-size:var(--t-xs);color:var(--mut);border-bottom:1px solid var(--rule)}
 .lspace-h{display:flex;gap:8px;align-items:baseline;font-size:var(--t-sm);font-weight:600;color:var(--fg);padding:20px 12px 8px calc(12px + var(--d,0) * 20px);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cnt{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.lspace-h .small{font-weight:400;color:var(--mut)}
 .lsub,.lflat{display:block;margin:0;border:0;padding:0}.lsub>.lspace,.lflat>.lspace{margin:0}
 .lrow{display:grid;grid-template-columns:var(--lcols);gap:0 16px;align-items:start;width:100%;min-height:40px;background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .lrow:hover{background:var(--hover)}.lrow.sel{background:var(--acc-soft);box-shadow:inset 2px 0 0 var(--acc)}.lrow.off{color:var(--mut);cursor:default}.lrow.off:hover{background:transparent}
-.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px);display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:4px;align-items:center}.lrow .ln{font-weight:600;min-width:0;overflow-wrap:anywhere}.lrow .lst,.lrow .lctx,.lrow .ltasks,.lrow .lwhere{min-height:28px}.lrow .ltasks{display:flex;align-items:center}.lrow .lw{line-height:28px}.lrow .ln{line-height:28px}.lrow .lstar{height:28px}.lrow .lbadges{grid-column:2;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.lrow .lbadges:empty{display:none}.lstar{width:24px;height:24px;display:grid;place-items:center;color:var(--mut)}.lstar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.lstar.on{color:var(--acc)}.lstar.on svg{fill:currentColor}.lstar.only svg{fill-opacity:.45}button.ghost.lstar{min-height:24px;padding:0;border-color:transparent;background:transparent}button.lstar svg{stroke-dasharray:1.6 2.2}button.ghost.lstar:hover:not(:disabled){color:var(--acc);border-color:var(--line);background:var(--card)}button.lstar:hover svg{stroke-dasharray:none}
+.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px);display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:4px;align-items:center}.lrow .ln{font-weight:600;min-width:0;overflow-wrap:anywhere}/* Two lines a row: the name over its chips; what it's doing over its folder, the folder in line with the chips. */.lrow .lid{grid-column:1;grid-row:1/span 2}.lrow .lst{grid-column:2;grid-row:1}.lrow .lw{grid-column:3;grid-row:1}.lrow .lctx{grid-column:4;grid-row:1}.lrow .ltasks{grid-column:5;grid-row:1}.lrow .lacts{grid-column:6;grid-row:1}.lrow .lwhere{grid-column:3;grid-row:2;line-height:18px;margin-top:4px}.lrow .lst,.lrow .lctx,.lrow .ltasks{min-height:28px}.lrow .ltasks{display:flex;align-items:center}.lrow .lw{line-height:28px}.lrow .ln{line-height:28px}.lrow .lstar{height:28px}.lrow .lbadges{grid-column:2;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.lrow .lbadges:empty{display:none}.lstar{width:24px;height:24px;display:grid;place-items:center;color:var(--mut)}.lstar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.lstar.on{color:var(--acc)}.lstar.on svg{fill:currentColor}.lstar.only svg{fill-opacity:.45}button.ghost.lstar{min-height:24px;padding:0;border-color:transparent;background:transparent}button.lstar svg{stroke-dasharray:1.6 2.2}button.ghost.lstar:hover:not(:disabled){color:var(--acc);border-color:var(--line);background:var(--card)}button.lstar:hover svg{stroke-dasharray:none}
 .lrow .lst{display:flex;align-items:center;gap:4px;min-width:0;font-size:var(--t-sm);color:var(--fg-2);white-space:nowrap;font-variant-numeric:tabular-nums}.lrow .lidle{color:var(--mut)}
 .lrow .lw{font-size:var(--t-sm);color:var(--fg-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lrow .lw.old{color:var(--mut)}
 .lrow .lctx{display:flex;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--mut);font-variant-numeric:tabular-nums}.lrow .ltasks{font-size:var(--t-xs)}
@@ -313,6 +313,13 @@ input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32p
 .lrow,.node,nav a,button,input,select,textarea,details.plat>summary{transition:border-color var(--dur),background-color var(--dur),box-shadow var(--dur),color var(--dur)}
 :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--acc);outline-offset:2px;transition:none}
 .lrow:focus-visible{outline-offset:-2px}
+/* The list's scaffold: one guide line per level of nesting, under the star or space icon of the level above, unbroken
+   from a space down through the spaces inside it; each indented agent and nested space gets an elbow into its icon. */
+.ltree .lrow,.ltree .lspace-h,.ltree .lspace{background-image:repeating-linear-gradient(to right,transparent 0 19px,var(--line) 19px 20px);background-size:calc(var(--d,0) * 20px) 100%;background-position:5px 0;background-repeat:no-repeat}
+.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}
+.ltree .lspace .lspace{padding-top:16px}.ltree .lspace .lspace>.lspace-h{margin-top:0;position:relative}
+.ltree .lspace .lspace>.lspace-h::before,.ltree .lrow:not([style*="--d:0"])::before{content:"";position:absolute;left:calc(var(--d) * 20px + 4px);top:50%;width:12px;height:1px;background:var(--line)}
+.ltree .lrow::before{top:22px!important}
 .badge.named{color:var(--fg-2);background:transparent;border-color:var(--line)}
 code,.mono,pre{font-family:var(--mono)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
@@ -829,7 +836,7 @@ async function refresh(force,snap){
       <span class="lctx">${x.context==null?'':`${ctx(x)}<span>${x.context}%</span>`}</span>
       <span class="ltasks">${x.open_tasks?`<span class="pill acc" title="${x.open_tasks} open task${x.open_tasks>1?'s':''}">${x.open_tasks}</span>`:''}</span>
       <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${offBtn(x)}</span>${rowActs(x)}</div>`};
-  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span>Folder</span><span>Actions</span></div>';
+  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span>Actions</span></div>';
   const lspace=(n,seen,d=0)=>{if(seen.has(n))return '';seen.add(n);
     const nested=inside[n]&&inside[n].parent!==n;
     const head=nested?(leads[n]||[]):tops(n);
@@ -839,7 +846,7 @@ async function refresh(force,snap){
     // Counted as the chart counts: a top-level lead and the leads of teams inside sit with this space; a team's own lead sits with its parent.
     const count=own.length+(nested?0:head.filter(x=>!x.offline).length)+ch.reduce((t,c)=>t+(leads[c]||[]).filter(x=>!x.offline).length,0);
     const up=nested?inside[n].parent:groups[n]?'':upOf(n);
-    return `<div class="lspace"><div class="lspace-h" style="--d:${d}"><span><svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span class="kind">space</span> ${esc(lbl(n))} <span class="cnt">${count}</span>${up?` <span class="small">inside ${esc(up)}</span>`:''}${groups[n]||head.length?'':' <span class="small">no agents running</span>'}</span>${spaceActs(n)}</div>
+    return `<div class="lspace" style="--d:${d}"><div class="lspace-h" style="--d:${d}"><span><svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span class="kind">space</span> ${esc(lbl(n))} <span class="cnt">${count}</span>${up?` <span class="small">inside ${esc(up)}</span>`:''}${groups[n]||head.length?'':' <span class="small">no agents running</span>'}</span>${spaceActs(n)}</div>
       ${head.slice().sort(rank).map(x=>lrow(x,d)).join('')}${!body?'':head.length?`<div class="lsub led">${body}</div>`:`<div class="lflat">${body}</div>`}</div>`};
   const emptyTail=seen=>{const tops=empties.filter(n=>!seen.has(n)&&!placed.has(n)),rest=()=>empties.filter(n=>!seen.has(n));
     const out=tops.map(n=>lspace(n,seen)).join('')+rest().map(n=>lspace(n,seen)).join('');
