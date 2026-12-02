@@ -155,3 +155,9 @@ class ChatTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrowserOnlyTest(unittest.TestCase):
+    def test_an_agent_cant_change_who_reaches_the_daemon_or_what_agents_are_told(self):
+        for k in ("guidance", "listen_host", "token", "remotes"):
+            self.assertIn(k, peerlinkd.BROWSER_ONLY_SETTINGS)

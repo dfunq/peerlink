@@ -252,14 +252,6 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("isn't approved", out["error"])
         self.assertEqual(rig.call("POST", "/api/approvals/da1/revoke", {})[0], 404)
 
-    def test_an_agent_closes_spaces_to_herdr_joins_but_only_you_open_one(self):
-        rig = self.rig()
-        self.assertEqual(rig.call("PUT", "/api/config", {"herdr_join_never": "ops"})[0], 200)
-        self.assertEqual(rig.call("PUT", "/api/config", {"herdr_join_never": "ops, ledger"})[0], 200)
-        code, out = rig.call("PUT", "/api/config", {"herdr_join_never": "ledger"})
-        self.assertEqual((code, out["error"]), (403, "only the web UI takes a space off herdr_join_never"))
-        self.assertEqual(rig.user("PUT", "/api/config", {"herdr_join_never": ""})["herdr_join_never"], "")
-
     def test_only_you_set_which_spaces_a_lead_above_cant_auto_approve_hires_in(self):
         rig = self.rig()
         self.assertEqual(rig.user("GET", "/api/config")["lead_only_spaces"], "ops")  # on for ops out of the box

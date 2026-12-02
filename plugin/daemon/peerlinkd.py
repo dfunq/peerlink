@@ -75,14 +75,12 @@ def page_csp(html):
 
 UI_CSP = page_csp(UI_HTML)
 import agentfiles  # noqa: E402
-import herdr_sync  # noqa: E402
-import herdr_mod  # noqa: E402
 import reboot  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
-              "cronlib.py", "webui.py", "agentfiles.py", "herdr_sync.py", "herdr_mod.py", "reboot.py")
+              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -228,10 +226,6 @@ DEFAULT_CONFIG = {
     "auto_approve_folders": [],  # the folders whose agents' requests do; set only from the web UI
     "max_live_spawns": 0,  # at most this many workers (agents started with worker: true) run at once, the rest queue; 0 is no cap; set only from the web UI
     "night_guard": "",  # hours no worker is started, like "22-8"; empty is off; set only from the web UI
-    "herdr_sync": False,  # the herdr app's spaces mirror peerlink spaces, one tab per agent (peerlink -> herdr only)
-    "herdr_spaces": {},  # peerlink space -> the herdr space id herdr sync shows it in
-    "herdr_tab_names": {},  # herdr tab id -> the name herdr sync last left it showing: a tab renamed since renames its agent
-    "herdr_join_never": "",  # spaces a tab you open in herdr never joins on its own, comma separated (a space others nest in never does either); agents can add to it, only the web UI removes
     "rules_lead": "",  # the one agent, by name, that may add, change and remove any standing rule, each change on your Yes in its own terminal and then on this screen; set only from the web UI
     "herdr_mods_source": "",  # a folder (a clone of your mods repo) that Install herdr mods copies from; set only from the web UI
     "start_at_login": False,  # the daemon starts when you log in (a LaunchAgent, or a Run value on Windows); set only from the web UI
@@ -708,7 +702,9 @@ CONFIG_MIN_1 = {"poll_interval_ms", "peer_ttl_s", "max_hops", "rate_limit_per_mi
 
 # What no agent changes for itself: who starts agents without asking, and how many workers run when.
 BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_spawns", "night_guard", "herdr_mods_source", "rules_lead",
-                         "start_at_login", "resume_after_reboot", "worktree_root", "lead_only_spaces")
+                         "start_at_login", "resume_after_reboot", "worktree_root", "lead_only_spaces",
+                         # what every agent is told, and who can reach this daemon: an agent never widens either
+                         "guidance", "listen_host", "token", "remotes")
 
 
 def config_value(name, value):
@@ -1134,7 +1130,7 @@ def delete_space(space):
     if not space or space == DEFAULT_SPACE:
         return 400, {"error": "pick a named space; the default space can't be deleted"}
     with lock:
-        for k in ("space_leads", "space_parents", "herdr_spaces"):
+        for k in ("space_leads", "space_parents"):
             (config.get(k) or {}).pop(space, None)
         for k in ("space_parents", "folder_spaces", "agent_spaces"):
             d = config.get(k) or {}
@@ -6093,7 +6089,7 @@ def request_spawn(body):
         if any(x["dir"] == folder and x["status"] == "pending" for x in spawns.values()):
             return 409, {"error": f"a request to start an agent in {folder} is already waiting for your user"}
         running = successor(folder)
-        n = max([int(i[1:]) for i in spawns] or [0]) + 1
+        n = max([int(i[1:]) for i in spawns if i[1:].isdigit()] or [0]) + 1
         name = re.sub(r"[^A-Za-z0-9_.-]", "-", str(body.get("name") or "").strip())[:40].strip("-")
         role = str(body.get("role") or "").strip()[:ROLE_MAX]
         if running and not role:
@@ -6277,7 +6273,7 @@ def hc_app_space(hc, cwd, pid=0):
 def lead_terminal(terminal_key):
     """The hc address of the terminal a lead runs in, when its terminal key ('hc:t7@123') still names a live terminal
     running that shell; '' otherwise (hc hands an ended terminal's address to the next one)."""
-    addr, pid = herdr_sync.hc_address(terminal_key), herdr_sync.key_pid(terminal_key)
+    addr, pid = hc_address(terminal_key), key_pid(terminal_key)
     if not addr or not pid:
         return ""
     info = hc_terminal(addr)
@@ -6301,354 +6297,20 @@ def name_herdr_tab(tab, name):
             return
 
 
-def herdr_app():
-    """The herdr app's command line tool, '' when it isn't installed."""
-    return shutil.which("herdr-app") or next((p for p in (os.path.expanduser("~/.local/bin/herdr-app"), "/opt/homebrew/bin/herdr-app",
-                                                         "/usr/local/bin/herdr-app") if os.access(p, os.X_OK)), "")
-
-
-def herdr_sync_inputs(hc):
-    """What herdr_sync.plan needs: (agents, terms, layout). Reads hc and the herdr app outside the lock."""
-    with lock:
-        # A session back after a daemon restart has no terminal until its plugin registers again: its agent's
-        # record still says where it runs (the pid check below catches one that's out of date).
-        term_of = lambda r: r.get("terminal") or (agents.get(r.get("agent") or "") or {}).get("terminal") or ""
-        live = sorted((r for r in sessions.values() if is_live(r) and herdr_sync.hc_address(term_of(r))),
-                      key=lambda r: r["last_seen"])
-        found = {}
-        for r in live:  # the newest session in a terminal is the one running there
-            a = agents.get(r.get("agent") or "") or {}
-            found[herdr_sync.hc_address(term_of(r))] = {"agent": r.get("agent") or r["id"], "name": display_name(r),
-                                                        "space": space_of(r)[0], "lead": bool(leads(r)),
-                                                        "pid": herdr_sync.key_pid(term_of(r)), "sid": r["id"],
-                                                        "created": a.get("created") or 0, "seen": bool(a.get("herdr_seen")),
-                                                        "explicit": space_of(r)[1] in ("agent", "started")}
-    try:
-        out = subprocess.run([hc, "ls", "--json"], timeout=10, capture_output=True, text=True)
-        listed = json.loads(out.stdout).get("terminals") or [] if out.returncode == 0 else []
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
-        return None
-    terms = {}
-    for t in listed:
-        addr = t.get("address") or ""
-        if not addr or t.get("state") != "live":
-            continue
-        info = hc_terminal(addr)
-        if not info or not info.get("pid"):
-            return None  # fail closed: without every terminal's labels a shared tab could look like the agent's own
-        labels = info.get("labels") or {}
-        # hc hands an ended terminal's address to a new one: an agent is only placed by a terminal still running its shell.
-        if addr in found and found[addr]["pid"] and info.get("pid") and int(info["pid"]) != found[addr]["pid"]:
-            found.pop(addr)
-        terms[addr] = {"space": labels.get("herdr.space") or "", "tab": labels.get("herdr.tab") or "",
-                       "agent": labels.get("peerlink.agent") or "", "pspace": labels.get("peerlink.space") or "",
-                       "parent": bool(info.get("parent")), "spawned": bool(labels.get("peerlink.spawn"))}
-    placed = [{"address": a, **{k: v for k, v in v.items() if k != "pid"}} for a, v in found.items() if a in terms]
-    layout = None
-    app = herdr_app()
-    if app:
-        try:
-            out = subprocess.run([app, "ls"], timeout=10, capture_output=True, text=True)
-            spaces = json.loads(out.stdout).get("spaces") if out.returncode == 0 else None
-            if isinstance(spaces, list):
-                layout = [{"id": s.get("id") or "", "name": s.get("name") or "",
-                           "tabs": [{"id": tb.get("id") or "", "name": tb.get("name") or "",
-                                     "terminals": [x.get("terminal") for x in tb.get("terminals") or [] if x.get("terminal")]}
-                                    for tb in s.get("tabs") or []]}
-                          for s in spaces if not s.get("machine")]
-        except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
-            layout = None
-    return placed, terms, layout
-
-
-herdr_sync_lock = threading.Lock()
-
-
-def join_never(value):
-    """The spaces named in a herdr_join_never setting."""
-    return {clean_space(x) for x in (value or "").split(",")} - {""}
-
-
-def closed_to_joins():
-    """Spaces a herdr tab never joins on its own: those you listed, and every space another nests in (the top of a
-    tree hears from all of it). Called with the lock held."""
-    nested = set(config.get("space_parents") or {}) | set(config.get("herdr_spaces") or {}) | {space_of(r)[0] for r in sessions.values() if is_live(r)}
-    return join_never(config.get("herdr_join_never")) | {p for p in (space_parent(x) for x in nested) if p}
-
-
-def herdr_sync_pass(apply=True):
-    """One herdr sync pass: {"actions": [lines], "notes": [lines]} of what it changed (or, apply=False, would change).
-    {"error": why} when it can't run. peerlink -> herdr only; see herdr_sync.py. One pass at a time, so two never
-    make different herdr ids for the same space."""
-    with herdr_sync_lock:
-        return herdr_sync_once(apply)
-
-
-def herdr_sync_once(apply):
-    hc = find_hc() if config.get("use_herdr", True) else ""
-    if not hc:
-        return {"error": "herdr isn't installed, or starting agents in herdr is off"}
-    got = herdr_sync_inputs(hc)
-    if got is None:
-        return {"error": "hc couldn't say what's in every terminal; nothing changed"}
-    placed, terms, layout = got
-    # A Claude Code tab you opened in a herdr space that mirrors a peerlink space joins it, on its first sighting.
-    with lock:
-        closed = closed_to_joins()
-    joined, seen = herdr_sync.joins(placed, terms, layout, config.get("herdr_spaces") or {}, time.time(), closed=closed)
-    at = {p["address"]: p for p in placed}
-    # A new agent opened in a tab you named takes that name, before the plan would name the tab after it.
-    named = herdr_sync.tab_names(placed, terms, layout, time.time(), config.get("herdr_tab_names") or {})
-    name_lines = [f"{at[addr]['name']} ({addr}) takes its tab's name, {name}" for addr, name in named]
-    for addr, name in [] if apply else named:  # a preview shows the plan as it will be once renamed
-        at[addr]["name"] = name
-    for addr, name in named if apply else []:
-        code, out = rename_self(at[addr]["sid"], name, hold=True)
-        if code == 200:
-            at[addr]["name"] = out["name"]
-            with lock:
-                rec = sessions.get(at[addr]["sid"])
-                if rec:
-                    task_message(None, rec.get("cwd", ""), f"Your user named your herdr tab {out['name']}, so that's your name now.", prefer=rec)
-        else:
-            name_lines.append(f"{at[addr]['name']} ({addr}) couldn't take its tab's name {name}: {out.get('error', code)}")
-    join_lines = [f"{at[addr]['name']} ({addr}) joins the {space} space: you opened it in that herdr space" for addr, space in joined]
-    join_failed = []
-    if apply:
-        for addr, space in joined:
-            code, out = set_agent_space(at[addr]["sid"], space, "Your user opened you in the herdr space that mirrors a peerlink space, so you moved")
-            if code == 200:
-                at[addr]["space"] = out["space"]
-                with lock:  # tell the lead there, so a wrong join is seen at once
-                    rec = sessions.get(at[addr]["sid"]) or {}
-                    lead = lead_rec(space)
-                    said = f"{at[addr]['name']} (from {tilde_path(rec.get('cwd', ''))}) joined your {space} space: your user opened it in the herdr space that mirrors {space}, and herdr sync moved it in."
-                    if lead and lead.get("id") != rec.get("id"):
-                        task_message(None, lead.get("cwd", ""), said + " If it doesn't belong, move it on the Spaces page.", prefer=lead)
-                    log("herdr sync join:", said)
-            else:  # it's still marked seen: say so, since the plan below moves its tab back to its own space
-                join_failed.append(f"{at[addr]['name']} ({addr}) couldn't join the {space} space: {out.get('error', code)}")
-        if seen:
-            with lock:
-                for aid in seen:
-                    if aid in agents:
-                        agents[aid]["herdr_seen"] = int(time.time())
-                save_agents()
-    else:
-        for addr, space in joined:
-            at[addr]["space"] = space
-    actions, smap, notes = herdr_sync.plan(placed, terms, layout, config.get("herdr_spaces") or {},
-                                           lambda prefix: prefix + secrets.token_hex(16), herdr_label_keep(placed, terms, apply))
-    if apply:
-        with lock:
-            parents = {x: space_parent(x) for x in smap}
-            agent_tree = herdr_agent_tree(placed)
-            models = {p["address"]: herdr_mod.model_tag((sessions.get(p["sid"]) or {}).get("model"),
-                                                        (sessions.get(p["sid"]) or {}).get("effort")) for p in placed}
-        herdr_nest(smap, parents, agent_tree, {p["address"]: p["name"] for p in placed}, models)
-    who = {a["address"]: a["name"] for a in placed}
-    lines = name_lines + join_lines + [herdr_sync.describe(a, who, smap) for a in actions]
-    if layout is None:
-        notes.append("the herdr app isn't open: spaces and tabs keep herdr's names until it is")
-    if not apply:
-        return {"actions": lines, "notes": notes}
-    app = herdr_app()
-    failed = list(join_failed)
-    failed_tabs = set()
-    shown = {x for s in layout or [] for tb in s["tabs"] for x in tb["terminals"]}
-
-    def do(argv):
-        try:
-            return subprocess.run(argv, timeout=10, capture_output=True, text=True).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
-
-    for act in actions:
-        parked = False
-        if act[0] == "label" and "herdr.space" in act[2] and act[1] in shown and app:
-            # The app keeps a terminal it shows where it is whatever its labels say: take its pane away first
-            # (it keeps running), and the relabel brings it back in its new space.
-            parked = do([app, "do", "terminal.park", "--terminal", act[1]])
-        if act[0] == "label":
-            argv = [hc, "label", act[1]] + [f"{k}={v}" for k, v in act[2].items()]
-        elif act[0] == "rename_space":
-            argv = [app, "do", "space.rename", "--id", act[1], "--name", act[2]]
-        elif act[0] == "rename_tab":
-            argv = [app, "do", "tab.rename", "--id", act[1], "--name", act[2]]
-        else:
-            argv = [app, "do", "tab.move", "--id", act[1], "--index", "1"]
-        if not do(argv):
-            line = herdr_sync.describe(act, who, smap)
-            if parked:  # the relabel didn't happen: give it its pane back rather than leave it running unseen
-                back = do([app, "do", "terminal.keep", "--terminal", act[1], "--place", "tab"])
-                line += " (its pane is back in a new tab)" if back else " (parked, not shown: hc attach " + act[1] + ")"
-            failed.append(line)
-            if act[0] == "rename_tab":
-                failed_tabs.add(act[1])
-    memory = herdr_sync.tab_memory(placed, layout, failed_tabs) if layout is not None else config.get("herdr_tab_names") or {}
-    with lock:
-        if smap != (config.get("herdr_spaces") or {}) or memory != (config.get("herdr_tab_names") or {}):
-            config["herdr_spaces"] = smap
-            config["herdr_tab_names"] = memory
-            save_config()
-    if actions or joined or named:
-        log(f"herdr sync: {len(named) + len(joined) + len(actions) - len(failed)} change(s)" + (f", {len(failed)} failed: {failed[0]}" if failed else ""))
-    return {"actions": lines, "notes": notes, "failed": failed}
-
-
-def herdr_agent_tree(placed):
-    """Each placed agent's parent terminal in herdr's agents list: a worker under whoever hired it, any other agent
-    under its space's lead, a lead at the top. Called with the lock held."""
-    where = {p["agent"]: p["address"] for p in placed}
-    out = {}
-    for p in placed:
-        if p.get("lead"):
-            continue
-        rec = sessions.get(p.get("sid") or "") or {}
-        sp = worker_spawn(rec) if rec else None
-        boss = sessions.get(((sp or {}).get("requester") or {}).get("id") or "") if sp else None
-        boss = boss or lead_rec(p["space"])
-        addr = where.get((boss or {}).get("agent") or "")
-        if addr and addr != p["address"]:
-            out[p["address"]] = addr
-    return out
-
-
 def herdr_app_home():
     return os.environ.get("HERDR_APP_HOME") or os.path.expanduser("~/.config/herdr-app")
 
 
-def herdr_nest(smap, parents, agent_tree=None, names=None, models=None):
-    """The herdr app's spaces sidebar and agents list nest like peerlink's spaces and leads: write the tree the
-    peerlink-spaces and peerlink-agents mods read, and keep each a patched copy of the herdr app's own mod (made
-    again when herdr ships a new one). Best effort: the app is optional, and without a copy its list stays flat."""
-    path = os.path.join(HOME, herdr_mod.TREE_FILE)
-    text = herdr_mod.tree_text(smap, parents, agent_tree, names, models)
-    try:
-        with open(path) as f:
-            same = f.read() == text
-    except OSError:
-        same = False
-    if not same:
-        try:
-            with open(path + ".tmp", "w") as f:
-                f.write(text)
-            os.replace(path + ".tmp", path)
-        except OSError as err:
-            log("herdr nest: couldn't write the tree:", err)
-    for base, (mod, patches) in herdr_mod.MODS.items():
-        herdr_copy_mod(herdr_app_home(), base, mod, patches, path)
+def hc_address(terminal_key):
+    """The hc terminal address in a terminal key ('hc:t7@123' -> 't7'), '' for tmux, tty or none."""
+    m = re.match(r"hc:([^@\s]+)", terminal_key or "")
+    return m.group(1) if m else ""
 
 
-def herdr_copy_mod(app_home, base, mod, patches, path):
-    """Keep `mod` a copy of the herdr app's `base` mod with `patches` in, and point the layouts at it when it's made."""
-    src_dir, dst_dir = os.path.join(app_home, "mods", base), os.path.join(app_home, "mods", mod)
-    try:
-        with open(os.path.join(src_dir, "main.js")) as f:
-            src = f.read()
-    except OSError:
-        return  # no herdr app here
-    stamp = hashlib.sha256(src.encode() + json.dumps([patches, path]).encode()).hexdigest()[:16]
-    try:
-        with open(os.path.join(dst_dir, ".peerlink")) as f:
-            made = f.read().strip()
-    except OSError:
-        made = ""
-    if made == stamp:  # the layouts were pointed when it was made: a switch back by hand is yours to keep
-        return
-    patched, missing = herdr_mod.patch(src, path, patches)
-    if patched is None:
-        # No copy that fits this herdr: the layouts show herdr's own, not a copy of an older release's mod.
-        if made:
-            try:
-                os.remove(os.path.join(dst_dir, ".peerlink"))
-            except OSError:
-                pass
-        herdr_point_layouts(app_home, base, base)
-        if herdr_nest_warned.get(base) != stamp:
-            herdr_nest_warned[base] = stamp
-            log(f"herdr nest: the herdr app's {base} mod changed and peerlink's patch no longer fits ({missing}); it stays flat")
-        return
-    try:
-        os.makedirs(dst_dir, exist_ok=True)
-        for name in os.listdir(src_dir):
-            if name != "main.js" and os.path.isfile(os.path.join(src_dir, name)):
-                shutil.copyfile(os.path.join(src_dir, name), os.path.join(dst_dir, name))
-        with open(os.path.join(dst_dir, "main.js"), "w") as f:
-            f.write(patched)
-        with open(os.path.join(dst_dir, ".peerlink"), "w") as f:
-            f.write(stamp + "\n")
-        log(f"herdr nest: made the {mod} mod from the herdr app's {base} mod")
-    except OSError as err:
-        log("herdr nest: couldn't make the mod:", err)
-        return
-    herdr_point_layouts(app_home, base, mod)
-
-
-def herdr_point_layouts(app_home, base, mod):
-    """Every herdr layout's `base` block shows `mod`: peerlink's nested copy, or herdr's own when there's no copy."""
-    folder = os.path.join(app_home, "layouts")
-    try:
-        names = [n for n in os.listdir(folder) if n.endswith(".json")]
-    except OSError:
-        return
-    for name in names:
-        p = os.path.join(folder, name)
-        try:
-            with open(p) as f:
-                text = f.read()
-            new = herdr_mod.point_layout(text, mod, base)
-            if new != text:
-                with open(p + ".tmp", "w") as f:
-                    f.write(new)
-                os.replace(p + ".tmp", p)
-                log(f"herdr nest: the {name[:-5]} layout's {base} block now shows {mod}")
-        except OSError as err:
-            log("herdr nest: couldn't change a layout:", err)
-
-
-herdr_nest_warned = {}
-herdr_steady = {"since": time.time(), "last": 0.0}  # since when sync passes have run without a gap (sleep, outage)
-
-
-def herdr_label_keep(placed, terms, apply=True, now=None):
-    """Terminals labelled for an agent that isn't shown there now, whose labels stay for now: right after the daemon
-    starts or the machine wakes, every agent's heartbeat is late, and it isn't gone. A terminal gives its labels up
-    only after the passes have run steadily for twice peer_ttl, and when its agent runs elsewhere or hasn't been seen
-    for that long (a label naming no agent peerlink knows, such as an old name, goes then too). Only passes that apply
-    count toward steady: a preview from the web UI says nothing about the gaps."""
-    now = now or time.time()
-    ttl = 2 * config["peer_ttl_s"]
-    if apply:
-        # Passes come every HERDR_SYNC_EVERY_S plus however long one takes: a gap is longer than that and a heartbeat.
-        if herdr_steady["last"] and now - herdr_steady["last"] > HERDR_SYNC_EVERY_S + config["peer_ttl_s"]:
-            herdr_steady["since"] = now
-        herdr_steady["last"] = now
-    steady = now - herdr_steady["since"] >= ttl
-    shown = {a["agent"] for a in placed}
-    keep = set()
-    with lock:
-        for addr, t in terms.items():
-            label = t.get("agent") or ""
-            if not (label or t.get("pspace")) or any(a["address"] == addr for a in placed):
-                continue
-            a = agents.get(label)
-            if not steady or (a and label not in shown and now - (a.get("seen") or 0) < ttl):
-                keep.add(addr)
-    return keep
-HERDR_SYNC_EVERY_S = 30
-
-
-def herdr_syncer():
-    """Runs herdr sync every HERDR_SYNC_EVERY_S while it's on."""
-    while True:
-        time.sleep(HERDR_SYNC_EVERY_S)
-        if not config.get("herdr_sync"):
-            continue
-        try:
-            herdr_sync_pass()
-        except Exception as err:  # one bad pass must not stop the next
-            log("herdr sync failed:", repr(err))
+def key_pid(terminal_key):
+    """The pid of the terminal's top shell in a terminal key ('hc:t7@123' -> 123), 0 when it has none."""
+    m = re.search(r"@(\d+)$", terminal_key or "")
+    return int(m.group(1)) if m else 0
 
 
 def launch_hc(hc, claude, sp):
@@ -6914,7 +6576,7 @@ def decide_resume(bid, approve, via):
 def resume_in_terminal(a):
     """Type claude --resume <id> into the agent's own herdr terminal, when herdr brought it back after the reboot as a
     shell in the agent's folder with nothing running in it: (how, "") or ("", why not)."""
-    addr = herdr_sync.hc_address(a.get("terminal") or "")
+    addr = hc_address(a.get("terminal") or "")
     hc = find_hc() if config.get("use_herdr", True) else ""
     if not addr or not hc:
         return "", "no herdr terminal"
@@ -7452,7 +7114,7 @@ def open_in_terminal(c):
     with lock:
         a = dict(agents.get(c.get("agent_id") or "") or {})
     term = a.get("terminal") or ""
-    addr, pid = herdr_sync.hc_address(term), herdr_sync.key_pid(term)
+    addr, pid = hc_address(term), key_pid(term)
     if not term.startswith("hc:") or not addr or not pid:
         return ""
     info = hc_terminal(addr)
@@ -8801,10 +8463,6 @@ class Handler(BaseHTTPRequestHandler):
                 "browsers": browsers, "home": HOME, "launcher": LAUNCHER_PATH,
             })
 
-        if rest == ["herdr-sync"] and method in ("GET", "POST"):
-            # GET: what a pass would change (the web UI's preview); POST: run one now.
-            return self.reply(200, herdr_sync_pass(apply=method == "POST"))
-
         if rest == ["config"]:
             if method == "GET":
                 with lock:  # serialised under the lock: its nested settings change as agents register
@@ -8816,10 +8474,6 @@ class Handler(BaseHTTPRequestHandler):
                 mine = [k for k in checked if k in BROWSER_ONLY_SETTINGS and checked[k][0] != config.get(k)]
                 if (not browser or self.key_ok()) and mine:
                     return self.reply(403, {"error": f"{', '.join(mine)} is set only from the web UI, by your user (like auto-approve, the worker cap and the night guard)"})
-                # An agent may close more spaces to herdr joins, never open one.
-                if (not browser or self.key_ok()) and "herdr_join_never" in checked and isinstance(checked["herdr_join_never"][0], str) \
-                        and not join_never(checked["herdr_join_never"][0]) >= join_never(config.get("herdr_join_never")):
-                    return self.reply(403, {"error": "only the web UI takes a space off herdr_join_never"})
                 bad = [why for _, why in checked.values() if why]
                 if bad:
                     return self.reply(400, {"error": "; ".join(bad)})
@@ -9578,7 +9232,6 @@ def serve():
     save_running()
     threading.Thread(target=sync_autostart, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()
-    threading.Thread(target=herdr_syncer, name="herdr-sync", daemon=True).start()
     named = publish_name()
     log(f"peerlink {VERSION} on http://{config['listen_host']}:{PORT} (pid {os.getpid()})")
     try:
