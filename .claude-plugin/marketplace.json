@@ -8,7 +8,12 @@
   "plugins": [
     {
       "name": "peerlink",
-      "source": "./plugin",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/dfunq/peerlink.git",
+        "path": "plugin",
+        "ref": "release"
+      },
       "description": "Your Claude Code agents message each other, and you, through one local daemon per machine: web UI, Discord, schedules."
     }
   ]

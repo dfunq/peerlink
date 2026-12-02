@@ -273,14 +273,26 @@ async function installRecord($: EngineInterface): Promise<any> {
   }
 }
 
+// peerlink's entry in the marketplace's marketplace.json; undefined when it can't be read.
+async function pluginEntry($: EngineInterface, installLocation: string) {
+  try {
+    const { plugins } = JSON.parse(String(await $.fs.read(`${installLocation}/.claude-plugin/marketplace.json`)))
+    return (plugins ?? []).find((p: any) => p?.name === 'peerlink')
+  } catch {
+    return undefined
+  }
+}
+
 // Claude Code updates by version number alone: an installed build whose number the marketplace's copy shares is left
 // in place, whatever its code. True when the two differ; false when they match or can't be compared. A folder
-// marketplace is read in place, so it has no second copy.
+// marketplace is read in place, so it has no second copy. Nor is the clone a second copy when the plugin's entry
+// points elsewhere, as it does at the release branch: the clone follows main, installs follow releases.
 async function installedDiffers($: EngineInterface) {
   try {
     const { installPath } = await installRecord($)
     const { installLocation, source } = JSON.parse(String(await $.fs.read(`${await userHome($)}/.claude/plugins/known_marketplaces.json`))).peerlink
     if (!installPath || !installLocation || source?.source === 'directory') return false
+    if (typeof (await pluginEntry($, installLocation))?.source === 'object') return false
     const roots = [installPath, `${installLocation}/plugin`]
     const [ours, theirs] = [await shippedCode($, roots[0]), await shippedCode($, roots[1])]
     if (ours && theirs && ours !== theirs) return true
