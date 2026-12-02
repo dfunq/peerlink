@@ -321,19 +321,20 @@ def write_file(path, text, backup=True, mode=0o600):
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        if backup and os.path.exists(path):
-            try:
-                os.link(path, tmp + ".bak")  # the old file under a second name, then renamed into place: no gap
-                replace_file(tmp + ".bak", path + ".bak")
-            except OSError:
-                pass
-            # Two writers at once can leave both names as links to the same file, and renaming one link of a file over
-            # another is a no-op that reports success (POSIX): the tmp name would stay behind for good.
-            try:
-                os.unlink(tmp + ".bak")
-            except OSError:
-                pass
-        replace_file(tmp, path)
+        with replace_locks.setdefault(os.path.abspath(path), threading.Lock()):  # see replace_file
+            if backup and os.path.exists(path):
+                try:
+                    os.link(path, tmp + ".bak")  # the old file under a second name, then renamed into place: no gap
+                    replace_file(tmp + ".bak", path + ".bak")
+                except OSError:
+                    pass
+                # Two writers at once (another process) can leave both names as links to the same file, and renaming one
+                # link of a file over another is a no-op that reports success (POSIX): the tmp name would stay for good.
+                try:
+                    os.unlink(tmp + ".bak")
+                except OSError:
+                    pass
+            replace_file(tmp, path)
     except BaseException:
         for t in (tmp, tmp + ".bak"):
             try:
@@ -351,14 +352,21 @@ def write_file(path, text, backup=True, mode=0o600):
         pass
 
 
+# A state file's path -> the lock its writers take turns on while they replace it (and its backup). Left to themselves
+# they refuse each other on Windows, and one of several can lose every try in its second.
+replace_locks = {}
+REPLACE_REFUSED_BY_OTHERS = os.name == "nt"
+
+
 def replace_file(src, dst):
-    """os.replace, which Windows refuses (access denied) for a moment while another writer is replacing the same file
-    or a reader has it open; there it tries again for up to a second."""
+    """os.replace, which Windows refuses (access denied) for a moment while another program is replacing the same
+    file or a reader has it open; there it tries again for up to a second. The daemon's own writers take turns instead
+    (replace_locks), so they never use that second up on each other."""
     for i in range(20):
         try:
             return os.replace(src, dst)
         except PermissionError:
-            if os.name != "nt" or i == 19:
+            if not REPLACE_REFUSED_BY_OTHERS or i == 19:
                 raise
             time.sleep(0.05)
 

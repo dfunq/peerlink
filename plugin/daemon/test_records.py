@@ -659,6 +659,88 @@ class StateFileTest(unittest.TestCase):
         if os.name != "nt":  # Windows has no such modes
             self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
 
+    def windows_replace(self, hold=0.0, refuse=0):
+        """As Windows does it: os.replace is refused while another replace of the same file is under way (each takes
+        `hold` seconds), and the first `refuse` calls are refused whoever makes them (a reader has the file open)."""
+        import threading
+        real, lock, busy, seen = os.replace, threading.Lock(), set(), {"calls": 0, "refused": 0}
+        def replace(src, dst):
+            with lock:
+                seen["calls"] += 1
+                if dst in busy or seen["calls"] <= refuse:
+                    seen["refused"] += 1
+                    raise PermissionError(13, "Access is denied")
+                busy.add(dst)
+            try:
+                time.sleep(hold)
+                return real(src, dst)
+            finally:
+                with lock:
+                    busy.discard(dst)
+        for what in (unittest.mock.patch.object(peerlinkd.os, "replace", replace),
+                     unittest.mock.patch.object(peerlinkd, "REPLACE_REFUSED_BY_OTHERS", True)):
+            what.start()
+            self.addCleanup(what.stop)
+        return seen
+
+    def at_once(self, calls):
+        import threading
+        errors, start = [], threading.Barrier(len(calls))
+        def run(call):
+            start.wait()
+            try:
+                call()
+            except Exception as e:
+                errors.append(repr(e))
+        ts = [threading.Thread(target=run, args=(c,)) for c in calls]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        return errors
+
+    def test_writers_at_once_wait_their_turn_where_a_replace_under_way_refuses_the_rest(self):
+        # Together the 8 replaces take longer than one writer keeps trying, so a writer that only polls runs out.
+        seen = self.windows_replace(hold=0.3)
+        self.assertEqual(self.at_once([lambda i=i: peerlinkd.write_json(self.path, {"writer": i}, backup=False)
+                                       for i in range(8)]), [])
+        self.assertEqual(seen["refused"], 0)
+        self.assertIn(peerlinkd.read_json(self.path)["writer"], range(8))
+        self.assertEqual(os.listdir(self.dir), ["tasks.json"])
+
+    def test_control_the_refusal_is_real_and_one_file_does_not_hold_up_another(self):
+        import threading
+        seen = self.windows_replace(hold=0.3)
+        src = [self.path + ".a", self.path + ".b"]
+        for p in src:
+            with open(p, "w") as f:
+                f.write("{}")
+        errors = self.at_once([lambda p=p: os.replace(p, self.path) for p in src])  # two bare replaces of one file
+        self.assertEqual(errors, ["PermissionError(13, 'Access is denied')"])
+        inside = threading.Barrier(2, timeout=10)  # passes only if two files' replaces overlap
+        real = os.replace
+        def meet(src, dst):
+            inside.wait()
+            return real(src, dst)
+        with unittest.mock.patch.object(peerlinkd.os, "replace", meet):
+            self.assertEqual(self.at_once([lambda n=n: peerlinkd.write_json(os.path.join(self.dir, n), {}, backup=False)
+                                           for n in ("one.json", "two.json")]), [])
+        self.assertEqual(seen["refused"], 1)
+
+    def test_a_reader_in_the_way_is_retried_and_one_that_never_leaves_is_an_error(self):
+        peerlinkd.write_json(self.path, {"a": 1})
+        seen = self.windows_replace(refuse=3)
+        peerlinkd.write_json(self.path, {"a": 2}, backup=False)
+        self.assertEqual((seen["refused"], peerlinkd.read_json(self.path)), (3, {"a": 2}))
+        seen = self.windows_replace(refuse=10**6)
+        with self.assertRaises(PermissionError):
+            peerlinkd.write_json(self.path, {"a": 3}, backup=False)
+        self.assertEqual((seen["calls"], peerlinkd.read_json(self.path)), (20, {"a": 2}))
+        self.assertEqual(os.listdir(self.dir), ["tasks.json"])
+        self.doCleanups()  # the writer that failed gave its turn up
+        peerlinkd.write_json(self.path, {"a": 4}, backup=False)
+        self.assertEqual(peerlinkd.read_json(self.path), {"a": 4})
+
     def test_a_rotated_key_leaves_no_copy(self):
         old = (peerlinkd.KEY_PATH, peerlinkd.HOME)
         peerlinkd.KEY_PATH, peerlinkd.HOME = os.path.join(self.dir, "key"), self.dir
