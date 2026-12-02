@@ -515,7 +515,7 @@ class Bot:
         mid = "p" + secrets.token_hex(6)
         with self.mu:
             self.append(self.posts_path(client), f"{mid} {time.time()}", KEEP_POSTS, self.post_line)
-        # bot: True keeps it from working your Inbox; the label first means no "name:" or "Task:" prefix can steer it.
+        # bot: True keeps it from answering what waits on you; the label first means no "name:" or "Task:" prefix can steer it.
         # author_id is the client the token named, never anything the call says: the daemon checks an approval against it.
         d = {"channel_id": f"agents:{client}", "message_id": mid, "author": client, "author_id": client,
              "text": LABEL.format(name=client) + text, "dm": False, "mentioned": True, "ref": ref,

@@ -1858,7 +1858,7 @@ ASK_KEPT_S = 7 * 86400
 
 def recent_messages(msgs, now=None):
     """What stays in memory of a list of messages, oldest first: the newest 500, and before them any question to you
-    still open (its default, its Inbox row and its buttons are found here), for a week."""
+    still open (its default, its /inbox line and its buttons are found here), for a week."""
     now = now or time.time()
 
     def open_ask(m):
@@ -3273,7 +3273,7 @@ def on_discord(d):
     bot = chat_bot(d["channel_id"])
     if not bot:
         return
-    # Your own words can work the Inbox: "/inbox", "1 done", or a reply to a task posted for you. Never a bot's.
+    # Your own words can answer what waits on you: "/inbox", "1 done", or a reply to a task posted for you. Never a bot's.
     if not d.get("bot") and (d["dm"] or d["mentioned"] or bot.reads_messages) and inbox_command(d):
         return
     if d["dm"]:
@@ -3829,7 +3829,7 @@ INBOX_VERBS = {"done": ("task", "done"), "failed": ("task", "failed"), "fail": (
 
 
 def inbox_text(channel):
-    """Your Inbox as a numbered list; "1 done" and the like in this channel then refer to it."""
+    """What waits on you as a numbered list; "1 done" and the like in this channel then refer to it."""
     items = inbox_items()
     inbox_lists[channel] = (time.time(), [(i["kind"], i["id"]) for i in items])
     if not items:
@@ -3842,7 +3842,7 @@ def inbox_text(channel):
 
 
 def inbox_command(d):
-    """Handle what you write on Discord to work your Inbox. True when it was one of those, not a message for an agent."""
+    """Handle what you write in a chat to answer what waits on you. True when it was one of those, not a message for an agent."""
     text, channel = d["text"].strip(), d["channel_id"]
     say = lambda line: chat_post(channel, line, d["message_id"])
     # A reply to a task posted for you settles it: "done", "done: it's set", "failed: no access".
@@ -4565,7 +4565,7 @@ split_warned = set()
 
 
 def split_warning(aid, holder, rec):
-    """Say once, to your Inbox and to the space's lead, that a session tried to be an agent another session runs as.
+    """Say once, in the message log and to the space's lead, that a session tried to be an agent another session runs as.
     Called with the lock held."""
     key = (aid, holder["id"], rec["id"])
     if key in split_warned:
@@ -5769,8 +5769,8 @@ def ask_settled(m, among=None):
 
 
 def apply_defaults(now):
-    """Questions whose wait has run out unanswered: the agent is told to go with its default, the question leaves
-    your Inbox, and its chat post says what happened. Called with the lock held."""
+    """Questions whose wait has run out unanswered: the agent is told to go with its default, the question no
+    longer waits on you, and its chat post says what happened. Called with the lock held."""
     for m in [x for x in messages if x.get("default_at") and x["default_at"] <= now and not x.get("default_done")]:
         m["default_done"] = True
         change = {"id": m["id"], "default_done": True}
@@ -6438,7 +6438,7 @@ def launch(sp):
 
 # -- After a reboot ----------------------------------------------------------------------------------------------
 # A reboot ends every agent, and nothing starts them again. The daemon keeps the list of agents running now in
-# running.json; when it starts after a reboot, it asks you once (Inbox and Discord) whether to resume them, and does
+# running.json; when it starts after a reboot, it asks you once (in a chat, else an agent's terminal) whether to resume them, and does
 # so only on your yes. No answer within a day is a no. An agent you ended (Terminate, /exit) isn't on the list.
 BOOT = [0.0]          # when this machine started, read once
 left_sessions = {}    # session id -> its last record, for a session that ended without saying it was on purpose
@@ -8965,7 +8965,7 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["inbox"] and method == "POST":
             # Only you, in the browser: an agent holding the key must not close your tasks or answer for you.
             if not browser:
-                return self.reply(403, {"error": "approvals are answered from the web UI or Discord"})
+                return self.reply(403, {"error": "approvals are answered from the web UI, a chat (Discord, Telegram, Slack or Teams) or /peerlink approve or deny in a terminal"})
             code, out = inbox_act(self.body())
             return self.reply(code, out)
         if rest == ["decide"] and method == "GET":

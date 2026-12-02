@@ -112,7 +112,7 @@ class Daemon:
         self.seen = {}     # id -> True for every message addressed to us, so a reply_to on one is ours to make
         self.read = {}     # id -> True for those read, which the daemon may still hand again until it hears the ack
         self.space = ""
-        self.user_names = {"user", "you"}  # what the daemon reads as your user: their Inbox, which voice must not fill
+        self.user_names = {"user", "you"}  # what the daemon reads as your user, whom voice must not message
         self.limit = 0
         self.registered = False
         self.wrong = ""    # why this peer's tools refuse while it's in another space than --space, else empty
