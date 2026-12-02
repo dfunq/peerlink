@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -211,6 +212,31 @@ class AlreadyRunning(unittest.TestCase):
         self.then = lambda: self.live("api", "a2", "s9")  # opened by hand while the first one starts
         self.assertEqual(self.resume(self.saved("web", "a1", "s1"), self.saved("api", "a2", "s2")), ["web"])
 
+    def named(self, *names):
+        p = mock.patch.object(d, "named_agent", lambda n: {"name": n} if n in names else None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_named_agent_live_under_its_declared_name(self):
+        self.named("web")
+        # Anywhere: another folder, space, session and agent id than the saved ones.
+        self.live("web", "a9", "s9", declared="web", cwd=tempfile.mkdtemp())
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", declared="web", space="elsewhere")), [])
+        self.assertEqual(d.resume_ask["note"], "resumed 0; already running 1: web")
+
+    def test_a_named_agent_whose_process_runs_but_is_quiet_still_holds_its_name(self):
+        self.named("web")
+        self.live("web", "a9", "s9", declared="web", last_seen=1, pid=os.getpid())
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", declared="web")), [])
+
+    def test_a_named_agent_isnt_taken_for_another_session(self):
+        self.named("web", "api")
+        self.live("api", "a9", "s9", declared="api")
+        self.live("web-2", "a8", "s8")  # a guest in its folder
+        with mock.patch.object(d, "pid_alive", lambda pid: False):  # its own last process ended
+            self.live("web", "a7", "s7", declared="web", pid=4242)
+            self.assertEqual(self.resume(self.saved("web", "a1", "s1", declared="web")), ["web"])
+
 
 class AfterARestart(unittest.TestCase):
     """The real daemon on the rig: agents run, the machine restarts (a new boot time and kill -9), you're asked."""
@@ -274,6 +300,20 @@ class AfterARestart(unittest.TestCase):
         rig.wait(lambda: len(self.launched()) == 2, "the other two to start", timeout=15)
         rig.wait(lambda: "already running as web" in rig.output(), "the log to say so", timeout=15)
         self.assertEqual({x["dir"] for x in self.launched()}, {team["api"].cwd, team["shut"].cwd})
+
+    def test_a_named_agent_comes_back_as_itself_unless_its_name_is_running(self):
+        rig = self.rig()
+        web, api = (rig.agent(n, named=True) for n in ("web", "api"))
+        self.reboot(rig)
+        q = self.question(rig)
+        web.sid = str(uuid.uuid4())  # started by hand since: a fresh session that declares its name, in another folder
+        web.cwd = rig.folder("elsewhere")
+        self.assertEqual(web.register()["declared"], "web")
+        rig.user("POST", "/api/inbox", {"kind": "approval", "id": q["id"], "action": "approve"})
+        rig.wait(lambda: "already running as web" in rig.output(), "the log to say so", timeout=15)
+        rig.wait(lambda: len(self.launched()) == 1, "the other one to start", timeout=15)
+        got = self.launched()[0]
+        self.assertEqual((got["dir"], got["args"][:2], got["agent"]), (api.cwd, ["--resume", api.sid], "api"))
 
     def test_only_you_answer_and_no_means_nothing_starts(self):
         rig = self.rig()

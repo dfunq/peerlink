@@ -414,6 +414,8 @@ class Bot:
                 return g["channels"][channel_id][1]
         return ""
 
+    resume_failed = 0  # tries in a row that couldn't connect to the resume host
+
     def _run(self):
         backoff = 2
         while not self.stop.is_set():
@@ -451,8 +453,17 @@ class Bot:
 
     def _session(self):
         resume = self.resume
-        self.ws = ws = WebSocket(resume[1] if resume else GATEWAY)
-        hello = ws.recv()
+        try:
+            self.ws = ws = WebSocket(resume[1] if resume else GATEWAY)
+            hello = ws.recv()
+        except Exception:
+            if resume:
+                # The host Discord gave to resume on can be retired: after a second failure there, start afresh.
+                self.resume_failed += 1
+                if self.resume_failed >= 2:
+                    self.resume, self.resume_failed = None, 0
+            raise
+        self.resume_failed = 0
         interval = hello["d"]["heartbeat_interval"] / 1000
         # A healthy gateway acks a heartbeat every interval: silence for longer is a dead connection that sent no close,
         # which a blocked read would wait on for ever.

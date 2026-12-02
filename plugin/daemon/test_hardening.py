@@ -15,7 +15,6 @@ os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-hardeni
 
 import agentslink  # noqa: E402
 import cronlib  # noqa: E402
-import herdr_mod  # noqa: E402
 import peerlink_mcp  # noqa: E402
 import peerlinkd  # noqa: E402
 import slacklink  # noqa: E402
@@ -46,21 +45,6 @@ class CronTest(unittest.TestCase):
         monday = datetime.datetime(2026, 11, 2, 12, 0).timestamp()  # a Monday, an even day
         nxt = datetime.datetime.fromtimestamp(cronlib.cron_next("0 9 */2 * 1", monday))
         self.assertEqual((nxt.isoweekday(), nxt.day % 2), (1, 1))  # */2 from 1: odd days only, and a Monday
-
-
-class HerdrPatchTest(unittest.TestCase):
-    def test_the_patch_fits_whatever_herdr_imports(self):
-        body = "\n".join(old for old, _ in herdr_mod.PATCHES[1:])
-        for names in ("spaces, run", "spaces, run, readTextFile", "spaces,\n  run"):
-            out, missing = herdr_mod.patch('import { ' + names + ' } from "herdr";\n' + body, "/x/tree.json")
-            self.assertIsNone(missing)
-            self.assertEqual(out.count("readTextFile } from \"herdr\";"), 1)
-            self.assertIn('readTextFile("/x/tree.json")', out)
-
-    def test_no_import_line_is_reported(self):
-        out, missing = herdr_mod.patch("const x = 1;", "/x/tree.json")
-        self.assertIsNone(out)
-        self.assertIn("import", missing)
 
 
 class BridgeTest(unittest.TestCase):

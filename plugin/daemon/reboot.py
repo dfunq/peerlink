@@ -73,7 +73,8 @@ def running(sessions, left, now, client=lambda rec: False):
         if key in out and out[key]["seen"] >= seen:
             continue
         out[key] = {"agent": r.get("agent", ""), "sid": r["id"], "name": r.get("name", ""), "cwd": r["cwd"],
-                    "terminal": r.get("terminal", ""), "space": r.get("space", ""), "seen": seen}
+                    "terminal": r.get("terminal", ""), "space": r.get("space", ""), "seen": seen,
+                    **({"declared": r["declared"]} if r.get("declared") else {})}
     return sorted(out.values(), key=lambda a: (a["name"].lower(), a["sid"]))
 
 
