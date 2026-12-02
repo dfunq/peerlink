@@ -88,11 +88,23 @@ A pull request that breaks this is closed and has to be opened again cleanly. Pu
 
 ## Releases (maintainers)
 
-The version lives in five places, which must match:
+Installs follow the `release` branch, not `main`. The marketplace entry in `.claude-plugin/marketplace.json` fetches `plugin/` from `release`, so a merge to `main` reaches no one until a release moves that branch. Claude Code updates by version number alone, so every move of `release` must carry a new version.
 
-- `VERSION` in `plugin/daemon/peerlinkd.py` and in `plugin/daemon/peerlink_mcp.py`
+The version lives in four places, which must match:
+
+- `VERSION` in `plugin/daemon/peerlinkd.py`
 - `DAEMON_VERSION` in `plugin/hooks/register.tsx`
-- `plugin/.claude-plugin/plugin.json`
+- `plugin/.claude-plugin/plugin.json` (`plugin/daemon/peerlink_mcp.py` reads its version from here)
 - the expected versions in `plugin/hooks/register.test.tsx`
 
-Bump them, run both test suites, commit and push. Users get the new version with `/peerlink update`. Running agents replace an older daemon by themselves and reload their plugins when idle.
+To release:
+
+1. Bump the version in a pull request, run both test suites, and merge it once it's approved and CI has passed.
+2. Tag the merge commit and move `release` to it. `release` only moves forward, so the push is a fast-forward:
+   ```bash
+   git tag -a vX.Y.Z -m vX.Y.Z <merge sha> && git push origin vX.Y.Z
+   git push origin <merge sha>:refs/heads/release
+   gh release create vX.Y.Z --target <merge sha> --title X.Y.Z --notes "<what changed for users>"
+   ```
+
+Users get the new version with `/peerlink update`. Running agents replace an older daemon by themselves and reload their plugins when idle.

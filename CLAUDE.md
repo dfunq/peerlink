@@ -10,10 +10,11 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: layout, tests, rules for changes.
    **Push only from the Mac.** No agent pushes or opens a PR from Windows, where `gh` is signed in as a different account. If a Windows test needs a code change, write it out with `git format-patch -1 -o <folder>` and hand the patch back to the Mac. From the Mac, push to this repo, never a fork: `gh api user --jq .login` must be the repo owner (`gh repo view --json owner --jq .owner.login`).
 2. Before merging, check `gh pr view N --json headRepositoryOwner --jq .headRepositoryOwner.login`. If it isn't the repo owner, don't merge: push the commit to a branch here, open a new PR with the same title and body, and close the fork PR as superseded.
 3. CI (`.github/workflows/ci.yml`) runs the daemon suite on Ubuntu and macOS (Python 3.9 and 3.13) plus the hooks module. Check for `fail` yourself before merging: `gh pr checks N --watch | tail && gh pr merge` merges even when a check failed, because the pipe hides the exit code.
-4. A release bumps the version in all five places listed in CONTRIBUTING.md. In `register.test.tsx` the reload loop's `[[next, true], [current, false]]` must stay one version ahead, so don't blanket-`sed` the old version.
-5. Merge, then tag and release on the merge commit:
+4. A release bumps the version in all four places listed in CONTRIBUTING.md (`peerlink_mcp.py` reads it from `plugin.json`). Installs follow the `release` branch, not `main`: a merge without a release reaches no one. In `register.test.tsx` the reload loop's `[[next, true], [current, false]]` must stay one version ahead, so don't blanket-`sed` the old version.
+5. Merge, then tag the merge commit, move `release` to it (a fast-forward) and publish the release:
    ```bash
    git tag -a vX.Y.Z -m vX.Y.Z <merge sha> && git push origin vX.Y.Z
+   git push origin <merge sha>:refs/heads/release
    gh release create vX.Y.Z --target <merge sha> --title X.Y.Z --notes "<what changed for users>"
    ```
 6. Install it locally: `command claude plugin marketplace update peerlink` then `command claude plugin update peerlink@peerlink`. The daemon restarts on the new version within ~20 s; agents reload when idle. Check `curl -s localhost:7899/api/health`.

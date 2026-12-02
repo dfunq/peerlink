@@ -1091,7 +1091,7 @@ test('on a machine whose Python 3 is py -3, as Windows often has, the daemon run
 })
 
 // The installed copy and the marketplace's, as /peerlink update compares them after Claude Code says it's up to date.
-function copies(on: any, { installed = 'a', market = 'a', hooks = 'same', marketHooks = 'same', source = 'github', sep = '/' }) {
+function copies(on: any, { installed = 'a', market = 'a', hooks = 'same', marketHooks = 'same', source = 'github', sep = '/', entry = undefined as any }) {
   const path = (...p: string[]) => p.join(sep)
   const installPath = path(sep === '/' ? '' : 'C:', 'x', 'cache', 'peerlink', '0.10.1')
   const installLocation = path(sep === '/' ? '' : 'C:', 'x', 'marketplaces', 'peerlink')
@@ -1103,6 +1103,7 @@ function copies(on: any, { installed = 'a', market = 'a', hooks = 'same', market
       '/Users/x/.claude/plugins/known_marketplaces.json': JSON.stringify({ peerlink: { source: { source }, installLocation } }),
       [`${installPath}/hooks/register.tsx`]: hooks,
       [`${installLocation}/plugin/hooks/register.tsx`]: marketHooks,
+      ...(entry ? { [`${installLocation}/.claude-plugin/marketplace.json`]: JSON.stringify({ name: 'peerlink', plugins: [{ name: 'peerlink', source: entry }] }) } : {}),
     },
   })
   fakeDaemon(on, 1, null, [], {}, 'a')
@@ -1114,6 +1115,8 @@ for (const [what, opts, warns] of [
   ['other hooks code', { marketHooks: 'new' }, true],
   ['the same code', {}, false],
   ['a folder marketplace', { market: 'b', source: 'directory' }, false],
+  ['an entry at a relative path', { market: 'b', entry: './plugin' }, true],
+  ['an entry that follows the release branch, with main ahead', { market: 'b', marketHooks: 'new', entry: { source: 'git-subdir', url: 'https://github.com/x/peerlink.git', path: 'plugin', ref: 'release' } }, false],
 ] as const) {
   test(`an update that keeps a same-version build: ${what} ${warns ? 'is said' : 'says nothing'}`, async ($, on) => {
     copies(on, opts)
