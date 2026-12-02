@@ -6,17 +6,17 @@ UI_HTML = r"""<!doctype html>
 <title>Peerlink</title><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23c96442'/><path d='M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5' fill='none' stroke='%23fff' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <style>
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: brand, Ink material (dealt 3/3, seed local-dashboard-where-one-2983·d87f924f·2026-12-02·r0) · redesign: full
- * paper: oklch(16.5% 0 0) dark, oklch(99% 0.002 100) light · accent: oklch(72% 0.13 42) coral, the brand mark · display: system sans · body: system sans
+ * paper: #282c34 dark (an Atom One Dark mid-gray: panels #21252b/#2c313a, text #abb2bf, accent #61afef blue), oklch(99% 0.002 100) light · accent: blue in dark, oklch(50% .15 38) coral in light · display: system sans · body: system sans
  * nav: kept, the sidebar · signature: the agent roster as one table, a status column and a row per agent under its space's header · states: live, working, stuck, offline, empty, offline daemon, signed out
  * axes: hueless/system-sans/coral · posture: restrained · contrast: pass · built: the project · scope: app · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H3 E4 S4 R4 V3 · weakest: hierarchy, the page heads stay small because the tool, not the title, is the content */
-/* Hallmark · waive 22 · every neutral token has chroma 0 · Ink's hueless paper, so the coral brand and the state colours carry all the hue */
+/* Hallmark · waive 22 · light neutrals have chroma 0; dark ones are Atom One Dark's blue-gray, asked for by the user, so the accent and the state colours carry the hue */
 /* Hallmark · waive 72 · the crowded div.small is a script-rendered hint line · its padding belongs to the parent the script builds, outside this redesign's reach */
 /* Hallmark · kept: the coral brand mark, the shell, every id, class, handler and string · faces: the system stack, no web font, since the daemon serves offline · copy: verbatim */
 :root{color-scheme:light dark;
 --bg:oklch(99% .002 100);--side:oklch(96.5% .003 100);--card:oklch(100% 0 0);--well:oklch(97% .003 100);--hover:oklch(94.5% .004 100);
 --line:oklch(84% .004 100);--line-2:oklch(90% .003 100);--rule:oklch(16% 0 0);
---fg:oklch(16% 0 0);--fg-2:oklch(27% 0 0);--mut:oklch(40% 0 0);
+--fg:oklch(16% 0 0);--fg-hi:oklch(16% 0 0);--fg-2:oklch(27% 0 0);--mut:oklch(40% 0 0);
 --acc:oklch(50% .15 38);--acc-soft:oklch(50% .15 38 / .09);--on-acc:oklch(99.5% 0 0);
 --ok:oklch(46% .09 188);--ok-soft:oklch(46% .09 188 / .12);--warn:oklch(45% .1 62);--warn-soft:oklch(80% .12 80 / .28);--bad:oklch(48% .17 27);--bad-soft:oklch(52% .17 27 / .1);
 --shadow:oklch(20% 0 0 / .1);--shadow-hi:oklch(20% 0 0 / .18);--scrim:oklch(20% 0 0 / .35);--mask:oklch(0% 0 0);--knob:oklch(100% 0 0);--ink-on:oklch(100% 0 0);
@@ -25,12 +25,12 @@ UI_HTML = r"""<!doctype html>
 --t-xs:12px;--t-sm:13px;--t-md:14px;--t-lg:16px;--t-xl:20px;
 --field:oklch(55% 0 0);--r:8px;--r-sm:6px;--r-lg:10px;--ctl:32px;--dur:.12s}
 @media (prefers-color-scheme:dark){:root{
---bg:oklch(16.5% 0 0);--side:oklch(14% 0 0);--card:oklch(19.5% 0 0);--well:oklch(21% 0 0);--hover:oklch(23% 0 0);
---line:oklch(29% 0 0);--line-2:oklch(23.5% 0 0);--rule:oklch(52% 0 0);
---fg:oklch(94% 0 0);--fg-2:oklch(85% 0 0);--mut:oklch(69% 0 0);
---acc:oklch(72% .13 42);--acc-soft:oklch(72% .13 42 / .14);--on-acc:oklch(18% .02 40);
---ok:oklch(76% .11 178);--ok-soft:oklch(76% .11 178 / .12);--warn:oklch(81% .13 82);--warn-soft:oklch(81% .13 82 / .1);--bad:oklch(70% .16 25);--bad-soft:oklch(70% .16 25 / .12);
---shadow:oklch(0% 0 0 / .4);--shadow-hi:oklch(0% 0 0 / .55);--scrim:oklch(0% 0 0 / .55);--knob:oklch(97% 0 0);--field:oklch(52% 0 0)}}
+--bg:#282c34;--side:#21252b;--card:#2c313a;--well:#252931;--hover:#323842;
+--line:#3e4451;--line-2:#353b45;--rule:#5c6370;
+--fg:#abb2bf;--fg-hi:#d7dae0;--fg-2:#abb2bf;--mut:#9da5b4;
+--acc:#61afef;--acc-soft:rgb(97 175 239 / .14);--on-acc:#1e2127;
+--ok:#98c379;--ok-soft:rgb(152 195 121 / .14);--warn:#e5c07b;--warn-soft:rgb(229 192 123 / .12);--bad:#e87983;--bad-soft:rgb(232 121 131 / .14);
+--shadow:rgb(0 0 0 / .3);--shadow-hi:rgb(0 0 0 / .45);--scrim:rgb(20 22 27 / .6);--knob:#d7dae0;--field:#7f8796}}
 *{box-sizing:border-box}html,body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--fg);font:var(--t-md)/1.5 var(--font);-webkit-font-smoothing:antialiased;caret-color:var(--acc)}
 ::selection{background:var(--acc-soft);color:var(--fg)}
@@ -48,17 +48,25 @@ body.wide main{max-width:none}
 
 /* The roster, as a table: column heads, a header row per space, one row per agent. */
 #peers.charts{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}#peers.charts>.chart{margin:0;max-width:100%}
-.ltree{display:flex;flex-direction:column;--lcols:minmax(168px,1.1fr) minmax(128px,.75fr) minmax(0,2.2fr) 88px 48px minmax(0,1fr)}
+.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,2fr) 80px 48px minmax(0,1fr) 148px}
 .lhead{display:grid;grid-template-columns:var(--lcols);gap:0 16px;padding:0 12px 8px;font-size:var(--t-xs);color:var(--mut);border-bottom:1px solid var(--rule)}
 .lspace-h{display:flex;gap:8px;align-items:baseline;font-size:var(--t-sm);font-weight:600;color:var(--fg);padding:20px 12px 8px calc(12px + var(--d,0) * 20px);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cnt{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.lspace-h .small{font-weight:400;color:var(--mut)}
 .lsub,.lflat{display:block;margin:0;border:0;padding:0}.lsub>.lspace,.lflat>.lspace{margin:0}
 .lrow{display:grid;grid-template-columns:var(--lcols);gap:0 16px;align-items:center;width:100%;min-height:40px;background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .lrow:hover{background:var(--hover)}.lrow.sel{background:var(--acc-soft);box-shadow:inset 2px 0 0 var(--acc)}.lrow.off{color:var(--mut);cursor:default}.lrow.off:hover{background:transparent}
-.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px)}.lrow .ln{font-weight:600;display:flex;align-items:center;gap:8px;min-width:0}.lrow .ln>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px)}.lrow .ln{font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}.lrow .ln>span:first-child{flex:none;max-width:100%;overflow-wrap:anywhere}
 .lrow .lst{display:flex;align-items:center;gap:4px;min-width:0;font-size:var(--t-sm);color:var(--fg-2);white-space:nowrap;font-variant-numeric:tabular-nums}.lrow .lidle{color:var(--mut)}
 .lrow .lw{font-size:var(--t-sm);color:var(--fg-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lrow .lw.old{color:var(--mut)}
 .lrow .lctx{display:flex;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--mut);font-variant-numeric:tabular-nums}.lrow .ltasks{font-size:var(--t-xs)}
 .lrow .lwhere{display:flex;align-items:center;gap:8px;min-width:0;font-size:var(--t-xs);color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lspace-h{flex-wrap:wrap;justify-content:space-between;align-items:center;margin-top:16px;padding-top:8px!important;padding-bottom:8px!important;background:var(--side);border-top:1px solid var(--line);border-bottom:1px solid var(--line)!important;border-radius:var(--r-sm) var(--r-sm) 0 0}.lspace-h>span:first-child{display:flex;gap:8px;align-items:center;font-size:var(--t-md)}.lspace-h .sic{width:16px;height:16px;flex:none;color:var(--acc);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.lspace-h .kind{font-size:var(--t-xs);font-weight:400;color:var(--mut);text-transform:lowercase}
+.sacts{display:flex;gap:4px;flex-wrap:wrap;font-weight:400}.sacts button.small,.unit-h .sacts button.small{min-height:24px;padding:0 8px;font-size:var(--t-xs)}
+.unit-h{display:flex;flex-direction:column;align-items:center;gap:8px;white-space:normal}.unit-h .sacts{justify-content:center}
+.lgroup-h{font-size:var(--t-xs);color:var(--mut);padding:28px 12px 0}
+.lacts{display:grid;grid-template-columns:repeat(5,28px);gap:2px;justify-content:end}
+button.ract{min-height:28px;width:28px;padding:0;display:grid;place-items:center;border-color:transparent;background:transparent;color:var(--mut)}
+button.ract svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button.ract:hover:not(:disabled){color:var(--fg-hi);border-color:var(--line);background:var(--card)}button.ract.danger:hover:not(:disabled){color:var(--bad);border-color:var(--bad)}
 .lrow .lbusy{color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:0 8px;font-variant-numeric:tabular-nums}.pill.acc{color:var(--acc);border-color:var(--acc)}
 
 /* The agent drawer. */
@@ -71,11 +79,11 @@ body.wide main{max-width:none}
 .cmeter{display:inline-block;width:32px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;vertical-align:middle}.cmeter i{display:block;height:100%;background:var(--ok)}.cmeter.mid i{background:var(--warn)}.cmeter.hi i{background:var(--bad)}
 
 .lrow .badge{font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border:1px solid transparent;border-radius:999px;padding:0 8px}.lrow .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
-@media (max-width:720px){.lhead{display:none}.lrow{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}.lrow .lw{grid-column:1/-1;white-space:normal}.lrow .lctx:empty,.lrow .ltasks:empty{display:none}.lrow .ltasks{justify-self:end}.lrow .lwhere{grid-column:1/-1}}
+@media (max-width:720px){.lhead{display:none}.lrow .lacts{grid-column:1/-1;justify-content:start}.lrow{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}.lrow .lw{grid-column:1/-1;white-space:normal}.lrow .lctx:empty,.lrow .ltasks:empty{display:none}.lrow .ltasks{justify-self:end}.lrow .lwhere{grid-column:1/-1}}
 section{display:none}section.on{display:block}
 
 /* Page heads: small, because the tool is the content. */
-h1{font-size:var(--t-xl);font-weight:600;letter-spacing:-.015em;line-height:1.2;margin:0 0 4px;overflow-wrap:break-word;min-width:0}.lead{color:var(--mut);margin:0 0 20px;max-width:80ch}
+h1{color:var(--fg-hi);font-size:var(--t-xl);font-weight:600;letter-spacing:-.015em;line-height:1.2;margin:0 0 4px;overflow-wrap:break-word;min-width:0}.lead{color:var(--mut);margin:0 0 20px;max-width:80ch}
 h2{font-size:var(--t-sm);font-weight:600;color:var(--fg-2);margin:24px 0 8px}
 .sub{margin-left:12px;padding-left:16px;border-left:1px solid var(--line)}.sub h2::before{content:"↳ ";color:var(--acc)}
 .card.is-lead{border-color:var(--acc)}
@@ -257,6 +265,8 @@ button{min-height:var(--ctl);background:var(--acc);color:var(--on-acc);border:1p
 button.ghost{background:var(--card);color:var(--fg);border:1px solid var(--line);font-weight:400}
 button.small{min-height:var(--ctl);font-size:var(--t-sm)}
 dialog.ask{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--card);color:var(--fg);padding:20px 20px 16px;width:min(440px,calc(100% - 32px));box-shadow:0 12px 40px var(--shadow-hi)}dialog.ask::backdrop{background:var(--scrim)}
+.afields{display:flex;flex-direction:column;gap:4px;margin:0 0 16px}.afields label{margin:0;display:flex;flex-direction:column;gap:4px}.afields label.check{flex-direction:row;margin-top:8px}.afields select{width:100%}.afields .hint{display:block;margin-top:4px;color:var(--mut)}dialog.ask textarea{min-height:96px;font:inherit}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:20;background:var(--card);color:var(--fg-hi);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:var(--r);padding:8px 16px;box-shadow:0 8px 24px var(--shadow-hi);font-size:var(--t-sm)}
 dialog.ask p{margin:0 0 16px;line-height:1.5;overflow-wrap:anywhere}dialog.ask .acts{display:flex;justify-content:flex-end;gap:8px}dialog.ask button.bad{background:var(--bad);border-color:var(--bad)}
 button:hover:not(:disabled){filter:brightness(1.06)}button.ghost:hover:not(:disabled){border-color:var(--mut);background:var(--hover);filter:none}button:disabled{background:var(--well);color:var(--mut);border-color:var(--line);cursor:not-allowed}
 button[aria-busy="true"]{cursor:progress;opacity:.7}
@@ -309,7 +319,6 @@ b,strong{font-weight:600}
 <a href="#schedules" data-nav="schedules">Schedules <span class="count" id="n-sched"></span></a>
 <a href="#messages" data-nav="messages">Messages <span class="count" id="n-msgs"></span></a>
 <div class="grp" aria-hidden="true">Set up</div>
-<a href="#spaces" data-nav="spaces">Spaces <span class="count" id="n-spaces"></span></a>
 <a href="#rules" data-nav="rules">Rules <span class="count" id="n-rules"></span></a>
 <a href="#channels" data-nav="channels">Channels <span class="count" id="n-discord"></span></a>
 <div class="grp" aria-hidden="true">Peerlink</div>
@@ -319,24 +328,18 @@ b,strong{font-weight:600}
 </nav>
 <main><div id="limitbar" style="display:none" class="small"></div><div id="stalebar" style="display:none" class="small"></div><div id="offline"><span id="offwhy">Can't reach the peerlink daemon. This page reconnects once it's back.</span></div><div id="signedout">Signed out. Run <span class="mono">/peerlink web</span> in any agent to sign in again.</div>
 
-<section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Click one to see or change it.</p>
+<section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Each row's buttons act on it at once; click a row to see the rest. A space's header changes its lead, adds a space inside it, or deletes it.</p>
 <div class="msgbar"><span class="seg" role="group" aria-label="Layout"><button class="ghost small" data-alayout="chart">Chart</button><button class="ghost small" data-alayout="list">List</button></span>
 <input id="asearch" class="search" type="search" placeholder="Search agents" title="Search by name, folder, branch or summary" aria-label="Search agents"></div>
 <details class="how"><summary>How it works</summary><ul>
 <li>Each space shows its lead first, outlined in orange, with its members beneath it. A space can sit inside another: its lead then sits with that space's agents, with its own space beneath it.</li>
-<li>Work sent to a space goes to its lead: the agent you picked, or else the one that was alone in it. Pick leads, and which space sits inside which, on the Spaces page.</li>
+<li>Work sent to a space goes to its lead: the agent you picked, or else the one that was alone in it. Pick a lead with <b>Make lead</b> on an agent's row, or <b>Lead</b> on the space's header. <b>Move</b> on the header sets which space it sits inside; <b>Add space</b> makes a new one inside it.</li>
 <li>An agent only sees and messages agents in its own space. A lead also sees the space its space sits inside. Two agents you link (an agent's details, "Linked with") see and message each other whatever their spaces.</li>
-<li>To move an agent, open it and set its space on the Details tab. It moves alone: other agents in its folder stay where they are.</li>
+<li>To move an agent, press <b>Move</b> on its row. It moves alone: other agents in its folder stay where they are. A folder you haven't placed takes the space in the nearest <span class="mono">.peerlink</span> file at or above it, else it's <b>unassigned</b>.</li>
 <li>The bar is how full the agent's context window is: it turns yellow past half and red past 80%. A yellow dot means it's working, a green one that it's idle. Messages an hour show only when an agent is chatty, 20 or more.</li></ul></details><div class="orgwrap"><div id="peers"></div><div id="detail"></div></div><div id="offagents"></div></section>
 
 <section id="inbox"><h1>Approvals</h1><p class="lead">What needs your yes. Agents ask you everything else on your chat channel, or in their own terminal. In a terminal <span class="mono">/peerlink approvals</span> lists these; <span class="mono">/peerlink approve &lt;id&gt;</span> or <span class="mono">deny &lt;id&gt;</span> answers one, confirmed on your screen.</p>
 <div class="mlist" id="inboxlist"></div></section>
-
-<section id="spaces"><h1>Spaces</h1>
-<p class="lead">Which agents can see and message each other.</p>
-<details class="how"><summary>How spaces work</summary><p>An agent is in the space you put its folder in, from its Details tab on the Agents page. A folder you haven't placed takes the space in the nearest <span class="mono">.peerlink</span> file at or above it, else it's <b>unassigned</b>. Here you pick each space's lead, which gets work sent to the space, and which space it sits inside: its lead then speaks for it there.</p></details>
-<div id="spacelist"></div>
-</section>
 
 <section id="rules"><h1>Rules</h1>
 <p class="lead">What you've told your agents for good. A rule reaches every agent in its space and the spaces inside it, in its instructions, so a cleared context still has it. One an agent proposes waits here for your approval.</p>
@@ -505,6 +508,19 @@ function ask(text,{ok,tell:only}={}){return new Promise(done=>{
   d.addEventListener('cancel',e=>{e.preventDefault();end(false)});
   document.body.append(d);d.showModal();d.querySelector(bad?'[value=no]':'[value=yes]').focus()})}
 const tell=text=>ask(String(text),{tell:true});
+// The same dialog with fields in it, for a one-click action that needs a word from you (a name, a space, a message).
+// It answers the fields' values by name, or null when you cancel.
+function askForm(text,fields,{ok='Save'}={}){return new Promise(done=>{
+  const d=document.createElement('dialog');d.className='ask';
+  d.innerHTML=`<form><p></p><div class="afields">${fields}</div><div class="acts"><button type="button" class="ghost" value="no">Cancel</button><button type="submit"></button></div></form>`;
+  d.querySelector('p').textContent=text;d.querySelector('[type=submit]').textContent=ok;const f=d.querySelector('form');
+  const end=v=>{if(!d.open)return;d.close();d.remove();done(v)};
+  f.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();const v={};for(const el of f.elements)if(el.name)v[el.name]=el.type==='checkbox'?el.checked:el.value.trim();end(v)});
+  d.addEventListener('click',e=>{if(e.target.closest('[value=no]')||e.target===d)end(null)});
+  d.addEventListener('cancel',e=>{e.preventDefault();end(null)});
+  document.body.append(d);d.showModal();(f.querySelector('input:not([type=checkbox]),textarea,select')||f.querySelector('[type=submit]')).focus()})}
+// A short note that something was done, which goes by itself.
+const toast=text=>{const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.textContent=text;document.body.append(t);setTimeout(()=>t.remove(),3500)};
 // The page redraws itself every few seconds. A redraw never replaces what you're changing: a part of the page holding
 // the field you're in, or one you've changed and not saved yet, is left alone until you save or leave it. Saving
 // (a form's submit, or a button) lets the next redraws through.
@@ -556,7 +572,7 @@ const post=(p,b)=>api(p,{method:'POST',headers:J,body:JSON.stringify(b||{})});
 let offList=[];  // agents not running now, from the last snapshot
 // Agents and Tasks lay out across the whole window; the reading pages keep a comfortable line length.
 // The Agents list reads like any other page; only its chart needs the room.
-function show(){const id=(location.hash||'#agents').slice(1);document.body.classList.toggle('wide',(id==='agents'&&aLayout!=='list')||id==='tasks');
+function show(){const id=(location.hash==='#spaces'?'#agents':location.hash||'#agents').slice(1);document.body.classList.toggle('wide',(id==='agents'&&aLayout!=='list')||id==='tasks');
   document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===id));
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.nav===id))}
 // Leaving Agents, or Escape, closes the agent panel: it should never linger over another page.
@@ -617,7 +633,7 @@ function agentPanel(x,others=[]){const sc=cfg.sessions?.[x.id]||{};const setSpac
     <div class="addline"><label class="check"><input type="checkbox" name="astask"> Send as a task</label><button type="submit">Send</button><span class="small ${sentNote.err?'err':'ok'}" id="sendmsg">${sentNote.to===x.id?esc(sentNote.text):''}</span></div></form>`}
    ${x.remote?'<div class="small mut">This agent runs on another machine; change it there.</div>':''}`}</div>`}
 // Messages as a conversation: newest first, each reply under the message it answers.
-let msgFilter='',spaceFilter='',livePeers=[],leadOf={};
+let msgFilter='',spaceFilter='',livePeers=[],leadOf={},allSpaces=[],spaceGroups={},spaceUp=()=>'';
 // A message's spaces: what it recorded when sent, else (older messages) the space of a live agent on either end.
 const spacesOf=x=>{const by=n=>livePeers.find(p=>p.name===n)?.space;return [x.from_space||by(x.from_name),x.to_space||by(x.to_name)].filter(Boolean)};
 function renderMessages(list){
@@ -749,47 +765,58 @@ async function refresh(force,snap){
     // A team with no teams under it stacks, so each lead's column stays one card wide.
     const stack=inside[n]&&inside[n].parent!==n&&!branches;
     const row=`<div class="orow${stack?' stack':''}">${cols.join('')||'<span class="mut small">no other live agents</span>'}</div>`;
-    return `<div class="unit"><div class="unit-h">${esc(lbl(n))} <span class="cnt">${count}</span></div>${top.length?`<div class="orow stack">${top.map(node).join('')}</div>${cols.length?`<div class="under">${row}</div>`:''}`:row}</div>`};
-  // Each space's box picks its lead and where it sits. The lead is any folder with a live agent in the space.
-  const pick=(n)=>{if(n==='default')return '';const cur=leadOf[n];const folders=[...new Map((groups[n]||[]).map(x=>[x.cwd,x.name])).entries()];
-    if(cur&&!folders.some(([c])=>c===cur.cwd))folders.unshift([cur.cwd,cur.name+' (offline)']);
-    const others=names.concat(Object.keys(leadOf)).filter((s,i,a)=>s!==n&&s!=='default'&&a.indexOf(s)===i).sort();const up=(groups[n]||[])[0]?.space_parent??leadOf[n]?.parent??'';
-    return `<div class="spick"><label>Lead<select data-splead="${esc(n)}"><option value="">${cur?'no lead':'none yet'}</option>${folders.map(([c,nm])=>`<option value="${esc(c)}" ${cur&&cur.cwd===c?'selected':''}>${esc(nm)}${cur&&cur.cwd===c&&cur.how==='only'?' (was alone)':''}</option>`).join('')}</select></label>
-      <label>Inside<select data-spparent="${esc(n)}"><option value="">top level</option>${others.map(o=>`<option ${o===up?'selected':''}>${esc(o)}</option>`).join('')}</select></label></div>`};
-  const sunit=(n,seen)=>{if(seen.has(n))return '';seen.add(n);
-    const own=[...(groups[n]||[]).filter(x=>!isLead(x,n)&&!(x.leads&&!x.parent)).map(x=>esc(x.name)),...(joined[n]||[]).map(x=>esc(x.name)+` <span class="mut">(${esc(x.space||'default')})</span>`)];
-    const ledBy=inside[n]?inside[n].lead:tops(n).map(x=>x.name+(x.offline?' (offline)':'')).join(', ');
-    const ch=(kids[n]||[]).filter(c=>c!==n&&!seen.has(c)).sort();
-    return `<div class="ocol"><div class="sbox${ledBy?' led':''}"><div class="name">${esc(lbl(n))}</div>
-      ${ledBy?`<div class="small" style="color:var(--acc)">led by ${esc(ledBy)}</div>`:''}
-      <div class="small mut">${own.join(', ')||'no other agents'}</div>${pick(n)}${n!=='default'?`<button class="ghost small" data-delspace="${esc(n)}">Delete space</button>`:''}</div>
-      ${ch.length?`<div class="down"></div><div class="branch">${ch.map(c=>sunit(c,seen)).join('')}</div>`:''}</div>`};
-  $('#n-agents').textContent=p.peers.length||'';$('#n-spaces').textContent=names.length||'';$('#n-msgs').textContent=m.messages.length||'';
+    return `<div class="unit"><div class="unit-h"><span>${esc(lbl(n))} <span class="cnt">${count}</span></span>${spaceActs(n)}</div>${top.length?`<div class="orow stack">${top.map(node).join('')}</div>${cols.length?`<div class="under">${row}</div>`:''}`:row}</div>`};
+  $('#n-agents').textContent=p.peers.length||'';$('#n-msgs').textContent=m.messages.length||'';
   // Spaces caught in a parent loop have no root; they are shown at the top level after the rest.
   const all=(fn)=>{const seen=new Set();let out=roots.map(n=>fn(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=fn(n,seen);return out};
+  // A space the settings name but no agent runs in (a lead record, a folder, a parent you set, one you just added)
+  // gets a header row too, under the space it sits inside when that one is shown, so it can be changed or deleted here.
+  const known=[...Object.keys(leadOf),...Object.values(cfg.folder_spaces||{}),...Object.keys(cfg.space_parents||{}),
+    ...Object.values(cfg.space_parents||{}),...Object.values(cfg.agent_spaces||{})];
+  const empties=[...new Set(known)].filter(n=>n&&n!=='default'&&!groups[n]).sort();
+  const upOf=n=>inside[n]?.parent??cfg.space_parents?.[n]??leadOf[n]?.parent??'';
+  const emptyKids={},placed=new Set();for(const n of empties){const u=upOf(n);if(u&&u!==n&&(groups[u]||empties.includes(u))){(emptyKids[u]??=[]).push(n);placed.add(n)}}
+  allSpaces=[...new Set([...names,...empties])].filter(n=>n&&n!=='default').sort();spaceGroups=groups;spaceUp=upOf;
+  // A space's header acts on the space: its lead, a new space inside it, where it sits, deleting it. Spaces have no rename.
+  const spaceActs=n=>{if(n==='default')return '';const l=leadOf[n],live=(groups[n]||[]).some(x=>!x.remote&&!x.offline);
+    return `<span class="sacts">${live?`<button class="ghost small" data-sact="lead" data-space="${esc(n)}" title="Pick the agent that leads ${esc(n)}">${l?'Change lead':'Pick lead'}</button>`:''}${l?`<button class="ghost small" data-clearlead="${esc(n)}" title="${esc(l.name)} stops leading ${esc(n)}">Remove lead</button>`:''}<button class="ghost small" data-sact="sub" data-space="${esc(n)}" title="Make a new space inside ${esc(n)}">Add subspace</button><button class="ghost small" data-sact="parent" data-space="${esc(n)}" title="Choose the space ${esc(n)} sits inside">Move</button><button class="ghost small" data-delspace="${esc(n)}" title="Delete the ${esc(n)} space">Delete</button></span>`};
+  // An agent's row acts on the agent with one click: message, move, make lead, rename, terminate. A slot an agent
+  // can't use stays empty, so the buttons line up down the table.
+  const I=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  const ICON={msg:I('M4 5h16v11H9l-5 4z'),move:I('M4 12h13M13 7l5 5-5 5M20 4v16'),lead:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'),
+    name:I('M4 20h4L19 9l-4-4L4 16zM13 7l4 4'),end:I('M12 3v8M6.3 7a8 8 0 1 0 11.4 0')};
+  const ract=(x,k,label,attrs)=>`<button type="button" class="ghost ract${k==='end'?' danger':''}" ${attrs} title="${label}" aria-label="${label}">${ICON[k]}</button>`;
+  const rowActs=x=>x.offline||x.remote?'<span class="lacts"></span>':`<span class="lacts">${ract(x,'msg',`Message ${esc(x.name)}`,`data-ract="msg" data-id="${esc(x.id)}"`)}${ract(x,'move',`Move ${esc(x.name)} to another space`,`data-ract="move" data-id="${esc(x.id)}"`)}${
+    x.leads||!x.space||x.space==='default'?'<span></span>':ract(x,'lead',`Make ${esc(x.name)} lead of ${esc(x.space)}`,`data-makelead="${esc(x.space)}" data-cwd="${esc(x.cwd)}" data-id="${esc(x.id)}"`)}${
+    x.declared?'<span></span>':ract(x,'name',`Rename ${esc(x.name)}`,`data-ract="rename" data-id="${esc(x.id)}"`)}${
+    ract(x,'end',x.terminating?`${esc(x.name)} is ending`:`Terminate ${esc(x.name)}`,`data-terminate="${esc(x.id)}"${x.terminating?' disabled':''}`)}</span>`;
   // The list view: the same tree as the chart, one row per agent, each space indented under the lead that speaks for it.
   // The list view: one table. Each space is a header row; its lead and members are rows under it, a space inside it
   // indented one step. Columns: agent, status, what it's doing, context, open tasks, folder.
   const lrow=(x,d=0)=>{const where=[short(x.cwd),x.branch?'⎇ '+x.branch:''].filter(Boolean).map(esc).join(' ');
     const st=x.offline?'<span class="mut">offline</span>':x.stuck?`<span class="lbusy" style="color:var(--warn)" title="Claude Code refuses to start its turns: type a prompt in its terminal">${state(x)}</span>`:x.busy?`<span class="lbusy">${state(x)}</span>`:`<span class="lidle">${state(x)}</span>`;
-    return `<${x.offline?'div':'button'} class="lrow${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}"`} style="--d:${d}">
+    return `<div class="lrow${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}" role="button" tabindex="0" aria-label="${esc(x.name)}, show details"`} style="--d:${d}">
       <span class="lid"><span class="ln"><span title="${esc(x.name)}">${esc(x.name)}</span>${leadBadge(x)}${alsoBadges(x)}</span></span>
       <span class="lst">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${st}${x.sent_hour>=20?' '+rate(x):''}</span>
       <span class="lw${oldSummary(x)?' old':''}" title="${esc((x.summary||x.role||'')+(oldSummary(x)?` (set ${ago(x.summary_ts)} ago)`:''))}">${esc(headline(x)||x.role||(x.offline?'offline':''))}</span>
       <span class="lctx">${x.context==null?'':`${ctx(x)}<span>${x.context}%</span>`}</span>
       <span class="ltasks">${x.open_tasks?`<span class="pill acc" title="${x.open_tasks} open task${x.open_tasks>1?'s':''}">${x.open_tasks}</span>`:''}</span>
-      <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${offBtn(x)}</span></${x.offline?'div':'button'}>`};
-  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span>Folder</span></div>';
+      <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${offBtn(x)}</span>${rowActs(x)}</div>`};
+  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span>Folder</span><span>Actions</span></div>';
   const lspace=(n,seen,d=0)=>{if(seen.has(n))return '';seen.add(n);
     const nested=inside[n]&&inside[n].parent!==n;
     const head=nested?(leads[n]||[]):tops(n);
     const own=[...(groups[n]||[]).filter(x=>!isLead(x,n)&&!(x.leads&&!x.parent)).sort(rank).sort((a,b)=>a.name.localeCompare(b.name))];
-    const ch=(kids[n]||[]).filter(c=>c!==n&&!seen.has(c)).sort();
+    const ch=[...(kids[n]||[]),...(emptyKids[n]||[])].filter(c=>c!==n&&!seen.has(c)).sort();
     const body=own.map(x=>lrow(x,d+(head.length?1:0))).join('')+ch.map(c=>lspace(c,seen,d+1)).join('');
     // Counted as the chart counts: a top-level lead and the leads of teams inside sit with this space; a team's own lead sits with its parent.
     const count=own.length+(nested?0:head.filter(x=>!x.offline).length)+ch.reduce((t,c)=>t+(leads[c]||[]).filter(x=>!x.offline).length,0);
-    return `<div class="lspace"><div class="lspace-h" style="--d:${d}">${esc(lbl(n))} <span class="cnt">${count}</span>${nested?` <span class="small">inside ${esc(inside[n].parent)}</span>`:''}</div>
+    const up=nested?inside[n].parent:groups[n]?'':upOf(n);
+    return `<div class="lspace"><div class="lspace-h" style="--d:${d}"><span><svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span class="kind">space</span> ${esc(lbl(n))} <span class="cnt">${count}</span>${up?` <span class="small">inside ${esc(up)}</span>`:''}${groups[n]||head.length?'':' <span class="small">no agents running</span>'}</span>${spaceActs(n)}</div>
       ${head.slice().sort(rank).map(x=>lrow(x,d)).join('')}${!body?'':head.length?`<div class="lsub led">${body}</div>`:`<div class="lflat">${body}</div>`}</div>`};
+  const emptyTail=seen=>{const tops=empties.filter(n=>!seen.has(n)&&!placed.has(n)),rest=()=>empties.filter(n=>!seen.has(n));
+    const out=tops.map(n=>lspace(n,seen)).join('')+rest().map(n=>lspace(n,seen)).join('');
+    return out?`<div class="lgroup-h">Spaces with no agent running</div>${out}`:''};
   document.querySelectorAll('[data-alayout]').forEach(b=>b.classList.toggle('on',b.dataset.alayout===aLayout));
   $('#peers').classList.toggle('charts',aLayout==='chart'&&!($('#asearch').value||'').trim());
   // A search shows the matching agents as a flat list, whichever view is on.
@@ -797,8 +824,9 @@ async function refresh(force,snap){
   const hits=aq?p.peers.filter(x=>[x.name,x.cwd,x.branch,x.summary,x.space].join(' ').toLowerCase().includes(aq)):null;
   $('#peers').innerHTML=!p.peers.length?'<div class="empty">No live agents. Start Claude Code with the peerlink plugin.</div>'
     :hits?`<div class="ltree">${hits.length?lhead:''}<div class="lspace"><div class="lspace-h">${hits.length} match${hits.length===1?'':'es'}</div><div class="lflat">${hits.map(x=>lrow(x)).join('')||'<div class="empty">No agent matches.</div>'}</div></div></div>`
-    :aLayout==='list'?`<div class="ltree">${lhead}${all(lspace)}</div>`
-    :all((n,seen)=>{const u=unit(n,seen);return u?`<div class="chart">${u}</div>`:''});
+    :aLayout==='list'?(()=>{const seen=new Set();let out=roots.map(n=>lspace(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=lspace(n,seen);
+      return `<div class="ltree">${lhead}${out}${emptyTail(seen)}</div>`})()
+    :all((n,seen)=>{const u=unit(n,seen);return u?`<div class="chart">${u}</div>`:''})+(empties.length?`<div class="ltree">${emptyTail(new Set())}</div>`:'');
   // Agents not running now: kept 60 days, unless you delete them here. A running one can't be: it registers again.
   const off=offList=p.offline||[],offOpen=$('#offagents details')?.open;
   $('#offagents').innerHTML=off.length?`<details class="how"${offOpen?' open':''}><summary>Offline agents (${off.length})</summary><div class="mlist">${off.map(a=>`<div class="mrow"><span><b>${esc(a.name)}</b> <span class="mut small">${esc(tilde(a.cwd))}, last seen ${a.seen?ago(a.seen)+' ago':'never'}</span></span> <button class="ghost small" data-delagent="${esc(a.id)}" data-name="${esc(a.name)}">Delete</button></div>`).join('')}</div></details>`:'';
@@ -824,17 +852,6 @@ async function refresh(force,snap){
     for(const d of document.querySelectorAll('#detail details'))if(opened.includes(d.querySelector(':scope > summary')?.textContent))d.open=true}
   // The open panel takes room beside the chart rather than covering part of it.
   document.body.classList.toggle('drawer',!!picked);
-  // The default space is always listed: it's where every agent with no space set lands.
-  const dflt=groups.default?'':`<div class="chart"><div class="orow" style="justify-content:flex-start"><div class="ocol"><div class="sbox" style="min-height:0"><div class="name">unassigned</div><div class="small mut">agents whose folder has no space, none live</div></div></div></div></div>`;
-  // A space the config still names but no agent runs in (a lead record, a folder or parent setting) gets a small box
-  // too, so it can be deleted here rather than linger with nothing to click.
-  const known=[...Object.keys(leadOf),...Object.values(cfg.folder_spaces||{}),...Object.keys(cfg.space_parents||{}),
-    ...Object.values(cfg.space_parents||{}),...Object.values(cfg.agent_spaces||{})];
-  const empties=[...new Set(known)].filter(n=>n&&n!=='default'&&!groups[n]).sort();
-  const emptyBox=n=>`<div class="chart"><div class="orow" style="justify-content:flex-start"><div class="ocol"><div class="sbox" style="min-height:0"><div class="name">${esc(n)}</div>
-    <div class="small mut">no agents running${leadOf[n]?`, lead ${esc(leadOf[n].name)}, offline`:''}</div><button class="ghost small" data-delspace="${esc(n)}">Delete space</button></div></div></div></div>`;
-  $('#spacelist').innerHTML=`<div class="sgrid">${all((n,seen)=>{const u=sunit(n,seen);return u?`<div class="chart">${u}</div>`:''})}</div>`+dflt
-    +(empties.length?`<div class="k small" style="margin-top:14px">Spaces with no agent running</div><div class="sgrid">${empties.map(emptyBox).join('')}</div>`:'');
   livePeers=p.peers;lastMsgs=m.messages;renderMessages(lastMsgs);renderTasks();renderFeedback();renderInbox();renderSchedules();
 }
 // Schedules: what's active or waiting first; the ones that ended fold away. Each says who'd get it now.
@@ -928,10 +945,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-iact
   if(b.dataset.iact==='approve'&&!/^[cr]\d+$/.test(row.dataset.iid)&&!await ask(/^b\d+$/.test(row.dataset.iid)?'Resume these agents? Each starts again in its folder with claude --resume.':'Start a new Claude Code session in that folder?'))return;
   const r=await post('/api/inbox',{kind:row.dataset.ikind,id:row.dataset.iid,action:b.dataset.iact,text});
   if(r.error)tell(r.error);document.activeElement?.blur();refresh(true)});
-document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset.splead&&!t.dataset.spparent)return;
-  const r=t.dataset.spparent?await post(`/api/spaces/${encodeURIComponent(t.dataset.spparent)}/parent`,{parent:t.value})
-    :await post(`/api/spaces/${encodeURIComponent(t.dataset.splead)}/lead`,{cwd:t.value});
-  if(r.error)tell(r.error);lastView='';refresh(true)});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-makelead],[data-clearlead]');if(!b)return;e.stopPropagation();
   const space=b.dataset.makelead||b.dataset.clearlead;
   // An offline lead: delete its agent, which takes the lead with it; one with no record left just stops leading.
@@ -946,6 +959,50 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-clea
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-terminate]');if(!b)return;
   const x=livePeers.find(p=>p.id===b.dataset.terminate);if(!await ask(`End ${x?x.name:'this agent'}? Its session closes after the turn it's in.`))return;
   const r=await post(`/api/sessions/${encodeURIComponent(b.dataset.terminate)}/terminate`);if(r.error)tell(r.error);refresh(true)});
+// A roster row opens its agent; a button in the row does its own thing instead.
+document.addEventListener('click',e=>{const r=e.target.closest('.lrow[data-sel]');if(!r||e.target.closest('button,a,input,select'))return;
+  sel=sel===r.dataset.sel?'':r.dataset.sel;editing=false;refresh(true)});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('.lrow[data-sel]')){e.preventDefault();e.target.click()}});
+// An agent row's one-click actions. Make lead and Terminate use the buttons the agent's panel has (data-makelead, data-terminate).
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-ract]');if(!b)return;
+  const x=livePeers.find(p=>p.id===b.dataset.id);if(!x)return;let r;
+  if(b.dataset.ract==='msg'){
+    const v=await askForm(`Message ${x.name}. It arrives as a message from you; its reply shows in Messages.`,
+      `<label>Message<textarea name="text" rows="4" required></textarea></label><label class="check"><input type="checkbox" name="astask"> Send as a task</label>`,{ok:'Send'});
+    if(!v||!v.text)return;r=await post('/api/web/send',{to:x.id,text:v.text,kind:v.astask?'task':'message'});
+    if(!r.error)toast(`Sent to ${r.to}${r.task?` as task ${r.task}`:''}.`)}
+  if(b.dataset.ract==='move'){const here=x.space&&x.space!=='default'?x.space:'';
+    const v=await askForm(x.leads?`Move ${x.name} to another space? It leads ${x.space}: another agent will lead it instead, and ${x.name} loses its peers there.`
+      :`Move ${x.name} to another space? Other agents in its folder (${tilde(x.cwd)}) stay where they are.`,
+      `<label>Space<input name="space" type="text" list="movespaces" value="${esc(here)}" placeholder="unassigned" required><span class="hint">A name that's new makes a new space. Type unassigned to take it out of every space.</span></label>
+       <datalist id="movespaces">${['unassigned',...allSpaces].filter(n=>n!==here).map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`,{ok:'Move'});
+    if(!v||!v.space||v.space===here)return;r=await post('/api/folders/space',{cwd:x.cwd,id:x.id,space:v.space});
+    if(!r.error)toast(`${x.name} moved to ${v.space}.`)}
+  if(b.dataset.ract==='rename'){const cur=cfg.sessions?.[x.id]?.nickname||'';
+    const v=await askForm(`Rename ${x.name}. Other agents call it by this name; its folder keeps it. Leave it empty for its folder's name.`,
+      `<label>Name<input name="nickname" type="text" value="${esc(cur)}" placeholder="${esc(x.name)}" maxlength="40"></label>`,{ok:'Rename'});
+    if(!v||v.nickname===cur)return;r=await post(`/api/sessions/${encodeURIComponent(x.id)}/config`,{nickname:v.nickname});
+    if(!r.error){cfg.sessions=r.sessions;toast(`Renamed to ${v.nickname||"its folder's name"}.`)}}
+  if(r?.error)tell(r.error);lastPanel='';refresh(true)});
+// A space header's actions: pick its lead, add a space inside it, choose where it sits. Remove lead and Delete use
+// the shared data-clearlead and data-delspace buttons.
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-sact]');if(!b)return;const n=b.dataset.space;let r;
+  if(b.dataset.sact==='lead'){const live=(spaceGroups[n]||[]).filter(x=>!x.remote&&!x.offline).sort((a,c)=>a.name.localeCompare(c.name)),cur=leadOf[n];
+    const v=await askForm(`Who leads ${n}? Work sent to the space goes to its lead. The old lead and the new one are told.`,
+      `<label>Lead<select name="id">${live.map(x=>`<option value="${esc(x.id)}"${x.leads?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`,{ok:'Make lead'});
+    const x=v&&live.find(y=>y.id===v.id);if(!x||x.leads&&cur?.how==='set')return;
+    r=await post(`/api/spaces/${encodeURIComponent(n)}/lead`,{cwd:x.cwd,id:x.id});if(!r.error)toast(`${x.name} leads ${n}.`)}
+  if(b.dataset.sact==='sub'){
+    const v=await askForm(`Add a space inside ${n}. Its lead will speak for it in ${n}. Put agents in it with Move on their rows.`,
+      `<label>Name<input name="name" type="text" required maxlength="40" placeholder="design" autocomplete="off"><span class="hint">Lowercase letters, digits, dots, dashes.</span></label>`,{ok:'Add subspace'});
+    if(!v||!v.name)return;r=await post(`/api/spaces/${encodeURIComponent(v.name)}/parent`,{parent:n});
+    if(!r.error){(cfg.space_parents??={})[r.space]=n;toast(`${r.space} is inside ${n}.`)}}
+  if(b.dataset.sact==='parent'){const up=spaceUp(n);
+    const v=await askForm(`Where does ${n} sit? Its lead then speaks for it in the space you pick.`,
+      `<label>Inside<select name="parent"><option value="">top level</option>${allSpaces.filter(o=>o!==n).map(o=>`<option${o===up?' selected':''}>${esc(o)}</option>`).join('')}</select></label>`,{ok:'Move'});
+    if(!v||v.parent===up)return;r=await post(`/api/spaces/${encodeURIComponent(n)}/parent`,{parent:v.parent});
+    if(!r.error){(cfg.space_parents??={})[n]=v.parent;toast(v.parent?`${n} is inside ${v.parent}.`:`${n} is at the top level.`)}}
+  if(r?.error)tell(r.error);lastView='';refresh(true)});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#inboxlist [data-itext]')){e.preventDefault();e.target.closest('[data-iid]').querySelector('[data-iact]').click()}});
 // Feedback: newest first; accepting one opens a task for peerlink's maintainer.
 let allFeedback=[];
