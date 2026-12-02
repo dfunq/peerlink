@@ -5,279 +5,359 @@ UI_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Peerlink</title><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23c96442'/><path d='M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5' fill='none' stroke='%23fff' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <style>
-/* Hallmark · checked: 2026-12-01 · genre: modern-minimal (inferred) · shape: app screen · redesign: restyle
- * waive 56: the two sticky navs are one element, the second rule only under 720px
- * kept: the coral brand, the shell, every id and handler · built: the project · v2.0.0 */
-:root{color-scheme:light dark;--bg:#f7f6f3;--side:#efede8;--fg:#1f1e1c;--mut:#67645e;--line:#e2dfd8;--card:#fff;--acc:#b04f2e;--acc-soft:rgba(176,79,46,.10);--ok:#2f7d4f;--warn:#a86a12;--bad:#b8372a;--well:rgba(127,127,127,.06);--on-acc:#fff;--shadow:var(--shadow);--shadow-hi:var(--shadow-hi);--scrim:var(--scrim);--mask:#000;--knob:#fff;--discord:#5865F2;--telegram:#26A5E4;--slack:#4A154B;--teams:#4B53BC;--agentsch:#0F766E;--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--r:8px;--dur:.12s}
-@media (prefers-color-scheme:dark){:root{--bg:#191816;--side:#141311;--fg:#ecebe8;--mut:#a29e96;--line:#302e2a;--card:#22211e;--acc:#e3825f;--acc-soft:rgba(227,130,95,.12);--ok:#5cb57f;--warn:#e0b04a;--bad:#e5675a;--well:rgba(255,255,255,.03);--on-acc:#1a1310}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--font);-webkit-font-smoothing:antialiased}html,body{overflow-x:clip}
-.app{display:flex;min-height:100vh}
-nav{flex:0 0 210px;background:var(--side);border-right:1px solid var(--line);padding:18px 10px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:2px}
-nav .brand{font-weight:700;font-size:16px;padding:0 10px 4px;display:flex;align-items:center;gap:8px}nav .brand .mark{width:20px;height:20px;flex:none}nav .host{font-size:11px;color:var(--mut);padding:0 10px 14px}
-nav a{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-radius:6px;color:var(--fg);text-decoration:none}
-nav a:hover{background:var(--line)}nav a.on{background:var(--acc-soft);color:var(--fg);font-weight:600;box-shadow:inset 2px 0 0 var(--acc)}
-nav .count{font-size:11px;color:var(--mut);font-weight:400}nav .grp{font-size:12px;font-weight:600;color:var(--mut);padding:14px 10px 4px}
-main{flex:1;min-width:0;max-width:1120px;margin:0 auto;padding:28px 32px 72px}
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: brand, Ink material (dealt 3/3, seed local-dashboard-where-one-2983·d87f924f·2026-12-02·r0) · redesign: full
+ * paper: #282c34 dark (an Atom One Dark mid-gray: panels #21252b/#2c313a, text #abb2bf, accent #61afef blue), oklch(99% 0.002 100) light · accent: blue in dark, oklch(50% .15 38) coral in light · display: system sans · body: system sans
+ * nav: kept, the sidebar · signature: the agent roster as one table, a status column and a row per agent under its space's header · states: live, working, stuck, offline, empty, offline daemon, signed out
+ * axes: hueless/system-sans/coral · posture: restrained · contrast: pass · built: the project · scope: app · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H3 E4 S4 R4 V3 · weakest: hierarchy, the page heads stay small because the tool, not the title, is the content */
+/* Hallmark · waive 22 · light neutrals have chroma 0; dark ones are Atom One Dark's blue-gray, asked for by the user, so the accent and the state colours carry the hue */
+/* Hallmark · waive 72 · the crowded div.small is a script-rendered hint line · its padding belongs to the parent the script builds, outside this redesign's reach */
+/* Hallmark · kept: the coral brand mark, the shell, every id, class, handler and string · faces: the system stack, no web font, since the daemon serves offline · copy: verbatim */
+:root{color-scheme:light dark;
+--bg:oklch(99% .002 100);--side:oklch(96.5% .003 100);--card:oklch(100% 0 0);--well:oklch(97% .003 100);--hover:oklch(94.5% .004 100);
+--line:oklch(84% .004 100);--line-2:oklch(90% .003 100);--rule:oklch(16% 0 0);
+--fg:oklch(16% 0 0);--fg-hi:oklch(16% 0 0);--fg-2:oklch(27% 0 0);--mut:oklch(40% 0 0);
+--acc:oklch(50% .15 38);--acc-soft:oklch(50% .15 38 / .09);--on-acc:oklch(99.5% 0 0);
+--ok:oklch(46% .09 188);--ok-soft:oklch(46% .09 188 / .12);--warn:oklch(45% .1 62);--warn-soft:oklch(80% .12 80 / .28);--bad:oklch(48% .17 27);--bad-soft:oklch(52% .17 27 / .1);
+--shadow:oklch(20% 0 0 / .1);--shadow-hi:oklch(20% 0 0 / .18);--scrim:oklch(20% 0 0 / .35);--mask:oklch(0% 0 0);--knob:oklch(100% 0 0);--ink-on:oklch(100% 0 0);
+--discord:oklch(58% .2 275);--telegram:oklch(68% .13 235);--slack:oklch(32% .11 330);--teams:oklch(48% .14 277);--agentsch:oklch(50% .09 180);
+--font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+--t-xs:12px;--t-sm:13px;--t-md:14px;--t-lg:16px;--t-xl:20px;
+--field:oklch(55% 0 0);--r:8px;--r-sm:6px;--r-lg:10px;--ctl:32px;--dur:.12s}
+@media (prefers-color-scheme:dark){:root{
+--bg:#282c34;--side:#21252b;--card:#2c313a;--well:#252931;--hover:#323842;
+--line:#3e4451;--line-2:#353b45;--rule:#5c6370;
+--fg:#abb2bf;--fg-hi:#d7dae0;--fg-2:#abb2bf;--mut:#9da5b4;
+--acc:#61afef;--acc-soft:rgb(97 175 239 / .14);--on-acc:#1e2127;
+--ok:#98c379;--ok-soft:rgb(152 195 121 / .14);--warn:#e5c07b;--warn-soft:rgb(229 192 123 / .12);--bad:#e87983;--bad-soft:rgb(232 121 131 / .14);
+--shadow:rgb(0 0 0 / .3);--shadow-hi:rgb(0 0 0 / .45);--scrim:rgb(20 22 27 / .6);--knob:#d7dae0;--field:#7f8796}}
+*{box-sizing:border-box}html,body{overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--t-md)/1.5 var(--font);-webkit-font-smoothing:antialiased;caret-color:var(--acc)}
+::selection{background:var(--acc-soft);color:var(--fg)}
+.app{display:flex;min-height:100vh}@media (min-width:721px){.app{background:linear-gradient(to right,var(--side) 216px,var(--bg) 216px)}}
+
+/* The shell: a quiet sidebar, the current page marked in the brand coral. */
+nav{flex:0 0 216px;background:var(--side);border-right:1px solid var(--line-2);padding:16px 8px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+nav .brand{font-weight:600;font-size:var(--t-lg);padding:0 12px 4px;display:flex;align-items:center;gap:8px;letter-spacing:-.01em}nav .brand .mark{width:20px;height:20px;flex:none}
+nav .host{font-size:var(--t-xs);color:var(--mut);padding:16px 12px 0;margin-top:auto;font-variant-numeric:tabular-nums}
+nav a{display:flex;justify-content:space-between;align-items:center;min-height:var(--ctl);padding:4px 12px;border-radius:var(--r-sm);color:var(--fg-2);text-decoration:none}
+nav a:hover{background:var(--hover);color:var(--fg)}nav a.on{background:var(--acc-soft);color:var(--fg);font-weight:600;box-shadow:inset 2px 0 0 var(--acc)}
+#navlinks{display:flex;flex-direction:column;gap:2px;flex:1}#navtoggle{display:none}
+nav .count{font-size:var(--t-xs);color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}nav .grp{font-size:var(--t-xs);font-weight:400;color:var(--mut);padding:20px 12px 4px}
+main{flex:1;min-width:0;max-width:1200px;margin:0 auto;padding:32px 40px 80px}
 body.wide main{max-width:none}
+
+/* The roster, as a table: column heads, a header row per space, one row per agent. */
 #peers.charts{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}#peers.charts>.chart{margin:0;max-width:100%}
-.ltree{display:flex;flex-direction:column;gap:14px}
-.lspace-h{display:flex;gap:8px;align-items:baseline;font-size:12px;font-weight:600;color:var(--mut);margin-bottom:6px}.lspace-h .small{text-transform:none;letter-spacing:0;font-weight:400}
-.lsub{margin-left:14px;border-left:2px solid var(--line);padding-left:12px;display:flex;flex-direction:column;gap:6px;margin-top:6px}.lsub.led{border-left-color:var(--acc)}
-.lsub>.lspace,.lflat>.lspace{margin-top:8px}.lflat{display:flex;flex-direction:column;gap:6px}
-.lrow{display:grid;grid-template-columns:minmax(150px,230px) minmax(0,1fr) auto;gap:4px 16px;align-items:center;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
-.lrow:hover{border-color:var(--mut)}.lrow.is-lead{border-color:var(--acc)}.lrow.sel{box-shadow:0 0 0 2px var(--acc)}.lrow.off{opacity:.5;cursor:default;border-style:dashed}
-.lrow .ln{font-weight:600;display:flex;align-items:center;gap:6px;min-width:0}.lrow .ln>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lrow .lid{display:flex;flex-direction:column;gap:1px;min-width:0}.lrow .lwhere{font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:14px}
-.lrow .lw{font-size:13px;color:var(--fg);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lrow .lw.old{color:var(--mut)}
-.lrow .lbusy{color:var(--warn)}.pill.acc{color:var(--acc);border-color:var(--acc)}
-.panel .phead{display:flex;align-items:center;gap:10px;min-width:0}.panel .phead .plogo{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center}
-.panel .phead .ptitle{display:flex;flex-direction:column;min-width:0}.panel .phead .psub{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:5px;flex-wrap:wrap}.panel .phead .psub .dot{margin:0}
-.panel .pwhere{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--mut);min-width:0}.panel .pwhere .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.panel .pnow{margin-top:10px;background:var(--well);border:1px solid var(--line);border-radius:8px;padding:8px 10px;line-height:1.45}.panel .pnow .k{margin-bottom:2px}
-.panel .ptiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.panel .ptiles>div{border:1px solid var(--line);border-radius:8px;padding:6px 10px;display:flex;flex-direction:column;gap:3px}
-.panel .ptiles b{font-size:16px}.panel .ptiles .cmeter{width:100%}
-.cmeter{display:inline-block;width:34px;height:5px;border-radius:3px;background:var(--line);overflow:hidden;vertical-align:middle}.cmeter i{display:block;height:100%;background:var(--ok)}.cmeter.mid i{background:var(--warn)}.cmeter.hi i{background:var(--bad)}
-.lrow .lr{display:flex;gap:10px;align-items:center;white-space:nowrap;font-size:12px;justify-content:flex-end}
-.lrow .badge{font-size:10px;font-weight:600;color:var(--acc);border:1px solid var(--acc);border-radius:4px;padding:0 4px}.lrow .badge.only{border-style:dashed}
-@media (max-width:720px){.lrow{grid-template-columns:1fr auto}.lrow .lw{grid-column:1/-1;grid-row:2;white-space:normal}}
+.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,3fr) 80px 48px 120px}
+.lhead{display:grid;grid-template-columns:var(--lcols);gap:0 16px;padding:0 12px 8px;font-size:var(--t-xs);color:var(--mut);border-bottom:1px solid var(--rule)}
+.lspace-h{display:flex;gap:8px;align-items:baseline;font-size:var(--t-sm);font-weight:600;color:var(--fg);padding:20px 12px 8px calc(12px + var(--d,0) * 20px);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cnt{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.lspace-h .small{font-weight:400;color:var(--mut)}
+.lsub,.lflat{display:block;margin:0;border:0;padding:0}.lsub>.lspace,.lflat>.lspace{margin:0}
+.lrow{display:grid;grid-template-columns:var(--lcols);gap:0 16px;align-items:start;width:100%;min-height:40px;background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.lrow:hover{background:var(--hover)}.lrow.sel{background:var(--acc-soft);box-shadow:inset 2px 0 0 var(--acc)}.lrow.off{color:var(--mut);cursor:default}.lrow.off:hover{background:transparent}
+.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px);display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:4px;align-items:center}.lrow .ln{font-weight:600;min-width:0;overflow-wrap:anywhere}/* Two lines a row: the name over its chips; what it's doing over its folder, the folder in line with the chips. */.lrow .lid{grid-column:1;grid-row:1/span 2}.lrow .lst{grid-column:2;grid-row:1}.lrow .lw{grid-column:3;grid-row:1}.lrow .lctx{grid-column:4;grid-row:1}.lrow .ltasks{grid-column:5;grid-row:1}.lrow .lacts{grid-column:6;grid-row:1}.lrow .lwhere{grid-column:3;grid-row:2;line-height:18px;margin-top:4px}.lrow .lst,.lrow .lctx,.lrow .ltasks{min-height:28px}.lrow .ltasks{display:flex;align-items:center}.lrow .lw{line-height:28px}.lrow .ln{line-height:28px}.lrow .lstar{height:28px}.lrow .lbadges{grid-column:2;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.lrow .lbadges:empty{display:none}.lstar{width:24px;height:24px;display:grid;place-items:center;color:var(--mut)}.lstar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.lstar.on{color:var(--acc)}.lstar.on svg{fill:currentColor}.lstar.only svg{fill-opacity:.45}button.ghost.lstar{min-height:24px;padding:0;border-color:transparent;background:transparent}button.lstar svg{stroke-dasharray:1.6 2.2}button.ghost.lstar:hover:not(:disabled){color:var(--acc);border-color:var(--line);background:var(--card)}button.lstar:hover svg{stroke-dasharray:none}
+.lrow .lst{display:flex;align-items:center;gap:4px;min-width:0;font-size:var(--t-sm);color:var(--fg-2);white-space:nowrap;font-variant-numeric:tabular-nums}.lrow .lidle{color:var(--mut)}
+.lrow .lw{font-size:var(--t-sm);color:var(--fg-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lrow .lw.old{color:var(--mut)}
+.lrow .lctx{display:flex;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--mut);font-variant-numeric:tabular-nums}.lrow .ltasks{font-size:var(--t-xs)}
+.lrow .lwhere{display:flex;align-items:center;gap:8px;min-width:0;font-size:var(--t-xs);color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lspace-h{flex-wrap:wrap;justify-content:space-between;align-items:center;margin-top:16px;padding-top:8px!important;padding-bottom:8px!important;background:var(--side);border-top:1px solid var(--line);border-bottom:1px solid var(--line)!important;border-radius:var(--r-sm) var(--r-sm) 0 0}.lspace-h>span:first-child{display:flex;gap:8px;align-items:center;font-size:var(--t-md)}.lspace-h .sic{width:16px;height:16px;flex:none;color:var(--acc);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.lspace-h .kind{font-size:var(--t-xs);font-weight:400;color:var(--mut);text-transform:lowercase}
+.sacts{display:flex;gap:4px;flex-wrap:wrap;font-weight:400}.sacts button.small,.unit-h .sacts button.small{min-height:24px;padding:0 8px;font-size:var(--t-xs)}
+.unit-h{display:flex;flex-direction:column;align-items:center;gap:8px;white-space:normal}.unit-h .sacts{justify-content:center}
+.lgroup-h{font-size:var(--t-xs);color:var(--mut);padding:28px 12px 0}
+.lacts{display:grid;grid-template-columns:repeat(4,28px);gap:2px;justify-content:end}
+button.ract{min-height:28px;width:28px;padding:0;display:grid;place-items:center;border-color:transparent;background:transparent;color:var(--mut)}
+.kebab{display:none;position:relative}.kebab>summary{list-style:none;width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:var(--r-sm);color:var(--mut);cursor:pointer}.kebab>summary::-webkit-details-marker{display:none}
+.kebab>summary svg{width:16px;height:16px;fill:currentColor}.kebab>summary:hover,.kebab[open]>summary{color:var(--fg-hi);border-color:var(--line);background:var(--card)}
+.kmenu{position:absolute;right:0;top:32px;z-index:20;min-width:176px;display:flex;flex-direction:column;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+button.ghost.kitem{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 8px;border-color:transparent;background:transparent;text-align:left;font-size:var(--t-sm)}button.kitem svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mut)}
+button.ghost.kitem:hover:not(:disabled){background:var(--hover)}button.kitem.danger{color:var(--bad)}button.kitem.danger svg{color:var(--bad)}
+@media (max-width:720px){.lacts>button,.lacts>span,.sacts>button{display:none}.kebab{display:block}.lrow .lacts{display:flex}}
+button.ract svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button.ract:hover:not(:disabled){color:var(--fg-hi);border-color:var(--line);background:var(--card)}button.ract.danger:hover:not(:disabled){color:var(--bad);border-color:var(--bad)}
+.lrow .lbusy{color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:0 8px;font-variant-numeric:tabular-nums}.pill.acc{color:var(--acc);border-color:var(--acc)}
+
+/* The agent drawer. */
+.panel .phead{display:flex;align-items:center;gap:12px;min-width:0}.panel .phead .plogo{flex:none;width:36px;height:36px;border-radius:var(--r-lg);display:grid;place-items:center}
+.panel .phead .ptitle{display:flex;flex-direction:column;min-width:0}.panel .phead .psub{font-size:var(--t-xs);color:var(--mut);display:flex;align-items:center;gap:4px;flex-wrap:wrap}.panel .phead .psub .dot{margin:0}
+.panel .pwhere{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:var(--t-xs);color:var(--mut);min-width:0}.panel .pwhere .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.panel .pnow{margin-top:12px;background:var(--well);border:1px solid var(--line-2);border-radius:var(--r);padding:8px 12px;line-height:1.45}.panel .pnow .k{margin-bottom:2px}
+.panel .ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.panel .ptiles>div{border:1px solid var(--line-2);border-radius:var(--r);padding:8px 12px;display:flex;flex-direction:column;gap:4px}
+.panel .ptiles b{font-size:var(--t-lg);font-variant-numeric:tabular-nums}.panel .ptiles .cmeter{width:100%}
+.cmeter{display:inline-block;width:32px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;vertical-align:middle}.cmeter i{display:block;height:100%;background:var(--ok)}.cmeter.mid i{background:var(--warn)}.cmeter.hi i{background:var(--bad)}
+
+.lrow .badge{font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border:1px solid transparent;border-radius:999px;padding:0 8px}.lrow .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
+/* Phone rows: the name, its status and the actions menu on one line, the menu top right; then one quiet line with
+   the chips, the folder, context and open tasks. No indent on a phone: a nested space's header says which space it sits inside. */
+@media (max-width:720px){.lhead{display:none}.lrow{grid-template-columns:24px auto minmax(0,1fr) auto auto;grid-template-areas:'star name name st acts' '. chips where ctx tasks';gap:2px 0;align-items:center;padding:8px 8px 8px 12px}.lrow .lid{display:contents}.lrow .lstar{grid-area:star}.lrow .ln{grid-area:name;margin-left:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}.lrow .lbadges{grid-area:chips;margin:0 8px 0 4px;flex-wrap:nowrap}.lrow .lbadges:empty{display:none}.lrow .lst{grid-area:st;margin-left:8px;justify-self:end;min-height:28px}.lrow .lacts{grid-area:acts;margin-left:4px;justify-content:end}.lrow .lwhere{grid-area:where;display:block;margin:0;padding-left:0;line-height:20px}.lrow:has(.lbadges:empty) .lwhere{margin-left:4px}.lrow .lctx{grid-area:ctx;margin-left:8px;justify-self:end;min-height:20px}.lrow .ltasks{grid-area:tasks;margin-left:4px;justify-self:center;min-height:20px}.lrow .lw{display:none}}
 section{display:none}section.on{display:block}
-h1{font-size:22px;font-weight:650;letter-spacing:-.01em;margin:0 0 4px}.lead{color:var(--mut);margin:0 0 18px}
-h2{font-size:13px;font-weight:600;color:var(--mut);margin:22px 0 10px}
-.sub{margin-left:12px;padding-left:16px;border-left:2px solid var(--line)}.sub h2::before{content:"↳ ";color:var(--acc)}
+
+/* Page heads: small, because the tool is the content. */
+h1{color:var(--fg-hi);font-size:var(--t-xl);font-weight:600;letter-spacing:-.015em;line-height:1.2;margin:0 0 4px;overflow-wrap:break-word;min-width:0}.lead{color:var(--mut);margin:0 0 20px;max-width:80ch}
+h2{font-size:var(--t-sm);font-weight:600;color:var(--fg-2);margin:24px 0 8px}
+.sub{margin-left:12px;padding-left:16px;border-left:1px solid var(--line)}.sub h2::before{content:"↳ ";color:var(--acc)}
 .card.is-lead{border-color:var(--acc)}
+
+/* The chart view. */
 .chart{overflow-x:auto;padding:4px 0 12px;margin-bottom:8px}
-.chart+.chart{margin-top:6px}.sgrid{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}.sgrid .chart+.chart{margin-top:0}
-.unit{display:inline-flex;flex-direction:column;align-items:center;border:1px dashed var(--line);border-radius:12px;padding:10px 12px 12px;min-width:0}
-.unit-h{font-size:11px;font-weight:600;color:var(--mut);margin-bottom:10px;white-space:nowrap}
+.chart+.chart{margin-top:8px}.sgrid{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}.sgrid .chart+.chart{margin-top:0}
+.unit{display:inline-flex;flex-direction:column;align-items:center;border:1px dashed var(--line);border-radius:var(--r-lg);padding:12px 12px 12px;min-width:0}
+.unit-h{font-size:var(--t-xs);font-weight:600;color:var(--mut);margin-bottom:12px;white-space:nowrap}
 .orow{display:flex;gap:12px;align-items:flex-start;justify-content:safe center}
 .ocol{display:flex;flex-direction:column;align-items:center}.orow.stack{flex-direction:column;gap:8px}
-.down{width:2px;height:14px;background:var(--acc);flex:none}
-.node{width:200px;height:136px;box-sizing:border-box;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;text-align:left;font:inherit;color:inherit;overflow:hidden}
+.down{width:1px;height:16px;background:var(--acc);flex:none}
+.node{width:200px;min-height:136px;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;cursor:pointer;text-align:left;font:inherit;color:inherit;overflow:hidden}
 .node .state{margin-top:auto!important}
 .node:hover{border-color:var(--mut)}.node.is-lead{border-color:var(--acc)}.node.sel{box-shadow:0 0 0 2px var(--acc)}
-.node .nm{font-weight:600;display:flex;align-items:center;gap:4px 6px;justify-content:space-between;flex-wrap:wrap}.node .nm>span:first-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.node .tag{font-size:11px;font-weight:500;color:var(--acc);white-space:nowrap}
-.node .badge{display:inline-block;font-size:10px;font-weight:600;color:var(--acc);border:1px solid var(--acc);border-radius:4px;padding:0 4px;white-space:nowrap}
-.node .nm .rt{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}.node .badge.only{border-style:dashed}
-.lrow .badge.guest,.node .badge.guest{color:var(--mut);border-color:var(--mut);font-weight:500}
-.node.off{opacity:.5;cursor:default;border-style:dashed}.node.off:hover{border-color:var(--acc)}
-.under{margin-left:14px;border-left:2px solid var(--acc);padding-left:12px;margin-top:8px}
-.node .dir{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-details.plat{margin:0 0 12px;max-width:860px;background:var(--card);border:1px solid var(--line);border-radius:12px}
-#schedlist details.plat,#inboxlist details.plat,#fblist details.plat{max-width:none;margin:0}#schedadd{max-width:none}.grpbody{display:flex;flex-direction:column;gap:8px;padding-top:12px!important}
-.plat.static .psum{display:flex;align-items:center;gap:12px;padding:12px 14px;font-size:14px}.plat .pact{flex:none;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-div.plat{margin:0 0 12px;max-width:860px;background:var(--card);border:1px solid var(--line);border-radius:12px}
-#cfg details.plat .pbody{padding-top:12px;display:flex;flex-direction:column;gap:10px}#cfg .savebar{max-width:860px}
+.node .nm{font-weight:600;display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}.node .nm .lstar{width:16px;height:16px;flex:none;margin-left:-2px}.node .nm .lstar svg{width:14px;height:14px}.node .nm>span:first-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.node .tag{font-size:var(--t-xs);font-weight:400;color:var(--acc);white-space:nowrap}
+.node .badge{display:inline-block;font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border:1px solid transparent;border-radius:999px;padding:0 8px;white-space:nowrap}
+.node .nm .rt{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex-basis:100%}.node .nm .rt:empty{display:none}.node .badge.only{background:transparent;border-color:var(--acc);border-style:dashed}
+.lrow .badge.guest,.node .badge.guest{color:var(--mut);background:transparent;border-color:var(--line)}
+.node.off{opacity:.55;cursor:default;border-style:dashed}.node.off:hover{border-color:var(--acc)}
+.under{margin-left:16px;border-left:1px solid var(--acc);padding-left:12px;margin-top:8px}
+.node .dir{font-family:var(--mono);font-size:var(--t-xs);color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Panels: settings groups, channels, schedules and conversations. Flat paper, a hairline edge, no resting shadow. */
+details.plat{margin:0 0 8px;max-width:880px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg)}
+#schedlist details.plat,#inboxlist details.plat,#fblist details.plat{max-width:none;margin:0}#schedadd{max-width:none}.grpbody{display:flex;flex-direction:column;gap:0;padding-top:0!important}.pbody.grpbody>*{background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:12px 0}.pbody.grpbody>:last-child{border-bottom:0;padding-bottom:0}
+.plat.static .psum{display:flex;align-items:center;gap:12px;padding:12px 16px;font-size:var(--t-md)}.plat .pact{flex:none;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+div.plat{margin:0 0 8px;max-width:880px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg)}
+#cfg details.plat .pbody{padding-top:12px;display:flex;flex-direction:column;gap:12px}#cfg .savebar{max-width:880px}
 @media (max-width:640px){.plat.static .psum{flex-wrap:wrap}.plat .pact{width:100%;justify-content:flex-start}}
-details.plat>summary{display:flex;align-items:center;gap:12px;padding:12px 14px;list-style:none;font-size:14px;color:var(--fg)}details.plat>summary::-webkit-details-marker{display:none}
-.plat .plogo{flex:none;width:34px;height:34px;border-radius:9px;display:grid;place-items:center}.plat .plogo svg{width:20px;height:20px}
-.plat .ptitle{display:flex;flex-direction:column;min-width:0;flex:1}.plat .psub{font-size:12px;color:var(--mut)}
-.cleanparts{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:13px}.cleanparts label{display:flex;align-items:center;gap:5px}
-#offagents{margin-top:16px}#offagents .mrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 2px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}.sbox [data-delspace]{margin-top:8px}
-details.plat .pstate{display:flex;align-items:center;gap:6px;font-size:13px;flex-wrap:wrap;justify-content:flex-end}details.plat .pstate .dstate{margin:0}
-details.plat .chev{flex:none;width:8px;height:8px;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
-details.plat[open] .chev{transform:rotate(45deg)}details.plat .pbody{padding:0 14px 14px;border-top:1px solid var(--line)}details.plat .pbody .steps .step{background:var(--bg)}
-.mlogo{flex:none;width:22px;height:22px;border-radius:6px;display:grid;place-items:center}.mlogo svg{width:14px;height:14px}
-details.conv{max-width:none;margin:0}details.conv .cnames{display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.conv .psub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-details.conv .pstate{flex-wrap:nowrap}.convbody{display:flex;flex-direction:column;gap:8px;padding-top:12px!important;max-height:70vh;overflow:auto}
-.cline{border-left:3px solid var(--acc);padding:4px 0 4px 10px}.cline.other{border-left-color:var(--line)}.cline .mh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px}
-.cline .mh .when{margin-left:auto;color:var(--mut);font-size:12px}.cline .mt{margin-top:4px;overflow-wrap:anywhere;max-height:7.4em;overflow:hidden;cursor:pointer;-webkit-mask-image:linear-gradient(var(--mask) 70%,transparent);mask-image:linear-gradient(var(--mask) 70%,transparent)}.cline.open .mt{max-height:none;cursor:auto;-webkit-mask-image:none;mask-image:none}
-.md{overflow-wrap:anywhere;line-height:1.45}.md p{margin:0 0 6px}.md>:last-child{margin-bottom:0}.md ul,.md ol{margin:0 0 6px;padding-left:20px}.md li{margin:1px 0}
-.md code{font-family:ui-monospace,Menlo,monospace;font-size:.88em;background:var(--well);border:1px solid var(--line);border-radius:4px;padding:0 4px}
-.md pre{margin:0 0 6px;background:var(--well);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;max-height:20em}.md pre code{border:0;padding:0;background:none}
-.md blockquote{margin:0 0 6px;padding-left:10px;border-left:3px solid var(--line);color:var(--mut)}.md .mdh{font-weight:600}.md a{color:var(--acc)}.cline .chip{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);color:var(--mut)}
-details.plat .pbody h2{font-size:14px;margin:16px 0 6px}.pill.warn{color:var(--warn);border-color:var(--warn)}
-.steps{list-style:none;padding:0;margin:8px 0 16px;display:flex;flex-direction:column;gap:12px;max-width:820px}
-.step{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-.step-n{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--mut)}
+details.plat>summary{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 16px;list-style:none;font-size:var(--t-md);color:var(--fg);border-radius:var(--r-lg)}details.plat>summary::-webkit-details-marker{display:none}
+details.plat>summary:hover{background:var(--hover)}details.plat[open]>summary{border-radius:var(--r-lg) var(--r-lg) 0 0}
+.plat .plogo{flex:none;width:32px;height:32px;border-radius:var(--r);display:grid;place-items:center}.plat .plogo svg{width:18px;height:18px}
+.plat .ptitle{display:flex;flex-direction:column;min-width:0;flex:1}.plat .psub{font-size:var(--t-xs);color:var(--mut)}
+.cleanparts{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:var(--t-sm)}.cleanparts label{display:flex;align-items:center;gap:4px}
+#offagents{margin-top:20px}#offagents .mrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 12px;border:0;border-bottom:1px solid var(--line-2);border-radius:0;background:none}.sbox [data-delspace]{margin-top:8px}
+details.plat .pstate{display:flex;align-items:center;gap:8px;font-size:var(--t-sm);flex-wrap:wrap;justify-content:flex-end}details.plat .pstate .dstate{margin:0}
+details.plat .chev{flex:none;width:8px;height:8px;border-right:1.5px solid var(--mut);border-bottom:1.5px solid var(--mut);transform:rotate(-45deg);transition:transform var(--dur);margin:0 4px}
+details.plat[open] .chev{transform:rotate(45deg)}details.plat .pbody{padding:0 16px 16px;border-top:1px solid var(--line-2)}details.plat .pbody .steps .step{background:var(--bg)}
+.mlogo{flex:none;width:24px;height:24px;border-radius:var(--r-sm);display:grid;place-items:center}.mlogo svg{width:14px;height:14px}
+
+/* Conversations, as a ruled list like the roster: the list opens on a rule, each thread is one row. */
+#msgs{gap:0;border-top:1px solid var(--rule)}
+#msgs details.conv{border:0;border-bottom:1px solid var(--line-2);border-radius:0;background:transparent}
+#msgs details.conv>summary{border-radius:0;min-height:60px;padding:8px 12px}#msgs details.conv[open]{background:var(--well)}#msgs details.conv[open]>summary{border-radius:0}
+#msgs details.conv .pbody{border-top:0;padding:0 12px 16px 48px}
+details.conv{max-width:none;margin:0}details.conv .cnames{display:flex;align-items:center;gap:8px;flex-wrap:wrap}details.conv .psub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--t-sm);color:var(--fg-2)}
+details.conv .pstate{flex-wrap:nowrap;font-variant-numeric:tabular-nums;color:var(--mut);font-size:var(--t-xs)}.convbody{display:flex;flex-direction:column;gap:8px;padding-top:12px!important;max-height:70vh;overflow:auto}
+.cline{border-left:2px solid var(--acc);padding:4px 0 4px 12px}.cline.other{border-left-color:var(--line)}.cline .mh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:var(--t-sm)}
+.cline .mh .when{margin-left:auto;color:var(--mut);font-size:var(--t-xs);font-variant-numeric:tabular-nums}.cline .mt{margin-top:4px;overflow-wrap:anywhere;max-height:7.4em;overflow:hidden;cursor:pointer;-webkit-mask-image:linear-gradient(var(--mask) 70%,transparent);mask-image:linear-gradient(var(--mask) 70%,transparent)}.cline.open .mt{max-height:none;cursor:auto;-webkit-mask-image:none;mask-image:none}
+.md{overflow-wrap:anywhere;line-height:1.5}.md p{margin:0 0 8px}.md>:last-child{margin-bottom:0}.md ul,.md ol{margin:0 0 8px;padding-left:20px}.md li{margin:2px 0}
+.md code{font-family:var(--mono);font-size:.88em;background:var(--well);border:1px solid var(--line-2);border-radius:4px;padding:0 4px}
+.md pre{margin:0 0 8px;background:var(--well);border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px 12px;overflow:auto;max-height:20em}.md pre code{border:0;padding:0;background:none}
+.md blockquote{margin:0 0 8px;padding-left:12px;border-left:2px solid var(--line);color:var(--mut)}.md .mdh{font-weight:600}.md a{color:var(--acc)}.cline .chip{font-size:var(--t-xs);border-radius:999px;padding:0 8px;border:1px solid var(--line);color:var(--mut)}
+details.plat .pbody h2{font-size:var(--t-md);margin:16px 0 8px}.pill.warn{color:var(--warn);border-color:var(--warn)}
+
+/* Set-up steps. */
+.steps{list-style:none;padding:0;margin:8px 0 16px;display:flex;flex-direction:column;gap:8px;max-width:820px}
+.step{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line-2);border-radius:var(--r-lg);padding:12px 16px}
+.step-n{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:var(--t-xs);color:var(--mut);font-variant-numeric:tabular-nums}
 .step.done .step-n{background:var(--ok);border-color:var(--ok);color:var(--on-acc)}.step-body{flex:1;min-width:0}.step-t{font-weight:600;margin-bottom:4px}
-.step .meta{color:var(--mut);font-size:13px;margin:4px 0 8px}.addline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.addline .grow{flex:1;min-width:200px}
-.dmap{width:100%;border-collapse:collapse;margin-top:6px}.dmap td,.dmap th{padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
-.kinds{display:flex;flex-direction:column;gap:2px}.kinds label{display:flex;gap:6px;align-items:center;white-space:nowrap;margin:0;line-height:1.35}.kinds input{margin:0}
-.dmap th{font-size:12px;color:var(--mut);font-weight:500}.dmap select{width:100%}.chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
-.chip{display:inline-flex;gap:4px;align-items:center;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 4px 1px 8px}
-.chip button{padding:0 5px;font-size:12px;line-height:1.4;background:transparent;color:var(--mut);border:0}
-.dstate{display:inline-flex;align-items:center;gap:6px;font-size:13px;margin-bottom:8px}.dstate .dot{margin:0}
+.step .meta{color:var(--mut);font-size:var(--t-sm);margin:4px 0 8px}.addline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.addline .grow{flex:1;min-width:200px}
+.dmap{width:100%;border-collapse:collapse;margin-top:8px}.dmap td,.dmap th{padding:8px;border-bottom:1px solid var(--line-2);vertical-align:top;text-align:left}
+.kinds{display:flex;flex-direction:column;gap:2px}.kinds label{display:flex;gap:8px;align-items:center;white-space:nowrap;margin:0;line-height:1.35}.kinds input{margin:0}
+.dmap th{font-size:var(--t-xs);color:var(--mut);font-weight:400;border-bottom-color:var(--rule)}.dmap select{width:100%}.chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.chip{display:inline-flex;gap:4px;align-items:center;font-size:var(--t-xs);border:1px solid var(--line);border-radius:999px;padding:0 4px 0 8px}
+.chip button{padding:0 4px;font-size:var(--t-xs);line-height:1.4;background:transparent;color:var(--mut);border:0;min-height:0}
+.dstate{display:inline-flex;align-items:center;gap:8px;font-size:var(--t-sm);margin-bottom:8px}.dstate .dot{margin:0}
 .mlist2{display:flex;flex-direction:column;gap:8px;margin-top:8px}
-.mrow{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--well)}
+.mrow{border:1px solid var(--line-2);border-radius:var(--r-lg);padding:12px;background:var(--well)}
 .mhead{display:flex;align-items:center;gap:8px;min-width:0}.mhead .mname{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mhead select{flex:1;min-width:0}
-.magents{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:8px}
-.mdeleg{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}.mdeleg .scopes{display:flex;flex-wrap:wrap;gap:4px 14px;margin-left:24px}.mdeleg .scopes label.check{margin:2px 0}
-.dgswitch{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0 12px;background:var(--well)}
-.magent{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:2px 4px 2px 10px;background:var(--card);font-size:13px}
-.magent .mn{width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tog{font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--mut);cursor:pointer}
+.magents{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:8px}
+.mdeleg{margin-top:12px;padding-top:8px;border-top:1px dashed var(--line)}.mdeleg .scopes{display:flex;flex-wrap:wrap;gap:4px 16px;margin-left:24px}.mdeleg .scopes label.check{margin:2px 0}
+.dgswitch{border:1px solid var(--line-2);border-radius:var(--r-lg);padding:8px 12px;margin:8px 0 12px;background:var(--well)}
+.magent{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:2px 4px 2px 12px;background:var(--card);font-size:var(--t-sm)}
+.magent .mn{width:168px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tog{font-size:var(--t-xs);padding:0 8px;min-height:20px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--mut);cursor:pointer}
 .tog[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
-.magent .x{border:0;background:transparent;color:var(--mut);padding:0 6px;font-size:13px;cursor:pointer}
-.magents select{width:auto;font-size:13px;padding:3px 8px}
-.linkbtn{border:0;background:transparent;color:var(--mut);font-size:12px;padding:2px 4px;cursor:pointer}.linkbtn:hover{color:var(--bad)}
-#channels a{color:var(--acc)}.dmap td:nth-child(2){min-width:190px}.dmap td:nth-child(1){min-width:150px}
-#channels label.check{display:flex;gap:8px;align-items:flex-start;margin:6px 0;max-width:820px;font-size:13px}#channels label.check input{margin-top:3px}
-.legend{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:13px;max-width:820px}
-.ctx{font-size:11px;color:var(--mut);font-weight:500}.ctx.hi{color:var(--warn)}
-.node .state{font-size:11px;color:var(--mut);margin-top:4px;display:flex;align-items:center;justify-content:space-between;gap:6px}.hot{color:var(--warn);font-weight:600}
-.node .sum{font-size:12px;color:var(--mut);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.sbox{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:min(240px,100%);min-width:150px;box-sizing:border-box;text-align:center;display:flex;flex-direction:column;min-height:150px}
+.magent .x{border:0;background:transparent;color:var(--mut);padding:0 8px;font-size:var(--t-sm);cursor:pointer;min-height:0}
+.magents select{width:auto;font-size:var(--t-sm);padding:2px 8px}
+.linkbtn{border:0;background:transparent;color:var(--mut);font-size:var(--t-xs);padding:2px 4px;cursor:pointer;min-height:0}.linkbtn:hover{color:var(--bad)}
+#channels a{color:var(--acc)}.dmap td:nth-child(2){min-width:192px}.dmap td:nth-child(1){min-width:152px}
+#channels label.check{display:flex;gap:8px;align-items:flex-start;margin:8px 0;max-width:820px;font-size:var(--t-sm)}#channels label.check input{margin-top:2px}
+.legend{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:var(--t-sm);max-width:820px}
+.ctx{font-size:var(--t-xs);color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.ctx.hi{color:var(--warn)}
+.node .state{font-size:var(--t-xs);color:var(--mut);margin-top:4px;display:flex;align-items:center;justify-content:space-between;gap:8px}.hot{color:var(--warn);font-weight:600}
+.node .sum{font-size:var(--t-xs);color:var(--mut);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sbox{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;width:min(240px,100%);min-width:152px;text-align:center;display:flex;flex-direction:column;min-height:152px}
 .sbox .small.mut{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.sbox .spick{margin-top:auto;padding-top:8px}
-.sbox.led{border-color:var(--acc)}.spick{display:flex;flex-direction:column;gap:4px;margin-top:8px;text-align:left}.spick label{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--mut)}.spick select{font-size:12px;padding:2px 4px;width:0;min-width:0;max-width:160px;flex:1 1 auto}.sbox .small{margin-top:2px}
+.sbox.led{border-color:var(--acc)}.spick{display:flex;flex-direction:column;gap:4px;margin-top:8px;text-align:left}.spick label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--mut)}.spick select{font-size:var(--t-xs);padding:2px 4px;min-height:24px;width:0;min-width:0;max-width:160px;flex:1 1 auto}.sbox .small{margin-top:2px}
 #detail:empty{display:none}
-#detail{position:fixed;top:0;right:0;bottom:0;width:380px;max-width:100%;overflow-y:auto;background:var(--bg);border-left:1px solid var(--line);box-shadow:-8px 0 24px var(--shadow);padding:16px;z-index:10}
+#detail{position:fixed;top:0;right:0;bottom:0;width:384px;max-width:100%;overflow-y:auto;background:var(--bg);border-left:1px solid var(--line);box-shadow:-12px 0 32px var(--shadow);padding:16px 20px;z-index:10}
 #detail .panel{border:0;padding:0;background:transparent}
-.panel .top{display:flex;justify-content:space-between;align-items:center;gap:8px}.panel .name{font-size:16px}
-.panel .x{padding:2px 8px;font-size:13px}.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:10px 0 4px;font-size:13px}
-.facts .k{color:var(--mut)}.threads{margin-top:8px;display:flex;flex-direction:column;gap:4px}.threads .k{color:var(--mut)}.panel form{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:12px}
-.panel label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500}.panel label .hint{font-weight:400;font-size:12px;color:var(--mut)}
+.panel .top{display:flex;justify-content:space-between;align-items:center;gap:8px}.panel .name{font-size:var(--t-lg)}
+.panel .x{padding:2px 8px;font-size:var(--t-sm)}.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0 4px;font-size:var(--t-sm)}
+.facts .k{color:var(--mut)}.threads{margin-top:8px;display:flex;flex-direction:column;gap:4px}.threads .k{color:var(--mut)}.panel form{margin-top:12px;border-top:1px solid var(--line-2);padding-top:12px;display:flex;flex-direction:column;gap:12px}
+.panel label{display:flex;flex-direction:column;gap:4px;font-size:var(--t-sm);font-weight:400}.panel label .hint{font-weight:400;font-size:var(--t-xs);color:var(--mut)}
 .panel label.check{flex-direction:row;align-items:center;gap:8px}.ok{color:var(--ok)}
-#stalebar .mono{white-space:nowrap}#stalebar{background:var(--card);border:1px solid var(--warn);border-radius:10px;padding:8px 14px;margin-bottom:14px;align-items:flex-start;gap:10px;max-width:1050px}
-#stalebar details{flex:1;margin:0}#stalebar summary{font-size:13px;color:var(--fg)}#stalebar details .small{margin-top:6px}
-#limitbar{background:var(--card);border:1px solid var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:14px}
-#offline{display:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:14px;color:var(--mut)}
-#signedout{display:none;background:var(--card);border:1px solid var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:14px}
-.msgbar{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}.msgbar select{width:auto}
+
+/* Banners: what the page can't do right now. A tinted ground, never an outline that shouts. */
+#stalebar .mono{white-space:nowrap}#stalebar{background:var(--warn-soft);border:1px solid var(--warn-soft);border-radius:var(--r);padding:8px 16px;margin-bottom:20px;align-items:flex-start;gap:12px}
+#stalebar details{flex:1;margin:0}#stalebar summary{font-size:var(--t-sm);color:var(--fg)}#stalebar details .small{margin-top:8px}
+#limitbar{background:var(--warn-soft);border:1px solid var(--warn-soft);border-radius:var(--r);padding:12px 16px;margin-bottom:20px}
+#offline{display:none;background:var(--well);border:1px solid var(--line);border-radius:var(--r);padding:12px 16px;margin-bottom:20px;color:var(--mut)}
+#signedout{display:none;background:var(--warn-soft);border:1px solid var(--warn-soft);border-radius:var(--r);padding:12px 16px;margin-bottom:20px}
+.msgbar{display:flex;gap:8px 12px;align-items:center;margin-bottom:16px;flex-wrap:wrap}.msgbar select{width:auto}
 .mlist{display:flex;flex-direction:column;gap:8px}
-.task{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
-.task .mh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px}.task .mh .when{margin-left:auto;color:var(--mut);font-size:12px}
-.task .note{margin-top:6px;overflow-wrap:anywhere;font-size:13px}.tblocked{margin-top:6px;font-size:13px;color:var(--warn);overflow-wrap:anywhere}
-.tlog{margin-top:6px;font-size:12px}.tlog summary{cursor:pointer;color:var(--mut)}.tlog .te{margin-top:6px;padding-left:8px;border-left:2px solid var(--line);overflow-wrap:anywhere}.tlog .te.decision{border-left-color:var(--ok)}.tlog .te.blocked{border-left-color:var(--warn)}.tlog .te .k{color:var(--mut)}
-.rule{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card,transparent)}.rule.off{opacity:.6}.rule input[type=text]{flex:1;min-width:220px}.rule select{width:150px}.task .tact{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.task .tact select{width:auto}
-.task.sub{margin-left:24px}button.danger{color:var(--bad);border-color:var(--bad)}nav .count.hot:not(:empty){background:var(--acc);color:var(--on-acc);border-radius:999px;padding:1px 7px;font-weight:600}.ititle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.task .ftext{margin-top:6px;overflow-wrap:anywhere;font-size:13px;max-height:16em;overflow:auto}
-.task .tact input{flex:1;min-width:160px}.tchip.new,.tchip.bug{color:var(--warn);border-color:var(--warn)}.tchip.accepted,.tchip.idea{color:var(--acc);border-color:var(--acc)}.tchip{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);color:var(--mut)}
-.fl[hidden]{display:none}.seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;margin-left:-1px}.seg button.on{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}
-.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:start;margin-bottom:14px}
-.lane-h{font-size:13px;font-weight:600;color:var(--mut);margin:6px 0}
-.col{background:var(--well);border:1px solid var(--line);border-radius:10px;padding:8px;min-height:80px;display:flex;flex-direction:column;gap:8px}
-.col-h{font-size:12px;font-weight:600;color:var(--mut);display:flex;justify-content:space-between}
+
+/* Tasks, approvals, feedback, rules. */
+.task{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px}
+.task .mh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:var(--t-sm)}.task .mh .when{margin-left:auto;color:var(--mut);font-size:var(--t-xs);font-variant-numeric:tabular-nums}
+.task .note{margin-top:8px;overflow-wrap:anywhere;font-size:var(--t-sm)}.tblocked{margin-top:8px;font-size:var(--t-sm);color:var(--warn);overflow-wrap:anywhere}
+.tlog{margin-top:8px;font-size:var(--t-xs)}.tlog summary{cursor:pointer;color:var(--mut)}.tlog .te{margin-top:8px;padding-left:8px;border-left:2px solid var(--line);overflow-wrap:anywhere}.tlog .te.decision{border-left-color:var(--ok)}.tlog .te.blocked{border-left-color:var(--warn)}.tlog .te .k{color:var(--mut)}
+.rule{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;background:var(--card)}.rule.off{opacity:.6}.rule input[type=text]{flex:1;min-width:220px}.rule select{width:152px}.task .tact{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.task .tact select{width:auto}
+.task.sub{margin-left:24px}button.danger{color:var(--bad);border-color:var(--bad)}nav .count.hot:not(:empty){background:var(--acc);color:var(--on-acc);border-radius:999px;padding:0 8px;font-weight:600}.ititle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.task .ftext{margin-top:8px;overflow-wrap:anywhere;font-size:var(--t-sm);max-height:16em;overflow:auto}
+.task .tact input{flex:1;min-width:160px}.tchip.new,.tchip.bug{color:var(--warn);border-color:var(--warn)}.tchip.accepted,.tchip.idea{color:var(--acc);border-color:var(--acc)}.tchip{font-size:var(--t-xs);border-radius:999px;padding:0 8px;border:1px solid var(--line);color:var(--mut)}
+.fl[hidden]{display:none}.seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:var(--r-sm) 0 0 var(--r-sm)}.seg button:last-child{border-radius:0 var(--r-sm) var(--r-sm) 0;margin-left:-1px}.seg button.on,.seg button.on:hover:not(:disabled){background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:12px;align-items:start;margin-bottom:16px}
+.lane-h{font-size:var(--t-sm);font-weight:600;color:var(--mut);margin:8px 0}
+.col{background:var(--well);border:1px solid var(--line-2);border-radius:var(--r-lg);padding:8px;min-height:80px;display:flex;flex-direction:column;gap:8px}
+.col-h{font-size:var(--t-xs);font-weight:600;color:var(--mut);display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
 .col.can{border-color:var(--acc);border-style:dashed}.col.over,.tdrop .agent.over{background:var(--acc-soft);border-color:var(--acc)}
-.col.shut{min-width:120px;max-width:130px}.col.shut .tcard{display:none}.col.shut.open{max-width:none;min-width:200px}.col.shut.open .tcard{display:block}
-.col-h button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
-.tcard{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;cursor:grab}
-.tcard.dragging{opacity:.4}.tcard .tt{font-weight:600;overflow-wrap:anywhere}.tcard .meta{font-size:12px;color:var(--mut);margin-top:3px}.tcard .meta.by{display:flex;gap:8px}.tcard .meta.by>span:first-child{min-width:0;overflow-wrap:anywhere}.tcard .meta.by .age{margin-left:auto;white-space:nowrap}.col .none{font-size:12px;color:var(--mut);padding:4px 2px}
-.tcard .bar{height:4px;border-radius:2px;background:var(--line);margin-top:6px;overflow:hidden}.tcard .bar i{display:block;height:100%;background:var(--ok)}
-.tcard .more{display:none;margin-top:6px}.tcard.open .more{display:block}.tcard .more .tact{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}.tcard .more select{width:auto;max-width:100%}
-.tdrop{display:none;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;font-size:12px;color:var(--mut)}.tdrop.on{display:flex}
-.tdrop .agent{border:1px dashed var(--line);border-radius:999px;padding:3px 10px;color:var(--fg,inherit)}
-@media (max-width:760px){.board{grid-template-columns:1fr}.col.shut{max-width:none}.col{min-height:0}}
+.col.shut{min-width:120px;max-width:132px}.col.shut .tcard{display:none}.col.shut.open{max-width:none;min-width:200px}.col.shut.open .tcard{display:block}
+.col-h button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;min-height:0}
+.tcard{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;font-size:var(--t-sm);cursor:grab}
+.tcard.dragging{opacity:.4}.tcard .tt{font-weight:600;overflow-wrap:anywhere}.tcard .meta{font-size:var(--t-xs);color:var(--mut);margin-top:4px}.tcard .meta.by{display:flex;gap:8px}.tcard .meta.by>span:first-child{min-width:0;overflow-wrap:anywhere}.tcard .meta.by .age{margin-left:auto;white-space:nowrap}.col .none{font-size:var(--t-xs);color:var(--mut);padding:4px 2px}
+.tcard .bar{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.tcard .bar i{display:block;height:100%;background:var(--ok)}
+.tcard .more{display:none;margin-top:8px}.tcard.open .more{display:block}.tcard .more .tact{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}.tcard .more select{width:auto;max-width:100%}
+.tdrop{display:none;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px;font-size:var(--t-xs);color:var(--mut)}.tdrop.on{display:flex}
+.tdrop .agent{border:1px dashed var(--line);border-radius:999px;padding:4px 12px;color:var(--fg)}
+@media (max-width:760px){.board{grid-template-columns:minmax(0,1fr)}.col.shut{max-width:none}.col{min-height:0}}
 .tchip.open,.tchip.in_progress{color:var(--acc);border-color:var(--acc)}.tchip.done{color:var(--ok);border-color:var(--ok)}.tchip.failed{color:var(--bad);border-color:var(--bad)}
-.ptabs{display:flex;gap:4px;margin-top:12px;border-bottom:1px solid var(--line)}.ptabs button{background:transparent;color:var(--mut);border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 10px}
-.ptabs button.on{color:var(--fg);border-bottom-color:var(--acc)}.ptabs+form{border-top:0}.ptasks{margin-top:12px;display:flex;flex-direction:column;gap:8px}.ptasks .k{color:var(--mut)}
-.msg{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer}
-.msg .mh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px}.msg .mh .when{margin-left:auto;color:var(--mut);font-size:12px}
-.msg .mt{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.msg.open .mt{display:block}.msg .chip{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);color:var(--mut)}
-.chip.queued{border-color:var(--warn);color:var(--warn)}.chip.expired{border-color:var(--bad);color:var(--bad)}.chip.reply{color:var(--acc);border-color:var(--acc)}
-.msg.inthread{margin-left:22px;border-left:3px solid var(--acc)}
-@media (min-width:721px){body.drawer main{padding-right:404px;max-width:1504px}body.drawer.wide main{max-width:none}}
+.ptabs{display:flex;gap:4px;margin-top:12px;border-bottom:1px solid var(--line)}.ptabs button{background:transparent;color:var(--mut);border:0;border-bottom:2px solid transparent;border-radius:0;padding:4px 12px}
+.ptabs button.on{color:var(--fg);border-bottom-color:var(--acc)}.ptabs button:hover:not(:disabled){color:var(--fg);background:transparent}.ptabs+form{border-top:0}.ptasks{margin-top:12px;display:flex;flex-direction:column;gap:8px}.ptasks .k{color:var(--mut)}
+.msg{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px;cursor:pointer}
+.msg .mh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:var(--t-sm)}.msg .mh .when{margin-left:auto;color:var(--mut);font-size:var(--t-xs);font-variant-numeric:tabular-nums}
+.msg .mt{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.msg.open .mt{display:block}.msg .chip{font-size:var(--t-xs);border-radius:999px;padding:0 8px;border:1px solid var(--line);color:var(--mut)}
+.chip.queued{border-color:var(--warn);color:var(--warn)}.chip.expired{border-color:var(--bad);color:var(--bad)}.chip.reply{color:var(--acc);border-color:transparent;background:var(--acc-soft)}
+.msg.inthread{margin-left:24px;border-left:2px solid var(--acc)}
+@media (min-width:721px){body.drawer main{padding-right:424px;max-width:1544px}body.drawer.wide main{max-width:none}}
 @media (max-width:720px){#detail{width:100%;border-left:0}}
 .branch{display:flex;align-items:flex-start;justify-content:safe center}
 /* A tree wider than the page grows its column to fit, so the chart scrolls to both ends instead of cutting off the left. */
 /* A row of spaces takes the chart's width and its boxes narrow to fit, down to 150px each. Only a tree wider than
    that scrolls, and it overflows to the right, so its left end is never out of reach. */
-.branch{align-self:stretch}.branch>.ocol{width:252px;min-width:162px;flex:0 1 auto;box-sizing:border-box}
+.branch{align-self:stretch}.branch>.ocol{width:252px;min-width:160px;flex:0 1 auto}
 .branch>.ocol:has(>.branch){width:auto;min-width:auto}
-.branch>.ocol{position:relative;padding:14px 6px 0}
-.branch>.ocol::before{content:"";position:absolute;top:0;left:0;right:0;border-top:2px solid var(--acc)}
+.branch>.ocol{position:relative;padding:16px 8px 0}
+.branch>.ocol::before{content:"";position:absolute;top:0;left:0;right:0;border-top:1px solid var(--acc)}
 .branch>.ocol:first-child::before{left:50%}.branch>.ocol:last-child::before{right:50%}.branch>.ocol:only-child::before{display:none}
-.branch>.ocol::after{content:"";position:absolute;top:0;left:calc(50% - 1px);width:2px;height:14px;background:var(--acc)}
+.branch>.ocol::after{content:"";position:absolute;top:0;left:50%;width:1px;height:16px;background:var(--acc)}
 @media (max-width:720px){
  .chart{overflow:visible}.unit{display:flex;width:100%;align-items:stretch}.unit-h{text-align:left}
  .orow{flex-direction:column;align-items:stretch;gap:8px}.ocol{align-items:stretch}.node{width:auto}
- .ocol>.down{display:none}.ocol>.unit{margin:8px 0 0 14px;width:auto;border-left:2px solid var(--acc);border-style:none none none solid;border-radius:0;padding:4px 0 4px 12px}
- .branch{flex-direction:column;align-items:stretch;margin-left:14px;border-left:2px solid var(--acc);padding-left:12px}
+ .ocol>.down{display:none}.ocol>.unit{margin:8px 0 0 16px;width:auto;border-left:1px solid var(--acc);border-style:none none none solid;border-radius:0;padding:4px 0 4px 12px}
+ .branch{flex-direction:column;align-items:stretch;margin-left:16px;border-left:1px solid var(--acc);padding-left:12px}
  .branch>.ocol{width:auto;min-width:0}
  .branch>.ocol{padding:8px 0 0}.branch>.ocol::before,.branch>.ocol::after{display:none}.sbox{max-width:none;text-align:left}
 }
+
+/* Shared pieces and controls. */
 .mut{color:var(--mut)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-wrap:anywhere;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px;overflow-wrap:anywhere;min-width:0}
 .peer .top{display:flex;justify-content:space-between;gap:8px;align-items:center}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--ok)}.dot.busy{background:var(--warn)}
-.name{font-weight:600}.small{font-size:12px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
-.pill{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mut)}
-input:not([type=checkbox]):not([type=radio]),textarea{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
-select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
+.dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;margin-right:4px;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}.dot.busy{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+.name{font-weight:600}.small{font-size:var(--t-xs)}.mono{font-family:var(--mono);font-size:var(--t-xs);overflow-wrap:anywhere}
+.pill{display:inline-block;font-size:var(--t-xs);border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--mut);font-variant-numeric:tabular-nums}
+input:not([type=checkbox]):not([type=radio]),textarea{width:100%;min-height:var(--ctl);background:var(--card);color:var(--fg);border:1px solid var(--field);border-radius:var(--r-sm);padding:4px 8px;font:inherit}
+select{min-height:var(--ctl);background:var(--card);color:var(--fg);border:1px solid var(--field);border-radius:var(--r-sm);padding:4px 8px;font:inherit}
+input:not([type=checkbox]):not([type=radio]):hover,select:hover,textarea:hover{border-color:var(--fg-2)}
 input::placeholder,textarea::placeholder{color:var(--mut);opacity:.8}
-textarea{min-height:180px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
-label{display:block;margin:8px 0 4px;font-size:12px;color:var(--mut)}
+textarea{min-height:180px;font-family:var(--mono);font-size:var(--t-xs);line-height:1.5}
+label{display:block;margin:8px 0 4px;font-size:var(--t-xs);color:var(--mut)}
 .row{display:flex;gap:12px;flex-wrap:wrap}.row>div{flex:1 1 180px}
-button{background:var(--acc);color:var(--on-acc);border:0;border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer}
-button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
-dialog.ask{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);padding:18px 20px 16px;width:min(440px,calc(100% - 32px));box-shadow:0 12px 40px var(--shadow-hi)}dialog.ask::backdrop{background:var(--scrim)}
-dialog.ask p{margin:0 0 16px;line-height:1.5;overflow-wrap:anywhere}dialog.ask .acts{display:flex;justify-content:flex-end;gap:8px}dialog.ask button.bad{background:var(--bad)}
-button:hover:not(:disabled){filter:brightness(1.06)}button.ghost:hover:not(:disabled){border-color:var(--mut);filter:none}button:disabled{background:var(--line);color:var(--mut);border-color:var(--line);cursor:not-allowed}
+button{min-height:var(--ctl);background:var(--acc);color:var(--on-acc);border:1px solid var(--acc);border-radius:var(--r-sm);padding:4px 12px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:var(--card);color:var(--fg);border:1px solid var(--line);font-weight:400}
+button.small{min-height:var(--ctl);font-size:var(--t-sm)}
+dialog.ask{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--card);color:var(--fg);padding:20px 20px 16px;width:min(440px,calc(100% - 32px));box-shadow:0 12px 40px var(--shadow-hi)}dialog.ask::backdrop{background:var(--scrim)}
+.afields{display:flex;flex-direction:column;gap:4px;margin:0 0 16px}.afields label{margin:0;display:flex;flex-direction:column;gap:4px}.afields label.check{flex-direction:row;margin-top:8px}.afields select{width:100%}.afields .hint{display:block;margin-top:4px;color:var(--mut)}dialog.ask textarea{min-height:96px;font:inherit}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:20;background:var(--card);color:var(--fg-hi);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:var(--r);padding:8px 16px;box-shadow:0 8px 24px var(--shadow-hi);font-size:var(--t-sm)}
+dialog.ask p{margin:0 0 16px;line-height:1.5;overflow-wrap:anywhere}dialog.ask .acts{display:flex;justify-content:flex-end;gap:8px}dialog.ask button.bad{background:var(--bad);border-color:var(--bad)}
+button:hover:not(:disabled){filter:brightness(1.06)}button.ghost:hover:not(:disabled){border-color:var(--mut);background:var(--hover);filter:none}button:disabled{background:var(--well);color:var(--mut);border-color:var(--line);cursor:not-allowed}
+button[aria-busy="true"]{cursor:progress;opacity:.7}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}input:focus-visible,select:focus-visible,textarea:focus-visible{outline-offset:0;border-color:var(--acc)}
-.fl{display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.fl label{margin:0}
+input:not([type=checkbox]):not([type=radio]):invalid:not(:placeholder-shown){border-color:var(--bad)}
+.fl{display:inline-flex;gap:8px;align-items:center;white-space:nowrap}.fl label{margin:0}
 input.search{width:auto;flex:1 1 220px;max-width:360px}
-.panel .role{margin-top:8px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid var(--acc);padding-left:8px}.panel .role .k{color:var(--mut);font-size:12px}
-.panel textarea[name=role]{min-height:64px;font:inherit;font-size:13px}
-.sendbox{display:flex;flex-direction:column;gap:8px;margin-top:12px}.sendbox textarea{min-height:64px;font:inherit;font-size:13px}.sendbox .check{margin:0;font-weight:400}
+.panel .role{margin-top:8px;font-size:var(--t-sm);white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid var(--acc);padding-left:8px}.panel .role .k{color:var(--mut);font-size:var(--t-xs)}
+.panel textarea[name=role]{min-height:64px;font:inherit;font-size:var(--t-sm)}
+.sendbox{display:flex;flex-direction:column;gap:8px;margin-top:12px}.sendbox textarea{min-height:64px;font:inherit;font-size:var(--t-sm)}.sendbox .check{margin:0;font-weight:400}
 #newtask{max-width:640px;margin:0 0 12px}#newtask[hidden]{display:none}#newtask select{width:100%}
-details.adv{margin:0;border-top:1px dashed var(--line);padding-top:8px}details.adv summary{font-size:13px;color:var(--mut)}details.adv[open]{display:flex;flex-direction:column;gap:12px}
+details.adv{margin:0;border-top:1px dashed var(--line);padding-top:8px}details.adv summary{font-size:var(--t-sm);color:var(--mut)}details.adv[open]{display:flex;flex-direction:column;gap:12px}
 #cfg details.adv{margin-top:12px}#cfg details.adv[open]{gap:0}
-button.copy{padding:0 6px;font-size:11px;margin-left:4px;font-family:inherit}
-details.how{margin:-10px 0 16px;color:var(--mut)}details.how summary{font-size:13px;color:var(--acc);width:max-content}details.how p{margin:6px 0 0;max-width:760px}details.how ul{margin:6px 0 0;padding-left:18px;max-width:760px}
-details{margin-top:8px}summary{cursor:pointer;font-size:12px;color:var(--mut)}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;color:var(--mut);font-weight:500}.msgtext{white-space:pre-wrap;max-height:6em;overflow:auto}
-.tablewrap{overflow-x:auto}.empty{color:var(--mut);padding:14px 0}
-.check{display:flex;align-items:center;gap:6px;margin-top:8px}
-input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:34px;height:20px;margin:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;vertical-align:middle;transition:background .15s}input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--knob);box-shadow:0 1px 2px var(--scrim);transition:transform .15s}input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked::before{transform:translateX(14px)}input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}input[type=checkbox]:disabled{background:var(--well);outline:1px dashed var(--line);cursor:not-allowed}.check{gap:8px}.ilogo{flex:none;width:20px;height:20px;border-radius:5px}
+button.copy{flex:none;white-space:nowrap;min-height:20px;padding:0 8px;font-size:var(--t-xs);margin-left:4px;font-family:inherit}
+details.how{margin:-12px 0 16px;color:var(--mut)}details.how summary{font-size:var(--t-sm);color:var(--fg-2);width:max-content;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:.2em}details.how summary:hover{text-decoration-color:var(--acc)}details.how p{margin:8px 0 0;max-width:760px}details.how ul{margin:8px 0 0;padding-left:20px;max-width:760px}
+details{margin-top:8px}summary{cursor:pointer;font-size:var(--t-xs);color:var(--mut)}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line-2);vertical-align:top}
+th{font-size:var(--t-xs);color:var(--mut);font-weight:400}.msgtext{white-space:pre-wrap;max-height:6em;overflow:auto}
+.tablewrap{overflow-x:auto}.empty{color:var(--mut);padding:16px 12px}
+.check{display:flex;align-items:center;gap:8px;margin-top:8px}
+input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32px;height:20px;margin:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;vertical-align:middle;transition:background-color var(--dur)}input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--knob);box-shadow:0 1px 2px var(--shadow-hi);transition:transform var(--dur)}input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked::before{transform:translateX(12px)}input[type=checkbox]:hover:not(:disabled){filter:brightness(1.08)}input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}input[type=checkbox]:disabled{background:var(--well);outline:1px dashed var(--line);cursor:not-allowed}.ilogo{flex:none;width:20px;height:20px;border-radius:4px}
 .err{color:var(--bad)}
 @media (max-width:720px){.app{flex-direction:column}
- nav{position:sticky;top:0;z-index:5;height:auto;flex:none;flex-direction:row;align-items:center;overflow-x:auto;scrollbar-width:none;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}
- nav::-webkit-scrollbar{display:none}nav .brand{padding:6px 8px 6px 4px;flex:none}nav .host{display:none}nav a{padding:6px 10px;flex:none;white-space:nowrap}nav .count{margin-left:6px}
- nav .grp{padding:0;width:1px;height:18px;background:var(--line);overflow:hidden;color:transparent;flex:none;margin:0 4px}
+ nav{z-index:5;height:auto;flex:none;flex-direction:row;flex-wrap:wrap;align-items:center;overflow:visible;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}
+ nav .brand{padding:4px 8px 4px 4px;flex:none}nav .count{margin-left:8px}nav .host{margin-top:8px;padding:12px 12px 0;border-top:1px solid var(--line-2)}
+ #navtoggle{display:grid;place-items:center;margin-left:auto;width:36px;min-height:36px;padding:0;border-color:transparent;background:transparent;color:var(--fg-2)}#navtoggle svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+ #navtoggle[aria-expanded=true]{border-color:var(--line);background:var(--card)}
+ #navlinks{display:none;flex:0 0 100%;padding:8px 0 4px}nav.open #navlinks{display:flex}nav a{min-height:40px}
  details.how{margin-top:-8px}
  main{padding:16px}}
 
-/* The settings sections and panels are ours: one quiet tile, the accent on the mark. Channel logos keep their own colours. */
-#settings .plat .plogo,#controls .plat .plogo{background:var(--acc-soft)!important}
-:is(#settings,#controls) .plat .plogo svg [stroke]:not([stroke=none]),.plogo[style*="acc-soft"] svg [stroke]:not([stroke=none]){stroke:var(--acc)}
-:is(#settings,#controls) .plat .plogo svg [fill]:not([fill=none]),.plogo[style*="acc-soft"] svg [fill]:not([fill=none]){fill:var(--acc)}
-.lrow,.node,details.plat,.card{border-radius:var(--r)}
-.lrow,.node,nav a,button,input,select,textarea{transition:border-color var(--dur),background-color var(--dur),box-shadow var(--dur),color var(--dur)}
+/* The settings and controls panels are ours: an outlined tile, the mark in ink. Channel logos keep their own colours. */
+#settings .plat .plogo,#controls .plat .plogo{background:transparent!important;box-shadow:inset 0 0 0 1px var(--line)}
+:is(#settings,#controls) .plat .plogo svg [stroke]:not([stroke=none]),.plogo[style*="acc-soft"] svg [stroke]:not([stroke=none]){stroke:var(--fg-2)}
+:is(#settings,#controls) .plat .plogo svg [fill]:not([fill=none]),.plogo[style*="acc-soft"] svg [fill]:not([fill=none]){fill:var(--fg-2)}
+#schedadd .plogo{background:var(--acc-soft)!important}#schedadd .plogo svg [stroke]{stroke:var(--acc)}
+.lrow,.node,nav a,button,input,select,textarea,details.plat>summary{transition:border-color var(--dur),background-color var(--dur),box-shadow var(--dur),color var(--dur)}
 :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--acc);outline-offset:2px;transition:none}
-.badge.named{color:var(--fg);border-color:var(--line)}
+.lrow:focus-visible{outline-offset:-2px}
+/* Nesting in the list is shown by indentation alone: no guide or elbow lines. */
+.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}
+@media (max-width:720px){.ltree .lspace-h{padding-left:12px;padding-right:8px}}
+.badge.named{color:var(--fg-2);background:transparent;border-color:var(--line)}
 code,.mono,pre{font-family:var(--mono)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 button:not(:disabled):active{transform:translateY(1px)}
 h1,h2{text-wrap:balance}
+b,strong{font-weight:600}
 </style></head><body><div class="app">
 <nav>
-<div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--acc)"/><path d="M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Peerlink</div><div class="host" id="hostline"></div>
+<div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--acc)"/><path d="M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Peerlink</div>
+<button type="button" class="ghost" id="navtoggle" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="navlinks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<div id="navlinks">
 <a href="#inbox" data-nav="inbox" id="nav-inbox"><span>Approvals</span> <span class="count hot" id="n-inbox"></span></a>
 <a href="#agents" data-nav="agents">Agents <span class="count" id="n-agents"></span></a>
 <a href="#tasks" data-nav="tasks">Tasks <span class="count" id="n-tasks"></span></a>
 <a href="#schedules" data-nav="schedules">Schedules <span class="count" id="n-sched"></span></a>
 <a href="#messages" data-nav="messages">Messages <span class="count" id="n-msgs"></span></a>
 <div class="grp" aria-hidden="true">Set up</div>
-<a href="#spaces" data-nav="spaces">Spaces <span class="count" id="n-spaces"></span></a>
 <a href="#rules" data-nav="rules">Rules <span class="count" id="n-rules"></span></a>
 <a href="#channels" data-nav="channels">Channels <span class="count" id="n-discord"></span></a>
 <div class="grp" aria-hidden="true">Peerlink</div>
 <a href="#feedback" data-nav="feedback">Feedback <span class="count" id="n-feedback"></span></a>
 <a href="#settings" data-nav="settings">Settings</a>
 <a href="#controls" data-nav="controls">Controls</a>
+<div class="host" id="hostline"></div>
+</div>
 </nav>
 <main><div id="limitbar" style="display:none" class="small"></div><div id="stalebar" style="display:none" class="small"></div><div id="offline"><span id="offwhy">Can't reach the peerlink daemon. This page reconnects once it's back.</span></div><div id="signedout">Signed out. Run <span class="mono">/peerlink web</span> in any agent to sign in again.</div>
 
-<section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Click one to see or change it.</p>
+<section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Each row's buttons act on it at once; click a row to see the rest. A space's header changes its lead, adds a space inside it, or deletes it.</p>
 <div class="msgbar"><span class="seg" role="group" aria-label="Layout"><button class="ghost small" data-alayout="chart">Chart</button><button class="ghost small" data-alayout="list">List</button></span>
 <input id="asearch" class="search" type="search" placeholder="Search agents" title="Search by name, folder, branch or summary" aria-label="Search agents"></div>
 <details class="how"><summary>How it works</summary><ul>
 <li>Each space shows its lead first, outlined in orange, with its members beneath it. A space can sit inside another: its lead then sits with that space's agents, with its own space beneath it.</li>
-<li>Work sent to a space goes to its lead: the agent you picked, or else the one that was alone in it. Pick leads, and which space sits inside which, on the Spaces page.</li>
+<li>Work sent to a space goes to its lead: the agent you picked, or else the one that was alone in it. Pick a lead with <b>Make lead</b> on an agent's row, or <b>Lead</b> on the space's header. <b>Move</b> on the header sets which space it sits inside; <b>Add space</b> makes a new one inside it.</li>
 <li>An agent only sees and messages agents in its own space. A lead also sees the space its space sits inside. Two agents you link (an agent's details, "Linked with") see and message each other whatever their spaces.</li>
-<li>To move an agent, open it and set its space on the Details tab. It moves alone: other agents in its folder stay where they are.</li>
+<li>To move an agent, press <b>Move</b> on its row. It moves alone: other agents in its folder stay where they are. A folder you haven't placed takes the space in the nearest <span class="mono">.peerlink</span> file at or above it, else it's <b>unassigned</b>.</li>
 <li>The bar is how full the agent's context window is: it turns yellow past half and red past 80%. A yellow dot means it's working, a green one that it's idle. Messages an hour show only when an agent is chatty, 20 or more.</li></ul></details><div class="orgwrap"><div id="peers"></div><div id="detail"></div></div><div id="offagents"></div></section>
 
 <section id="inbox"><h1>Approvals</h1><p class="lead">What needs your yes. Agents ask you everything else on your chat channel, or in their own terminal. In a terminal <span class="mono">/peerlink approvals</span> lists these; <span class="mono">/peerlink approve &lt;id&gt;</span> or <span class="mono">deny &lt;id&gt;</span> answers one, confirmed on your screen.</p>
 <div class="mlist" id="inboxlist"></div></section>
-
-<section id="spaces"><h1>Spaces</h1>
-<p class="lead">Which agents can see and message each other.</p>
-<details class="how"><summary>How spaces work</summary><p>An agent is in the space you put its folder in, from its Details tab on the Agents page. A folder you haven't placed takes the space in the nearest <span class="mono">.peerlink</span> file at or above it, else it's <b>unassigned</b>. Here you pick each space's lead, which gets work sent to the space, and which space it sits inside: its lead then speaks for it there.</p></details>
-<div id="spacelist"></div>
-</section>
 
 <section id="rules"><h1>Rules</h1>
 <p class="lead">What you've told your agents for good. A rule reaches every agent in its space and the spaces inside it, in its instructions, so a cleared context still has it. One an agent proposes waits here for your approval.</p>
@@ -446,6 +526,19 @@ function ask(text,{ok,tell:only}={}){return new Promise(done=>{
   d.addEventListener('cancel',e=>{e.preventDefault();end(false)});
   document.body.append(d);d.showModal();d.querySelector(bad?'[value=no]':'[value=yes]').focus()})}
 const tell=text=>ask(String(text),{tell:true});
+// The same dialog with fields in it, for a one-click action that needs a word from you (a name, a space, a message).
+// It answers the fields' values by name, or null when you cancel.
+function askForm(text,fields,{ok='Save'}={}){return new Promise(done=>{
+  const d=document.createElement('dialog');d.className='ask';
+  d.innerHTML=`<form><p></p><div class="afields">${fields}</div><div class="acts"><button type="button" class="ghost" value="no">Cancel</button><button type="submit"></button></div></form>`;
+  d.querySelector('p').textContent=text;d.querySelector('[type=submit]').textContent=ok;const f=d.querySelector('form');
+  const end=v=>{if(!d.open)return;d.close();d.remove();done(v)};
+  f.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();const v={};for(const el of f.elements)if(el.name)v[el.name]=el.type==='checkbox'?el.checked:el.value.trim();end(v)});
+  d.addEventListener('click',e=>{if(e.target.closest('[value=no]')||e.target===d)end(null)});
+  d.addEventListener('cancel',e=>{e.preventDefault();end(null)});
+  document.body.append(d);d.showModal();(f.querySelector('input:not([type=checkbox]),textarea,select')||f.querySelector('[type=submit]')).focus()})}
+// A short note that something was done, which goes by itself.
+const toast=text=>{const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.textContent=text;document.body.append(t);setTimeout(()=>t.remove(),3500)};
 // The page redraws itself every few seconds. A redraw never replaces what you're changing: a part of the page holding
 // the field you're in, or one you've changed and not saved yet, is left alone until you save or leave it. Saving
 // (a form's submit, or a button) lets the next redraws through.
@@ -497,7 +590,7 @@ const post=(p,b)=>api(p,{method:'POST',headers:J,body:JSON.stringify(b||{})});
 let offList=[];  // agents not running now, from the last snapshot
 // Agents and Tasks lay out across the whole window; the reading pages keep a comfortable line length.
 // The Agents list reads like any other page; only its chart needs the room.
-function show(){const id=(location.hash||'#agents').slice(1);document.body.classList.toggle('wide',(id==='agents'&&aLayout!=='list')||id==='tasks');
+function show(){const id=(location.hash==='#spaces'?'#agents':location.hash||'#agents').slice(1);document.body.classList.toggle('wide',(id==='agents'&&aLayout!=='list')||id==='tasks');
   document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===id));
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.nav===id))}
 // Leaving Agents, or Escape, closes the agent panel: it should never linger over another page.
@@ -510,7 +603,7 @@ function agentPanel(x,others=[]){const sc=cfg.sessions?.[x.id]||{};const setSpac
   const why=x.space_source==='started'?'the agent that started it asked for it':x.space_source==='agent'?'you put it here':x.space_source==='set'?'you put its folder here':x.space_source==='file'?'from '+tilde(x.space_from):'no space set';
   const how={set:'you picked it',only:'it was the only agent in the space'}[x.leads]||'';
   const led=leadOf[x.space];
-  const role=x.leads?`Leads the <b>${esc(x.space)}</b> space${x.parent?` inside <b>${esc(x.parent)}</b>`:''} <span class="mut">· ${how}</span>`:`Member${led?` · led by ${esc(led.name)}${led.live?'':' (offline)'}`:''}`;
+  const role=x.leads?`Leads the <b>${esc(x.space)}</b> space${x.parent?` inside <b>${esc(x.parent)}</b>`:''}<span class="mut">, ${how}</span>`:`Member${led?`, led by ${esc(led.name)}${led.live?'':' (offline)'}`:''}`;
   // Only you, here, pick a lead: the daemon refuses it from agents and bots.
   const leadBtn=x.remote||!x.space||x.space==='default'?'':x.leads?`<button class="ghost small" data-clearlead="${esc(x.space)}">Clear lead</button>`:`<button class="ghost small" data-makelead="${esc(x.space)}" data-cwd="${esc(x.cwd)}" data-id="${esc(x.id)}">${led?'Make lead instead of '+esc(led.name):'Make lead of '+esc(x.space)}</button>`;
   const opt=(v,t)=>`<option value="${v}" ${wake===v?'selected':''}>${t}</option>`;
@@ -518,13 +611,13 @@ function agentPanel(x,others=[]){const sc=cfg.sessions?.[x.id]||{};const setSpac
   return `<div class="card panel${x.leads?' is-lead':''}">
    <div class="top"><span class="phead"><span class="plogo" style="background:${x.leads?'var(--acc)':'var(--mut)'}"><b style="color:var(--on-acc)">${initial(x.name)}</b></span>
      <span class="ptitle"><span><span class="name">${esc(x.name)}</span>${x.remote?` <span class="mut small">@${esc(x.host)}</span>`:''}</span>
-     <span class="psub"><span class="dot ${x.busy?'busy':''}"></span>${x.stuck?`<span style="color:var(--warn)">can't start turns ${ago(x.stuck)}: type a prompt in its terminal</span>`:(x.busy?'working':'idle')+(x.busy_since?' '+ago(x.busy_since):'')} · <span class="pill">${esc(x.space||'default')}</span>${x.leads?' <span class="pill acc">lead</span>':''}</span></span></span><button class="ghost x" data-close title="Close">✕</button></div>
-   <div class="pwhere"><span class="mono">${esc(tilde(x.cwd))}${x.branch?' · ⎇ '+esc(x.branch):''}</span><button class="ghost small copy" data-copy="${esc(x.cwd)}" title="Copy the folder path">Copy</button></div>
+     <span class="psub"><span class="dot ${x.busy?'busy':''}"></span>${x.stuck?`<span style="color:var(--warn)">can't start turns ${ago(x.stuck)}: type a prompt in its terminal</span>`:(x.busy?'working':'idle')+(x.busy_since?' '+ago(x.busy_since):'')}, <span class="pill">${esc(x.space||'default')}</span>${x.leads?' <span class="pill acc">lead</span>':''}</span></span></span><button class="ghost x" data-close title="Close">✕</button></div>
+   <div class="pwhere"><span class="mono">${esc(tilde(x.cwd))}${x.branch?' ⎇ '+esc(x.branch):''}</span><button class="ghost small copy" data-copy="${esc(x.cwd)}" title="Copy the folder path">Copy</button></div>
    ${x.role?`<div class="role"><span class="k">Role</span> ${esc(x.role)}</div>`:''}
-   <div class="pnow"><div class="k small">Now${x.summary_ts&&x.summary?` · set ${ago(x.summary_ts)} ago${oldSummary(x)?', may be out of date':''}`:''}</div>${oldSummary(x)?`<span class="mut">${esc(x.summary)}</span>`:esc(x.summary)||'<span class="mut">no summary yet</span>'}</div>
+   <div class="pnow"><div class="k small">Now${x.summary_ts&&x.summary?`, set ${ago(x.summary_ts)} ago${oldSummary(x)?', may be out of date':''}`:''}</div>${oldSummary(x)?`<span class="mut">${esc(x.summary)}</span>`:esc(x.summary)||'<span class="mut">no summary yet</span>'}</div>
    ${x.remote?'':`<div class="ptiles"><div><span class="k small">Context</span><b>${x.context??'?'}%</b>${x.context!=null?`<span class="cmeter${x.context>=80?' hi':x.context>=50?' mid':''}"><i style="width:${Math.min(100,x.context)}%"></i></span>`:''}</div>
      <div><span class="k small">Sent / hour</span><b${x.sent_hour>=20?' style="color:var(--warn)"':''}>${x.sent_hour||0}</b></div><div><span class="k small">Open tasks</span><b>${x.open_tasks||0}</b></div></div>`}
-   ${x.remote?'':`<div class="ptabs">${[['about','Agent'],['tasks','Tasks'+(x.open_tasks?' · '+x.open_tasks:'')],['details','Details'],['controls','Controls']].map(([k,t])=>`<button class="${tab===k?'on':''}" data-ptab="${k}">${t}</button>`).join('')}</div>`}
+   ${x.remote?'':`<div class="ptabs">${[['about','Agent'],['tasks','Tasks'+(x.open_tasks?', '+x.open_tasks:'')],['details','Details'],['controls','Controls']].map(([k,t])=>`<button class="${tab===k?'on':''}" data-ptab="${k}">${t}</button>`).join('')}</div>`}
    ${tab==='tasks'?panelTasks(x):tab==='details'?`<form id="agentform" data-id="${esc(x.id)}" data-nick="${esc(sc.nickname||'')}" data-space="${esc(setSpace)}" data-role="${esc(sc.role||'')}" data-cwd="${esc(x.cwd)}" data-who="${esc(x.name)}" data-lead="${x.leads?esc(x.space):''}" data-also="${esc((x.also||[]).join(', '))}" data-links="${esc((x.links||[]).join(', '))}">
     <label>Name<input name="nickname" type="text" value="${esc(sc.nickname||'')}" placeholder="${esc(x.name)}"><span class="hint">What other agents call it. Kept for this folder.</span></label>
     <label>Role<textarea name="role" rows="3" placeholder="${x.folder_role?'From the folder: '+esc(x.folder_role):'What this agent is here for, e.g. Owns the billing API: invoices, payments, the Stripe webhook.'}">${esc(sc.role||'')}</textarea><span class="hint">For this agent only, kept across /clear and resume. The agent gets it as its brief, and other agents see it.${x.folder_role?' Leave it empty to use the role: in its folder\'s .peerlink.':' A role: line in a folder\'s .peerlink is the role of every agent there without one of its own.'}</span></label>
@@ -545,20 +638,20 @@ function agentPanel(x,others=[]){const sc=cfg.sessions?.[x.id]||{};const setSpac
     <div><button class="ghost small" data-clearctx="${esc(x.id)}">Clear context</button> <span class="small ok" id="clearmsg"></span></div></div>
     <div class="threads"><div class="k small">End this agent</div><div class="small mut">It finishes its current turn, then closes. If it's still running a minute later, it's stopped.</div>
     <div><button class="ghost small danger" data-terminate="${esc(x.id)}" ${x.terminating?'disabled':''}>${x.terminating?'Ending…':'Terminate'}</button></div></div>`:`<div class="facts">${x.muted?'<span class="k">Status</span><span>muted</span>':''}
-    <span class="k">Space</span><span><span class="pill">${esc(x.space||'default')}</span> <span class="mut">${esc(why)}</span>${(x.also||[]).length?` <span class="mut">· also in</span> ${x.also.map(n=>`<span class="pill">${esc(n)}</span>`).join(' ')}`:''}</span>
+    <span class="k">Space</span><span><span class="pill">${esc(x.space||'default')}</span> <span class="mut">${esc(why)}</span>${(x.also||[]).length?`<span class="mut">, also in</span> ${x.also.map(n=>`<span class="pill">${esc(n)}</span>`).join(' ')}`:''}</span>
     <span class="k">Role</span><span>${role}</span>
     ${x.sent_hour>=20?'<span class="k">Messages</span><span style="color:var(--warn)">chatty: each one can cost its recipient a turn</span>':''}
     ${x.context>=80?'<span class="k">Context</span><span style="color:var(--warn)">close to compacting</span>':''}
-    <span class="k">Plugin</span><span>${esc(x.plugin||'older than 0.6.6')}${x.stale&&!x.remote?` · <span style="color:var(--warn)">${x.reload_queued?`reload queued ${ago(x.reload_queued)} ago and not run yet: `:''}run /reload-plugins in this agent</span>`:''}</span></div>
-   ${others.length?`<div class="threads"><div class="k small">Other sessions in this folder</div>${others.map(o=>`<button class="ghost small" data-sel="${esc(o.id)}" style="text-align:left">${esc(o.name)} · ${o.busy?'working':'idle'}${o.summary?' · '+esc(o.summary.slice(0,60)):''}</button>`).join('')}</div>`:''}
+    <span class="k">Plugin</span><span>${esc(x.plugin||'older than 0.6.6')}${x.stale&&!x.remote?`, <span style="color:var(--warn)">${x.reload_queued?`reload queued ${ago(x.reload_queued)} ago and not run yet: `:''}run /reload-plugins in this agent</span>`:''}</span></div>
+   ${others.length?`<div class="threads"><div class="k small">Other sessions in this folder</div>${others.map(o=>`<button class="ghost small" data-sel="${esc(o.id)}" style="text-align:left">${esc(o.name)}, ${o.busy?'working':'idle'}${o.summary?', '+esc(o.summary.slice(0,60)):''}</button>`).join('')}</div>`:''}
    ${(x.threads&&(x.threads.owes.length||x.threads.waiting.length))?`<div class="threads"><div class="k small">Open requests</div>
-    ${x.threads.owes.map(t=>`<div class="small">owes <b>${esc(t.with)}</b> a reply · <span class="mut">${esc(t.id)}: ${esc(t.text.slice(0,90))}</span></div>`).join('')}
-    ${x.threads.waiting.map(t=>`<div class="small">waiting on <b>${esc(t.with)}</b> · <span class="mut">${esc(t.id)}: ${esc(t.text.slice(0,90))}</span></div>`).join('')}</div>`:''}
+    ${x.threads.owes.map(t=>`<div class="small">owes <b>${esc(t.with)}</b> a reply, <span class="mut">${esc(t.id)}: ${esc(t.text.slice(0,90))}</span></div>`).join('')}
+    ${x.threads.waiting.map(t=>`<div class="small">waiting on <b>${esc(t.with)}</b>, <span class="mut">${esc(t.id)}: ${esc(t.text.slice(0,90))}</span></div>`).join('')}</div>`:''}
    ${x.remote?'':`<form id="msgform" class="sendbox" data-to="${esc(x.id)}"><label>Message ${esc(x.name)}<textarea name="text" rows="3" placeholder="It arrives as a message from you; its reply shows in Messages."></textarea></label>
     <div class="addline"><label class="check"><input type="checkbox" name="astask"> Send as a task</label><button type="submit">Send</button><span class="small ${sentNote.err?'err':'ok'}" id="sendmsg">${sentNote.to===x.id?esc(sentNote.text):''}</span></div></form>`}
    ${x.remote?'<div class="small mut">This agent runs on another machine; change it there.</div>':''}`}</div>`}
 // Messages as a conversation: newest first, each reply under the message it answers.
-let msgFilter='',spaceFilter='',livePeers=[],leadOf={};
+let msgFilter='',spaceFilter='',livePeers=[],leadOf={},allSpaces=[],spaceGroups={},spaceUp=()=>'';
 // A message's spaces: what it recorded when sent, else (older messages) the space of a live agent on either end.
 const spacesOf=x=>{const by=n=>livePeers.find(p=>p.name===n)?.space;return [x.from_space||by(x.from_name),x.to_space||by(x.to_name)].filter(Boolean)};
 function renderMessages(list){
@@ -594,8 +687,8 @@ const partyLabel=(key,name)=>{if(!key.startsWith('discord:'))return `<b>${esc(na
   return `${platLogo(key.slice(8))}<b>${esc(String(name).replace(/^#/,'').replace(/ on (Discord|Telegram|Slack)$/,''))}</b>`};
 function convLine(x,c){const st=x.status==='delivered'?'':`<span class="chip ${esc(x.status)}">${esc(x.status)}</span>`;
   return `<div class="cline${partyOf(x,'from')===c.a?'':' other'}${openLines.has(x.id)?' open':''}" data-line="${esc(x.id)}"><div class="mh"><b>${esc(x.from_name)}</b>
-    ${x.kind==='announcement'?`<span class="chip reply">announcement · ${(x.recipients||[]).length} agents</span>`:''}${x.task?`<span class="chip reply">task ${esc(x.task)}</span>`:x.expects_reply?'<span class="chip">reply expected</span>':''}${x.reply_to?`<span class="chip reply">re ${esc(x.reply_to)}</span>`:''}${st}
-    <span class="when">${when(x.ts)} · ${esc(x.id)}</span></div><div class="mt md">${md(x.text)}</div></div>`}
+    ${x.kind==='announcement'?`<span class="chip reply">announcement, ${(x.recipients||[]).length} agents</span>`:''}${x.task?`<span class="chip reply">task ${esc(x.task)}</span>`:x.expects_reply?'<span class="chip">reply expected</span>':''}${x.reply_to?`<span class="chip reply">re ${esc(x.reply_to)}</span>`:''}${st}
+    <span class="when">${when(x.ts)}, ${esc(x.id)}</span></div><div class="mt md">${md(x.text)}</div></div>`}
 const openConvs=new Set(),convHist={},openLines=new Set();
 // Schedule runs are hidden unless you've asked to see them.
 try{$('#msgnosched').checked=localStorage.getItem('pl.msg.nosched')!=='0'}catch(e){$('#msgnosched').checked=true}
@@ -627,8 +720,8 @@ async function refresh(force,snap){
   if(view===lastView&&!force)return;lastView=view;
   // A new peerlink version brings a new page: load it once nothing on this one is being changed.
   if(pageVersion&&st.version!==pageVersion&&!holdPaint(document.querySelector('main')))location.reload();pageVersion=pageVersion||st.version;
-  $('#hostline').textContent=`${st.host} · daemon ${st.version}`;
-  $('#browsers').textContent=`${st.browsers} signed in · links work once and expire after 60 s`;
+  $('#hostline').innerHTML=`${esc(st.host)}<br>${esc(st.version)}`;
+  $('#browsers').textContent=`${st.browsers} signed in, links work once and expire after 60 s`;
   $('#keypath').textContent=st.home+'/key';
   const groups={};for(const x of p.peers)(groups[x.space||'default']??=[]).push(x);
   const lbl=n=>n==='default'?'unassigned':n;
@@ -671,14 +764,21 @@ async function refresh(force,snap){
   const alsoBadges=x=>(x.also||[]).map(n=>`<span class="badge guest" title="Also a member of ${esc(n)}">+${esc(n)}</span>`).join('')
     +(x.links||[]).map(n=>`<span class="badge guest" title="Linked with ${esc(n)}">↔${esc(n)}</span>`).join('');
   const kindBadge=x=>x.remote||x.offline?'':x.declared?'':`<span class="badge guest" title="A plain claude session: start a named agent with peerlink start &lt;name&gt;">guest</span>`;
-  const leadBadge=x=>kindBadge(x)+(x.leads?`<span class="badge${x.leads==='only'?' only':''}" title="${x.leads==='only'?'Lead (only agent): it was the only agent in the space':'Lead'}">Lead</span>`:'');
-  const badge=x=>alsoBadges(x)+leadBadge(x);
+  // The lead shows a filled star left of its name; any other agent that can lead its space gets an outline star to click.
+  // An implicit lead (it was alone in the space) has a paler star, and says so on hover.
+  const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>';
+  const star=(x,click)=>{if(x.leads){const t=x.leads==='only'?`Lead of ${x.space} (it was the only agent in the space)`:`Lead of ${x.space}${x.offline?' (offline)':''}`;
+      return `<span class="lstar on${x.leads==='only'?' only':''}" role="img" title="${esc(t)}" aria-label="${esc(t)}">${STAR}</span>`}
+    if(!click||x.offline||x.remote||!x.space||x.space==='default')return '<span class="lstar"></span>';
+    const t=`Make ${x.name} lead of ${x.space}`;
+    return `<button type="button" class="ghost lstar" data-makelead="${esc(x.space)}" data-cwd="${esc(x.cwd)}" data-id="${esc(x.id)}" title="${esc(t)}" aria-label="${esc(t)}">${STAR}</button>`};
+  const badge=x=>kindBadge(x)+alsoBadges(x);
   // An offline lead stays pinned until you pick another, or remove it here (its agent is then under Offline agents).
   const offBtn=x=>x.leads&&x.offline?`<button class="ghost small" data-clearlead="${esc(x.space)}" data-off="${esc(x.name)}" data-offcwd="${esc(x.cwd)}" title="Delete this offline agent, or else clear it as the space's lead">Remove</button>`:'';
   const clearOff=x=>x.leads&&x.offline?`<div>${offBtn(x)}</div>`:'';
   const node=x=>`<${x.offline?'div':'button'} class="node${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}"`}${x.leads?` title="Leads the ${esc(x.space)} space${x.offline?' (offline)':''}"`:''}>
-    <div class="nm"><span title="${esc(x.name)}">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${esc(x.name)}</span><span class="rt">${badge(x)}</span></div>${clearOff(x)}
-    <div class="dir" title="${esc(tilde(x.cwd))}${x.branch?' · '+esc(x.branch):''}">${esc(short(x.cwd))}${x.branch?` · ⎇ ${esc(x.branch)}`:''}</div><div class="sum" title="${esc(x.summary||x.role||'')}">${esc(headline(x)||x.role)||'no summary yet'}</div>${x.offline?'':`<div class="state"><span>${state(x)}${x.sent_hour?' · '+rate(x):''}${x.open_tasks?` · <span style="color:var(--acc)">${x.open_tasks} task${x.open_tasks>1?'s':''}</span>`:''}</span>${ctx(x)}</div>`}</${x.offline?'div':'button'}>`;
+    <div class="nm">${x.leads?star(x):''}<span title="${esc(x.name)}">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${esc(x.name)}</span><span class="rt">${badge(x)}</span></div>${clearOff(x)}
+    <div class="dir" title="${esc(tilde(x.cwd))}${x.branch?' ⎇ '+esc(x.branch):''}">${esc(short(x.cwd))}${x.branch?` ⎇ ${esc(x.branch)}`:''}</div><div class="sum" title="${esc(x.summary||x.role||'')}">${esc(headline(x)||x.role)||'no summary yet'}</div>${x.offline?'':`<div class="state"><span>${state(x)}${x.sent_hour?', '+rate(x):''}${x.open_tasks?`, <span style="color:var(--acc)">${x.open_tasks} task${x.open_tasks>1?'s':''}</span>`:''}</span>${ctx(x)}</div>`}</${x.offline?'div':'button'}>`;
   // Every live agent gets its own card, two sessions in one folder included: a hidden one can't be found to message.
   const rank=(a,b)=>(b.busy-a.busy)||(a.last_seen_s-b.last_seen_s);
   const unit=(n,seen)=>{if(seen.has(n))return '';seen.add(n);
@@ -690,52 +790,79 @@ async function refresh(force,snap){
     // A team with no teams under it stacks, so each lead's column stays one card wide.
     const stack=inside[n]&&inside[n].parent!==n&&!branches;
     const row=`<div class="orow${stack?' stack':''}">${cols.join('')||'<span class="mut small">no other live agents</span>'}</div>`;
-    return `<div class="unit"><div class="unit-h">${esc(lbl(n))} · ${count}</div>${top.length?`<div class="orow stack">${top.map(node).join('')}</div>${cols.length?`<div class="under">${row}</div>`:''}`:row}</div>`};
-  // Each space's box picks its lead and where it sits. The lead is any folder with a live agent in the space.
-  const pick=(n)=>{if(n==='default')return '';const cur=leadOf[n];const folders=[...new Map((groups[n]||[]).map(x=>[x.cwd,x.name])).entries()];
-    if(cur&&!folders.some(([c])=>c===cur.cwd))folders.unshift([cur.cwd,cur.name+' (offline)']);
-    const others=names.concat(Object.keys(leadOf)).filter((s,i,a)=>s!==n&&s!=='default'&&a.indexOf(s)===i).sort();const up=(groups[n]||[])[0]?.space_parent??leadOf[n]?.parent??'';
-    return `<div class="spick"><label>Lead<select data-splead="${esc(n)}"><option value="">${cur?'no lead':'none yet'}</option>${folders.map(([c,nm])=>`<option value="${esc(c)}" ${cur&&cur.cwd===c?'selected':''}>${esc(nm)}${cur&&cur.cwd===c&&cur.how==='only'?' (was alone)':''}</option>`).join('')}</select></label>
-      <label>Inside<select data-spparent="${esc(n)}"><option value="">top level</option>${others.map(o=>`<option ${o===up?'selected':''}>${esc(o)}</option>`).join('')}</select></label></div>`};
-  const sunit=(n,seen)=>{if(seen.has(n))return '';seen.add(n);
-    const own=[...(groups[n]||[]).filter(x=>!isLead(x,n)&&!(x.leads&&!x.parent)).map(x=>esc(x.name)),...(joined[n]||[]).map(x=>esc(x.name)+` <span class="mut">(${esc(x.space||'default')})</span>`)];
-    const ledBy=inside[n]?inside[n].lead:tops(n).map(x=>x.name+(x.offline?' (offline)':'')).join(', ');
-    const ch=(kids[n]||[]).filter(c=>c!==n&&!seen.has(c)).sort();
-    return `<div class="ocol"><div class="sbox${ledBy?' led':''}"><div class="name">${esc(lbl(n))}</div>
-      ${ledBy?`<div class="small" style="color:var(--acc)">led by ${esc(ledBy)}</div>`:''}
-      <div class="small mut">${own.join(', ')||'no other agents'}</div>${pick(n)}${n!=='default'?`<button class="ghost small" data-delspace="${esc(n)}">Delete space</button>`:''}</div>
-      ${ch.length?`<div class="down"></div><div class="branch">${ch.map(c=>sunit(c,seen)).join('')}</div>`:''}</div>`};
-  $('#n-agents').textContent=p.peers.length||'';$('#n-spaces').textContent=names.length||'';$('#n-msgs').textContent=m.messages.length||'';
+    return `<div class="unit"><div class="unit-h"><span>${esc(lbl(n))} <span class="cnt">${count}</span></span>${spaceActs(n)}</div>${top.length?`<div class="orow stack">${top.map(node).join('')}</div>${cols.length?`<div class="under">${row}</div>`:''}`:row}</div>`};
+  $('#n-agents').textContent=p.peers.length||'';$('#n-msgs').textContent=m.messages.length||'';
   // Spaces caught in a parent loop have no root; they are shown at the top level after the rest.
   const all=(fn)=>{const seen=new Set();let out=roots.map(n=>fn(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=fn(n,seen);return out};
+  // A space the settings name but no agent runs in (a lead record, a folder, a parent you set, one you just added)
+  // gets a header row too, under the space it sits inside when that one is shown, so it can be changed or deleted here.
+  const known=[...Object.keys(leadOf),...Object.values(cfg.folder_spaces||{}),...Object.keys(cfg.space_parents||{}),
+    ...Object.values(cfg.space_parents||{}),...Object.values(cfg.agent_spaces||{})];
+  const empties=[...new Set(known)].filter(n=>n&&n!=='default'&&!groups[n]).sort();
+  const upOf=n=>inside[n]?.parent??cfg.space_parents?.[n]??leadOf[n]?.parent??'';
+  const emptyKids={},placed=new Set();for(const n of empties){const u=upOf(n);if(u&&u!==n&&(groups[u]||empties.includes(u))){(emptyKids[u]??=[]).push(n);placed.add(n)}}
+  allSpaces=[...new Set([...names,...empties])].filter(n=>n&&n!=='default').sort();spaceGroups=groups;spaceUp=upOf;
+  // A space's header acts on the space: its lead, a new space inside it, where it sits, deleting it. Spaces have no rename.
+  const spaceActs=n=>{if(n==='default')return '';const l=leadOf[n],live=(groups[n]||[]).some(x=>!x.remote&&!x.offline);
+    return acts('sacts','s:'+n,`Actions for the ${n} space`,[live&&['pick',l?`Change the lead of ${n}`:`Pick the agent that leads ${n}`,`data-sact="lead" data-space="${esc(n)}"`,l?'Change lead':'Pick lead'],
+      l&&['unlead',`Remove ${l.name} as lead of ${n}`,`data-clearlead="${esc(n)}"`,'Remove lead'],['sub',`Add a space inside ${n}`,`data-sact="sub" data-space="${esc(n)}"`,'Add subspace'],
+      ['parent',`Move ${n} inside another space`,`data-sact="parent" data-space="${esc(n)}"`,'Move'],['del',`Delete the ${n} space`,`data-delspace="${esc(n)}"`,'Delete',1]].filter(a=>a!==false&&a!==undefined&&a!==null))};
+  // An agent's row acts on the agent with one click: message, move, rename, terminate (the star makes it lead). A slot an agent
+  // can't use stays empty, so the buttons line up down the table.
+  const I=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  const KEBAB='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>';
+  const ICON={msg:I('M4 5h16v11H9l-5 4z'),move:I('M4 12h13M13 7l5 5-5 5M20 4v16'),name:I('M4 20h4L19 9l-4-4L4 16zM13 7l4 4'),end:I('M12 3v8M6.3 7a8 8 0 1 0 11.4 0'),
+    pick:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'),unlead:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7zM4 4l16 16'),
+    sub:I('M3 7l9-4 9 4-9 4zM3 12l5 2.2M3 17l9 4 3-1.3M18 13v8M14 17h8'),parent:I('M4 6h6l2 2h8v11H4zM10 14h7M14 11l3 3-3 3'),
+    del:I('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3')};
+  // Each action is [icon, tooltip, data attributes, menu label, danger]; null keeps an empty slot so the columns line up.
+  // On a phone the buttons fold into a vertical-dots menu that lists the same actions with their labels.
+  const acts=(cls,key,menu,items)=>{const btn=(a,full)=>`<button type="button" class="ghost ${full?'kitem':'ract'}${a[4]?' danger':''}" ${a[2]} title="${esc(a[1])}"${full?'':` aria-label="${esc(a[1])}"`}>${ICON[a[0]]}${full?`<span>${esc(a[3])}</span>`:''}</button>`;
+    const live=items.filter(Boolean);
+    return `<span class="${cls}">${items.map(a=>a?btn(a):'<span></span>').join('')}${live.length?`<details class="kebab" data-k="${esc(key)}"${openKebab===key?' open':''}><summary title="${esc(menu)}" aria-label="${esc(menu)}">${KEBAB}</summary><div class="kmenu" role="menu">${live.map(a=>btn(a,1)).join('')}</div></details>`:''}</span>`};
+  const rowActs=x=>x.offline||x.remote?'<span class="lacts"></span>':acts('lacts','a:'+x.id,`Actions for ${x.name}`,[['msg',`Message ${x.name}`,`data-ract="msg" data-id="${esc(x.id)}"`,'Message'],
+    ['move',`Move ${x.name} to another space`,`data-ract="move" data-id="${esc(x.id)}"`,'Move'],x.declared?null:['name',`Rename ${x.name}`,`data-ract="rename" data-id="${esc(x.id)}"`,'Rename'],
+    ['end',x.terminating?`${x.name} is ending`:`Terminate ${x.name}`,`data-terminate="${esc(x.id)}"${x.terminating?' disabled':''}`,x.terminating?'Ending':'Terminate',1]]);
   // The list view: the same tree as the chart, one row per agent, each space indented under the lead that speaks for it.
-  const lrow=x=>{const where=[short(x.cwd),x.branch?'⎇ '+x.branch:''].filter(Boolean).map(esc).join(' · ');
-    return `<${x.offline?'div':'button'} class="lrow${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}"`}>
-      <span class="lid"><span class="ln"><span title="${esc(x.name)}">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${esc(x.name)}</span>${leadBadge(x)}</span><span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}</span></span>
+  // The list view: one table. Each space is a header row; its lead and members are rows under it, a space inside it
+  // indented one step. Columns: agent, status, what it's doing, context, open tasks, folder.
+  const lrow=(x,d=0)=>{const where=[short(x.cwd),x.branch?'⎇ '+x.branch:''].filter(Boolean).map(esc).join(' ');
+    const st=x.offline?'<span class="mut">offline</span>':x.stuck?`<span class="lbusy" style="color:var(--warn)" title="Claude Code refuses to start its turns: type a prompt in its terminal">${state(x)}</span>`:x.busy?`<span class="lbusy">${state(x)}</span>`:`<span class="lidle">${state(x)}</span>`;
+    return `<div class="lrow${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}" role="button" tabindex="0" aria-label="${esc(x.name)}, show details"`} style="--d:${d}">
+      <span class="lid">${star(x,true)}<span class="ln" title="${esc(x.name)}">${esc(x.name)}</span><span class="lbadges">${badge(x)}</span></span>
+      <span class="lst">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${st}${x.sent_hour>=20?' '+rate(x):''}</span>
       <span class="lw${oldSummary(x)?' old':''}" title="${esc((x.summary||x.role||'')+(oldSummary(x)?` (set ${ago(x.summary_ts)} ago)`:''))}">${esc(headline(x)||x.role||(x.offline?'offline':''))}</span>
-      <span class="lr">${offBtn(x)}${alsoBadges(x)}${x.stuck&&!x.offline?`<span class="lbusy" style="color:var(--warn)" title="Claude Code refuses to start its turns: type a prompt in its terminal">${state(x)}</span>`:x.busy&&!x.offline?`<span class="lbusy">${state(x)}</span>`:''}${x.sent_hour>=20?rate(x):''}${x.open_tasks?`<span class="pill acc">${x.open_tasks} task${x.open_tasks>1?'s':''}</span>`:''}${ctx(x)}</span></${x.offline?'div':'button'}>`};
-  const lspace=(n,seen)=>{if(seen.has(n))return '';seen.add(n);
+      <span class="lctx">${x.context==null?'':`${ctx(x)}<span>${x.context}%</span>`}</span>
+      <span class="ltasks">${x.open_tasks?`<span class="pill acc" title="${x.open_tasks} open task${x.open_tasks>1?'s':''}">${x.open_tasks}</span>`:''}</span>
+      <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${offBtn(x)}</span>${rowActs(x)}</div>`};
+  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span>Actions</span></div>';
+  const lspace=(n,seen,d=0)=>{if(seen.has(n))return '';seen.add(n);
     const nested=inside[n]&&inside[n].parent!==n;
     const head=nested?(leads[n]||[]):tops(n);
     const own=[...(groups[n]||[]).filter(x=>!isLead(x,n)&&!(x.leads&&!x.parent)).sort(rank).sort((a,b)=>a.name.localeCompare(b.name))];
-    const ch=(kids[n]||[]).filter(c=>c!==n&&!seen.has(c)).sort();
-    const body=own.map(lrow).join('')+ch.map(c=>lspace(c,seen)).join('');
+    const ch=[...(kids[n]||[]),...(emptyKids[n]||[])].filter(c=>c!==n&&!seen.has(c)).sort();
+    const body=own.map(x=>lrow(x,d+(head.length?1:0))).join('')+ch.map(c=>lspace(c,seen,d+1)).join('');
     // Counted as the chart counts: a top-level lead and the leads of teams inside sit with this space; a team's own lead sits with its parent.
     const count=own.length+(nested?0:head.filter(x=>!x.offline).length)+ch.reduce((t,c)=>t+(leads[c]||[]).filter(x=>!x.offline).length,0);
-    return `<div class="lspace"><div class="lspace-h">${esc(lbl(n))} · ${count}${nested?` <span class="small">inside ${esc(inside[n].parent)}</span>`:''}</div>
-      ${head.slice().sort(rank).map(lrow).join('')}${!body?'':head.length?`<div class="lsub led">${body}</div>`:`<div class="lflat">${body}</div>`}</div>`};
+    const up=nested?inside[n].parent:groups[n]?'':upOf(n);
+    return `<div class="lspace" style="--d:${d}"><div class="lspace-h" style="--d:${d}"><span><svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span class="kind">space</span> ${esc(lbl(n))} <span class="cnt">${count}</span>${up?` <span class="small">inside ${esc(up)}</span>`:''}${groups[n]||head.length?'':' <span class="small">no agents running</span>'}</span>${spaceActs(n)}</div>
+      ${head.slice().sort(rank).map(x=>lrow(x,d)).join('')}${!body?'':head.length?`<div class="lsub led">${body}</div>`:`<div class="lflat">${body}</div>`}</div>`};
+  const emptyTail=seen=>{const tops=empties.filter(n=>!seen.has(n)&&!placed.has(n)),rest=()=>empties.filter(n=>!seen.has(n));
+    const out=tops.map(n=>lspace(n,seen)).join('')+rest().map(n=>lspace(n,seen)).join('');
+    return out?`<div class="lgroup-h">Spaces with no agent running</div>${out}`:''};
   document.querySelectorAll('[data-alayout]').forEach(b=>b.classList.toggle('on',b.dataset.alayout===aLayout));
   $('#peers').classList.toggle('charts',aLayout==='chart'&&!($('#asearch').value||'').trim());
   // A search shows the matching agents as a flat list, whichever view is on.
   const aq=($('#asearch').value||'').trim().toLowerCase();
   const hits=aq?p.peers.filter(x=>[x.name,x.cwd,x.branch,x.summary,x.space].join(' ').toLowerCase().includes(aq)):null;
   $('#peers').innerHTML=!p.peers.length?'<div class="empty">No live agents. Start Claude Code with the peerlink plugin.</div>'
-    :hits?`<div class="lspace-h">${hits.length} match${hits.length===1?'':'es'}</div><div class="lflat">${hits.map(lrow).join('')||'<div class="empty">No agent matches.</div>'}</div>`
-    :aLayout==='list'?`<div class="ltree">${all(lspace)}</div>`
-    :all((n,seen)=>{const u=unit(n,seen);return u?`<div class="chart">${u}</div>`:''});
+    :hits?`<div class="ltree">${hits.length?lhead:''}<div class="lspace"><div class="lspace-h">${hits.length} match${hits.length===1?'':'es'}</div><div class="lflat">${hits.map(x=>lrow(x)).join('')||'<div class="empty">No agent matches.</div>'}</div></div></div>`
+    :aLayout==='list'?(()=>{const seen=new Set();let out=roots.map(n=>lspace(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=lspace(n,seen);
+      return `<div class="ltree">${lhead}${out}${emptyTail(seen)}</div>`})()
+    :all((n,seen)=>{const u=unit(n,seen);return u?`<div class="chart">${u}</div>`:''})+(empties.length?`<div class="ltree">${emptyTail(new Set())}</div>`:'');
   // Agents not running now: kept 60 days, unless you delete them here. A running one can't be: it registers again.
   const off=offList=p.offline||[],offOpen=$('#offagents details')?.open;
-  $('#offagents').innerHTML=off.length?`<details class="how"${offOpen?' open':''}><summary>Offline agents (${off.length})</summary><div class="mlist">${off.map(a=>`<div class="mrow"><span><b>${esc(a.name)}</b> <span class="mut small">${esc(tilde(a.cwd))} · last seen ${a.seen?ago(a.seen)+' ago':'never'}</span></span> <button class="ghost small" data-delagent="${esc(a.id)}" data-name="${esc(a.name)}">Delete</button></div>`).join('')}</div></details>`:'';
+  $('#offagents').innerHTML=off.length?`<details class="how"${offOpen?' open':''}><summary>Offline agents (${off.length})</summary><div class="mlist">${off.map(a=>`<div class="mrow"><span><b>${esc(a.name)}</b> <span class="mut small">${esc(tilde(a.cwd))}, last seen ${a.seen?ago(a.seen)+' ago':'never'}</span></span> <button class="ghost small" data-delagent="${esc(a.id)}" data-name="${esc(a.name)}">Delete</button></div>`).join('')}</div></details>`:'';
   // Agents still on older plugin code: they keep working, but get fixes only after /reload-plugins. The daemon runs
   // the newest peerlink installed, so the fix is a reload, not an update. Each reloads itself when next idle; one
   // whose queued reload hasn't run in 5 minutes is stuck (a dialog open in its terminal, or no turn ever ending).
@@ -745,7 +872,7 @@ async function refresh(force,snap){
   const staleKey=stuck.map(x=>x.name).sort().join(','),bar=$('#stalebar');let gone='';try{gone=localStorage.getItem('pl.stale.dismissed')||''}catch(e){}
   bar.style.display=stuck.length&&gone!==staleKey?'flex':'none';bar.dataset.key=staleKey;
   if(stuck.length&&bar.dataset.shown!==staleKey){bar.dataset.shown=staleKey;
-    bar.innerHTML=`<details><summary><b>${stuck.length} agent${stuck.length>1?'s':''} need${stuck.length>1?'':'s'} <span class="mono">/reload-plugins</span></b> <span class="mut">for the newer peerlink plugin · show which</span></summary>
+    bar.innerHTML=`<details><summary><b>${stuck.length} agent${stuck.length>1?'s':''} need${stuck.length>1?'':'s'} <span class="mono">/reload-plugins</span></b> <span class="mut">for the newer peerlink plugin, show which</span></summary>
       <div class="small">${stuck.map(x=>esc(x.name)+(x.reload_queued?` <span class="mut">(reload waiting ${ago(x.reload_queued)})</span>`:'')).join(', ')}. Run <span class="mono">/reload-plugins</span> in ${stuck.length>1?'each':'it'}, or terminate it.</div></details>
       <button class="ghost small" data-stalehide title="Hide until another agent needs it">Dismiss</button>`}
   const picked=p.peers.find(x=>x.id===sel);
@@ -758,17 +885,6 @@ async function refresh(force,snap){
     for(const d of document.querySelectorAll('#detail details'))if(opened.includes(d.querySelector(':scope > summary')?.textContent))d.open=true}
   // The open panel takes room beside the chart rather than covering part of it.
   document.body.classList.toggle('drawer',!!picked);
-  // The default space is always listed: it's where every agent with no space set lands.
-  const dflt=groups.default?'':`<div class="chart"><div class="orow" style="justify-content:flex-start"><div class="ocol"><div class="sbox" style="min-height:0"><div class="name">unassigned</div><div class="small mut">agents whose folder has no space · none live</div></div></div></div></div>`;
-  // A space the config still names but no agent runs in (a lead record, a folder or parent setting) gets a small box
-  // too, so it can be deleted here rather than linger with nothing to click.
-  const known=[...Object.keys(leadOf),...Object.values(cfg.folder_spaces||{}),...Object.keys(cfg.space_parents||{}),
-    ...Object.values(cfg.space_parents||{}),...Object.values(cfg.agent_spaces||{})];
-  const empties=[...new Set(known)].filter(n=>n&&n!=='default'&&!groups[n]).sort();
-  const emptyBox=n=>`<div class="chart"><div class="orow" style="justify-content:flex-start"><div class="ocol"><div class="sbox" style="min-height:0"><div class="name">${esc(n)}</div>
-    <div class="small mut">no agents running${leadOf[n]?` · lead ${esc(leadOf[n].name)}, offline`:''}</div><button class="ghost small" data-delspace="${esc(n)}">Delete space</button></div></div></div></div>`;
-  $('#spacelist').innerHTML=`<div class="sgrid">${all((n,seen)=>{const u=sunit(n,seen);return u?`<div class="chart">${u}</div>`:''})}</div>`+dflt
-    +(empties.length?`<div class="k small" style="margin-top:14px">Spaces with no agent running</div><div class="sgrid">${empties.map(emptyBox).join('')}</div>`:'');
   livePeers=p.peers;lastMsgs=m.messages;renderMessages(lastMsgs);renderTasks();renderFeedback();renderInbox();renderSchedules();
 }
 // Schedules: what's active or waiting first; the ones that ended fold away. Each says who'd get it now.
@@ -780,7 +896,7 @@ function renderSchedules(force){
   $('#n-sched').textContent=allSched.filter(live).length||'';
   // Pick an agent, by name: several can share a folder.
   const agents=livePeers.filter(x=>!x.remote).sort((a,b)=>a.name.localeCompare(b.name));
-  const opts=(cur,extra='')=>extra+agents.map(x=>`<option value="${esc(x.name)}" ${x.name===cur?'selected':''}>${esc(x.name)} · ${esc(tilde(x.cwd))}</option>`).join('');
+  const opts=(cur,extra='')=>extra+agents.map(x=>`<option value="${esc(x.name)}" ${x.name===cur?'selected':''}>${esc(x.name)}, ${esc(tilde(x.cwd))}</option>`).join('');
   const pick=$('#schedagents');if(document.activeElement!==pick){const was=pick.value;pick.innerHTML=opts(was,'<option value="">Pick an agent</option>')}
   // Never redraw a schedule under someone editing it.
   if(schedEdit&&!force)return;
@@ -802,10 +918,10 @@ function renderSchedules(force){
       <button type="submit">Save</button><button type="button" class="ghost" data-schededit="">Cancel</button><span class="small err" data-schedmsg></span></div></form>`
     :`<details class="plat sched" data-sched="${esc(c.id)}" ${openSched.has(c.id)||c.status==='pending'?'open':''}><summary>
       <span class="plogo" style="background:${c.status==='active'?'var(--acc)':c.status==='pending'?'var(--warn)':'var(--mut)'}">${SCHED_ICON}</span>
-      <span class="ptitle"><b>${esc(c.agent||tilde(c.folder))} <span class="mut" style="font-weight:400">· ${esc(c.when_text)}</span></b><span class="psub">${esc(c.prompt.replace(/\s+/g,' ').slice(0,160))}</span></span>
+      <span class="ptitle"><b>${esc(c.agent||tilde(c.folder))} <span class="mut" style="font-weight:400">${esc(c.when_text)}</span></b><span class="psub">${esc(c.prompt.replace(/\s+/g,' ').slice(0,160))}</span></span>
       <span class="pstate">${c.status==='active'?'':`<span class="pill${c.status==='pending'?' warn':''}">${esc(c.status==='pending'?'needs approval':c.status)}</span>`}<span class="small mut">${c.next_run&&live(c)?'next '+when(c.next_run):c.runs?'last '+when(c.last_run):''}</span></span><span class="chev" aria-hidden="true"></span></summary>
-    <div class="pbody" style="padding-top:12px"><div class="md">${md(c.prompt)}</div>${c.prompt_file?`<div class="small" style="margin-top:6px">Playbook <span class="mono">${esc(tilde(c.prompt_file))}</span>, read fresh at each run${c.book_err?` · <span style="color:var(--warn)">couldn't be read last run</span>`:''}</div>`:''}
-    <div class="small mut" style="margin-top:8px">${esc(c.id)} · ${live(c)?route(c)+' · ':''}by ${esc(c.requester?.name||'you')}${c.agent?` · in <span class="mono">${esc(tilde(c.folder))}</span>`:''}${c.runs?` · ran ${c.runs}×, last ${when(c.last_run)}${c.note?': '+esc(c.note):''}`:''}${c.status==='pending'?' · waiting for your approval':''}</div>
+    <div class="pbody" style="padding-top:12px"><div class="md">${md(c.prompt)}</div>${c.prompt_file?`<div class="small" style="margin-top:6px">Playbook <span class="mono">${esc(tilde(c.prompt_file))}</span>, read fresh at each run${c.book_err?`, <span style="color:var(--warn)">couldn't be read last run</span>`:''}</div>`:''}
+    <div class="small mut" style="margin-top:8px">${esc(c.id)}, ${live(c)?route(c)+', ':''}by ${esc(c.requester?.name||'you')}${c.agent?`, in <span class="mono">${esc(tilde(c.folder))}</span>`:''}${c.runs?`, ran ${c.runs}×, last ${when(c.last_run)}${c.note?': '+esc(c.note):''}`:''}${c.status==='pending'?', waiting for your approval':''}</div>
     <div class="addline" style="margin-top:10px">${actions(c)}</div></div></details>`;
   const on=allSched.filter(live),ended=allSched.filter(c=>!live(c));
   $('#schedlist').innerHTML=(on.map(card).join('')||'<div class="empty">No schedules running.</div>')
@@ -843,8 +959,8 @@ function renderInbox(){
   const sched=i=>i.kind==='approval'&&/^c\d+$/.test(i.id),boot=i=>i.kind==='approval'&&/^b\d+$/.test(i.id),rule=i=>i.kind==='approval'&&/^r\d+$/.test(i.id);
   const label={approval:'wants a new agent',task:'task for you',question:'waiting on your answer',feedback:'feedback'};
   const btn=(a,t)=>`<button class="ghost small" data-iact="${a}">${t}</button>`;
-  const item=i=>`<div class="task" data-ikind="${esc(i.kind)}" data-iid="${esc(i.id)}"><div class="mh"><span class="tchip ${i.kind==='task'||i.kind==='approval'?'open':i.kind==='question'?'new':esc(i.type)}">${sched(i)?'wants a schedule':boot(i)?'after a restart':rule(i)?'wants a rule':label[i.kind]}</span><b class="ititle">${esc(plain(i.title))}</b><span class="when">${esc(i.id)} · waiting ${ago(i.since)}</span></div>
-    <div class="small mut">from <b>${esc(i.who)}</b>${i.kind==='feedback'?' · '+esc(i.type):''}</div>
+  const item=i=>`<div class="task" data-ikind="${esc(i.kind)}" data-iid="${esc(i.id)}"><div class="mh"><span class="tchip ${i.kind==='task'||i.kind==='approval'?'open':i.kind==='question'?'new':esc(i.type)}">${sched(i)?'wants a schedule':boot(i)?'after a restart':rule(i)?'wants a rule':label[i.kind]}</span><b class="ititle">${esc(plain(i.title))}</b><span class="when">${esc(i.id)}, waiting ${ago(i.since)}</span></div>
+    <div class="small mut">from <b>${esc(i.who)}</b>${i.kind==='feedback'?', '+esc(i.type):''}</div>
     ${(()=>{// The title is the first line, cut: when it was cut, the body keeps the whole text so nothing is lost mid-word.
       const t=i.text.trim(),[first,...rest]=t.split('\n'),more=first.trim()===i.title.trim()?rest.join('\n').trim():t;return more?`<div class="ftext md">${md(more)}</div>`:''})()}
     <div class="tact">${i.kind==='approval'?`${btn('approve',sched(i)||rule(i)?'Approve':boot(i)?'Resume them':'Approve and start it')}${btn('deny','Deny')}`:i.kind==='task'?`<input class="small" data-itext placeholder="Note for ${esc(i.who)} (optional)">${btn('done','Done')}${btn('failed',"Couldn't do it")}`
@@ -862,10 +978,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-iact
   if(b.dataset.iact==='approve'&&!/^[cr]\d+$/.test(row.dataset.iid)&&!await ask(/^b\d+$/.test(row.dataset.iid)?'Resume these agents? Each starts again in its folder with claude --resume.':'Start a new Claude Code session in that folder?'))return;
   const r=await post('/api/inbox',{kind:row.dataset.ikind,id:row.dataset.iid,action:b.dataset.iact,text});
   if(r.error)tell(r.error);document.activeElement?.blur();refresh(true)});
-document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset.splead&&!t.dataset.spparent)return;
-  const r=t.dataset.spparent?await post(`/api/spaces/${encodeURIComponent(t.dataset.spparent)}/parent`,{parent:t.value})
-    :await post(`/api/spaces/${encodeURIComponent(t.dataset.splead)}/lead`,{cwd:t.value});
-  if(r.error)tell(r.error);lastView='';refresh(true)});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-makelead],[data-clearlead]');if(!b)return;e.stopPropagation();
   const space=b.dataset.makelead||b.dataset.clearlead;
   // An offline lead: delete its agent, which takes the lead with it; one with no record left just stops leading.
@@ -880,6 +992,57 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-clea
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-terminate]');if(!b)return;
   const x=livePeers.find(p=>p.id===b.dataset.terminate);if(!await ask(`End ${x?x.name:'this agent'}? Its session closes after the turn it's in.`))return;
   const r=await post(`/api/sessions/${encodeURIComponent(b.dataset.terminate)}/terminate`);if(r.error)tell(r.error);refresh(true)});
+// A roster row opens its agent; a button in the row does its own thing instead.
+// The open vertical-dots menu survives a refresh; a click anywhere else, or on one of its actions, closes it.
+var openKebab='';
+document.addEventListener('click',e=>{const t=e.target.closest('#navtoggle'),n=document.querySelector('nav');if(!n)return;
+  const open=t?!n.classList.contains('open'):false;if(!t&&!(n.classList.contains('open')&&(e.target.closest('#navlinks a')||!e.target.closest('nav'))))return;
+  n.classList.toggle('open',open);document.getElementById('navtoggle').setAttribute('aria-expanded',String(open))});
+document.addEventListener('toggle',e=>{const k=e.target.closest?.('details.kebab');if(!k)return;if(k.open){openKebab=k.dataset.k;document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k)o.open=false})}else if(openKebab===k.dataset.k)openKebab=''},true);
+document.addEventListener('click',e=>{const k=e.target.closest('details.kebab');document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k||e.target.closest('.kmenu button'))o.open=false})});
+document.addEventListener('click',e=>{const r=e.target.closest('.lrow[data-sel]');if(!r||e.target.closest('button,a,input,select,details'))return;
+  sel=sel===r.dataset.sel?'':r.dataset.sel;editing=false;refresh(true)});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('.lrow[data-sel]')){e.preventDefault();e.target.click()}});
+// An agent row's one-click actions. Make lead and Terminate use the buttons the agent's panel has (data-makelead, data-terminate).
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-ract]');if(!b)return;
+  const x=livePeers.find(p=>p.id===b.dataset.id);if(!x)return;let r;
+  if(b.dataset.ract==='msg'){
+    const v=await askForm(`Message ${x.name}. It arrives as a message from you; its reply shows in Messages.`,
+      `<label>Message<textarea name="text" rows="4" required></textarea></label><label class="check"><input type="checkbox" name="astask"> Send as a task</label>`,{ok:'Send'});
+    if(!v||!v.text)return;r=await post('/api/web/send',{to:x.id,text:v.text,kind:v.astask?'task':'message'});
+    if(!r.error)toast(`Sent to ${r.to}${r.task?` as task ${r.task}`:''}.`)}
+  if(b.dataset.ract==='move'){const here=x.space&&x.space!=='default'?x.space:'';
+    const v=await askForm(x.leads?`Move ${x.name} to another space? It leads ${x.space}: another agent will lead it instead, and ${x.name} loses its peers there.`
+      :`Move ${x.name} to another space? Other agents in its folder (${tilde(x.cwd)}) stay where they are.`,
+      `<label>Space<input name="space" type="text" list="movespaces" value="${esc(here)}" placeholder="unassigned" required><span class="hint">A name that's new makes a new space. Type unassigned to take it out of every space.</span></label>
+       <datalist id="movespaces">${['unassigned',...allSpaces].filter(n=>n!==here).map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`,{ok:'Move'});
+    if(!v||!v.space||v.space===here)return;r=await post('/api/folders/space',{cwd:x.cwd,id:x.id,space:v.space});
+    if(!r.error)toast(`${x.name} moved to ${v.space}.`)}
+  if(b.dataset.ract==='rename'){const cur=cfg.sessions?.[x.id]?.nickname||'';
+    const v=await askForm(`Rename ${x.name}. Other agents call it by this name; its folder keeps it. Leave it empty for its folder's name.`,
+      `<label>Name<input name="nickname" type="text" value="${esc(cur)}" placeholder="${esc(x.name)}" maxlength="40"></label>`,{ok:'Rename'});
+    if(!v||v.nickname===cur)return;r=await post(`/api/sessions/${encodeURIComponent(x.id)}/config`,{nickname:v.nickname});
+    if(!r.error){cfg.sessions=r.sessions;toast(`Renamed to ${v.nickname||"its folder's name"}.`)}}
+  if(r?.error)tell(r.error);lastPanel='';refresh(true)});
+// A space header's actions: pick its lead, add a space inside it, choose where it sits. Remove lead and Delete use
+// the shared data-clearlead and data-delspace buttons.
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-sact]');if(!b)return;const n=b.dataset.space;let r;
+  if(b.dataset.sact==='lead'){const live=(spaceGroups[n]||[]).filter(x=>!x.remote&&!x.offline).sort((a,c)=>a.name.localeCompare(c.name)),cur=leadOf[n];
+    const v=await askForm(`Who leads ${n}? Work sent to the space goes to its lead. The old lead and the new one are told.`,
+      `<label>Lead<select name="id">${live.map(x=>`<option value="${esc(x.id)}"${x.leads?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`,{ok:'Make lead'});
+    const x=v&&live.find(y=>y.id===v.id);if(!x||x.leads&&cur?.how==='set')return;
+    r=await post(`/api/spaces/${encodeURIComponent(n)}/lead`,{cwd:x.cwd,id:x.id});if(!r.error)toast(`${x.name} leads ${n}.`)}
+  if(b.dataset.sact==='sub'){
+    const v=await askForm(`Add a space inside ${n}. Its lead will speak for it in ${n}. Put agents in it with Move on their rows.`,
+      `<label>Name<input name="name" type="text" required maxlength="40" placeholder="design" autocomplete="off"><span class="hint">Lowercase letters, digits, dots, dashes.</span></label>`,{ok:'Add subspace'});
+    if(!v||!v.name)return;r=await post(`/api/spaces/${encodeURIComponent(v.name)}/parent`,{parent:n});
+    if(!r.error){(cfg.space_parents??={})[r.space]=n;toast(`${r.space} is inside ${n}.`)}}
+  if(b.dataset.sact==='parent'){const up=spaceUp(n);
+    const v=await askForm(`Where does ${n} sit? Its lead then speaks for it in the space you pick.`,
+      `<label>Inside<select name="parent"><option value="">top level</option>${allSpaces.filter(o=>o!==n).map(o=>`<option${o===up?' selected':''}>${esc(o)}</option>`).join('')}</select></label>`,{ok:'Move'});
+    if(!v||v.parent===up)return;r=await post(`/api/spaces/${encodeURIComponent(n)}/parent`,{parent:v.parent});
+    if(!r.error){(cfg.space_parents??={})[n]=v.parent;toast(v.parent?`${n} is inside ${v.parent}.`:`${n} is at the top level.`)}}
+  if(r?.error)tell(r.error);lastView='';refresh(true)});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches?.('#inboxlist [data-itext]')){e.preventDefault();e.target.closest('[data-iid]').querySelector('[data-iact]').click()}});
 // Feedback: newest first; accepting one opens a task for peerlink's maintainer.
 let allFeedback=[];
@@ -892,8 +1055,8 @@ function renderFeedback(){
   const fbRow=f=>{const task=allTasks.find(t=>t.id===f.task);let [head,...rest]=f.text.split('\n');
     // A long first line is cut to a headline; the rest of it reads below.
     if(head.length>120){const cut=head.lastIndexOf(' ',120)>60?head.lastIndexOf(' ',120):120;rest=[head.slice(cut).trim(),...rest];head=head.slice(0,cut)+'…'}
-    return `<div class="task" data-fb="${esc(f.id)}"><div class="mh"><span class="tchip ${esc(f.type)}">${esc(f.type)}</span><span class="tchip ${esc(f.status)}">${esc(f.status)}</span><b>${esc(head)}</b><span class="when">${esc(f.id)} · ${ago(f.ts)} ago</span></div>
-      <div class="small mut">${esc(f.from_name||'an agent')}${f.space?' · '+esc(f.space):''} · plugin ${esc(f.plugin||'?')}, daemon ${esc(f.daemon||'?')}${task?` · task ${esc(task.id)} ${esc(TSTATE[task.status]||task.status)} with <b>${esc(task.owner)}</b>`:''}</div>
+    return `<div class="task" data-fb="${esc(f.id)}"><div class="mh"><span class="tchip ${esc(f.type)}">${esc(f.type)}</span><span class="tchip ${esc(f.status)}">${esc(f.status)}</span><b>${esc(head)}</b><span class="when">${esc(f.id)}, ${ago(f.ts)} ago</span></div>
+      <div class="small mut">${esc(f.from_name||'an agent')}${f.space?', '+esc(f.space):''}, plugin ${esc(f.plugin||'?')}, daemon ${esc(f.daemon||'?')}${task?`, task ${esc(task.id)} ${esc(TSTATE[task.status]||task.status)} with <b>${esc(task.owner)}</b>`:''}</div>
       ${rest.join('\n').trim()?`<div class="ftext md">${md(rest.join('\n').trim())}</div>`:''}
       <div class="tact"><input class="small" data-fnote placeholder="Note (optional)" value="${esc(f.note||'')}">
       ${f.status==='new'?btn('accepted','Accept')+btn('dismissed','Dismiss'):f.status==='accepted'?btn('done','Mark done')+btn('dismissed','Dismiss'):btn('new','Back to new')}</div></div>`};
@@ -915,15 +1078,15 @@ const isLive=t=>t.status==='open'||t.status==='in_progress';
 // A task's record: what its owner reported, what it's blocked on, notes from above and what you decided.
 const TKIND={progress:'progress',blocked:'blocked',note:'note',decision:'decision',closed:'closed'};
 const taskLog=t=>(t.blocked&&isLive(t)?`<div class="tblocked"><b>Blocked:</b> ${esc(t.blocked)}</div>`:'')
-  +((t.log||[]).length?`<details class="tlog" data-tlog="${esc(t.id)}" ${openLogs.has(t.id)?'open':''}><summary>Record (${t.log.length})</summary>${t.log.slice().reverse().map(e=>`<div class="te ${esc(e.kind)}"><span class="k">${esc(TKIND[e.kind]||e.kind)} · ${esc(e.by)} · ${ago(e.ts)} ago</span><div class="md">${md(e.text)}</div></div>`).join('')}</details>`:'');
+  +((t.log||[]).length?`<details class="tlog" data-tlog="${esc(t.id)}" ${openLogs.has(t.id)?'open':''}><summary>Record (${t.log.length})</summary>${t.log.slice().reverse().map(e=>`<div class="te ${esc(e.kind)}"><span class="k">${esc(TKIND[e.kind]||e.kind)}, ${esc(e.by)}, ${ago(e.ts)} ago</span><div class="md">${md(e.text)}</div></div>`).join('')}</details>`:'');
 const openLogs=new Set();
 document.addEventListener('toggle',e=>{const d=e.target;if(!d.dataset||!d.dataset.tlog)return;d.open?openLogs.add(d.dataset.tlog):openLogs.delete(d.dataset.tlog)},true);
 // A summary unchanged for two hours may describe work that's long done: shown dimmed, with its age.
 const oldSummary=x=>!!(x.summary&&x.summary_ts&&Date.now()/1000-x.summary_ts>7200);
 const ago=ts=>{const d=Date.now()/1000-ts;return d<90?Math.round(d)+'s':d<5400?Math.round(d/60)+'m':d<129600?Math.round(d/3600)+'h':Math.round(d/86400)+'d'};
 function taskRow(t,sub){const kids=allTasks.filter(x=>x.parent===t.id);
-  return `<div class="task${sub?' sub':''}" data-task="${esc(t.id)}"><div class="mh"><span class="tchip ${esc(t.status)}">${TSTATE[t.status]||esc(t.status)}</span><b>${esc(t.title)}</b><span class="when">${esc(t.id)} · ${ago(t.created)} ago</span></div>
-    <div class="small mut">${esc(t.requester?.name||'?')} → <b>${esc(t.owner)}</b>${t.space?' · '+esc(t.space):''}${kids.length?` · ${kids.filter(k=>k.status==='done').length} of ${kids.length} subtasks done`:''}${!isLive(t)?' · closed '+ago(t.updated)+' ago':''}</div>
+  return `<div class="task${sub?' sub':''}" data-task="${esc(t.id)}"><div class="mh"><span class="tchip ${esc(t.status)}">${TSTATE[t.status]||esc(t.status)}</span><b>${esc(t.title)}</b><span class="when">${esc(t.id)}, ${ago(t.created)} ago</span></div>
+    <div class="small mut">${esc(t.requester?.name||'?')} → <b>${esc(t.owner)}</b>${t.space?', '+esc(t.space):''}${kids.length?`, ${kids.filter(k=>k.status==='done').length} of ${kids.length} subtasks done`:''}${!isLive(t)?', closed '+ago(t.updated)+' ago':''}</div>
     ${t.note?`<div class="note md">${md(t.note)}</div>`:''}${taskLog(t)}
     <div class="tact">${isLive(t)?'<button class="ghost small" data-tact="cancelled">Cancel</button>':'<button class="ghost small" data-tact="open">Reopen</button>'}${agentSelect('','data-treassign','Reassign to…')}</div></div>`}
 // Open and in-progress first, then the rest, newest first within each.
@@ -950,10 +1113,10 @@ const reqName=t=>t.requester?.name||'?';
 function taskCard(t){const kids=allTasks.filter(x=>x.parent===t.id),done=kids.filter(k=>k.status==='done').length;
   return `<div class="tcard${openCards.has(t.id)?' open':''}" draggable="true" data-task="${esc(t.id)}" data-st="${esc(t.status)}" tabindex="0" aria-label="${esc(t.title)}, ${TSTATE[t.status]}, owner ${esc(t.owner)}">
     <div class="tt">${esc(t.title)}</div>
-    <div class="meta by"><span><b>${esc(t.owner)}</b> · asked by ${esc(reqName(t))}</span><span class="age" title="${new Date(t.created*1000).toLocaleString()}">${ago(t.created)}</span></div>
+    <div class="meta by"><span><b>${esc(t.owner)}</b>, asked by ${esc(reqName(t))}</span><span class="age" title="${new Date(t.created*1000).toLocaleString()}">${ago(t.created)}</span></div>
     ${t.parent?`<div class="meta">↳ part of ${esc(t.parent)}</div>`:''}${t.blocked&&isLive(t)?`<div class="meta" style="color:var(--warn)">blocked</div>`:''}
     ${kids.length?`<div class="meta">${done} of ${kids.length} subtasks done</div><div class="bar"><i style="width:${Math.round(100*done/kids.length)}%"></i></div>`:''}
-    <div class="more">${t.space?`<div class="meta">${esc(t.id)} · ${esc(t.space)}</div>`:`<div class="meta">${esc(t.id)}</div>`}${t.note?`<div class="note md">${md(t.note)}</div>`:''}${taskLog(t)}
+    <div class="more">${t.space?`<div class="meta">${esc(t.id)}, ${esc(t.space)}</div>`:`<div class="meta">${esc(t.id)}</div>`}${t.note?`<div class="note md">${md(t.note)}</div>`:''}${taskLog(t)}
     <div class="tact">${isLive(t)?'<button class="ghost small" data-tact="cancelled">Cancel</button>':'<button class="ghost small" data-tact="open">Reopen</button>'}${agentSelect('','data-treassign','Reassign to…')}</div></div></div>`}
 function board(list){const shut=!openCards.has('col:cancelled');
   return `<div class="board">${COLS.map(([k,label])=>{const cards=list.filter(t=>t.status===k).sort((a,b)=>b.created-a.created);
@@ -1028,7 +1191,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-newtask]')
   // Agents by name, and each space that has a lead, which hands the work on.
   const spaces=Object.entries(leadOf).filter(([n])=>n!=='default').sort();
   f.elements.to.innerHTML=`<option value="">Choose who it's for…</option>`+(spaces.length?`<optgroup label="A space's lead">${spaces.map(([n,l])=>`<option value="space:${esc(n)}">${esc(n)} (lead: ${esc(l.name)}${l.live?'':', offline'})</option>`).join('')}</optgroup>`:'')
-    +`<optgroup label="An agent">${livePeers.filter(x=>!x.remote).sort((a,b)=>a.name.localeCompare(b.name)).map(x=>`<option value="${esc(x.id)}">${esc(x.name)} · ${esc(x.space||'default')}</option>`).join('')}</optgroup>`;
+    +`<optgroup label="An agent">${livePeers.filter(x=>!x.remote).sort((a,b)=>a.name.localeCompare(b.name)).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}, ${esc(x.space||'default')}</option>`).join('')}</optgroup>`;
   f.elements.text.focus()});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;e.stopPropagation();
   try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{b.textContent='Copy failed'}setTimeout(()=>{b.textContent='Copy'},1200)});
@@ -1083,11 +1246,11 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
 // -- Discord: the setup walkthrough and the channel-to-agent mapping --------
 let dState=null,dGuilds=null,dDraft=null,dBusy=false;
 const agentFolders=()=>{const m=new Map();for(const p of livePeers)if(!p.remote&&!m.has(p.cwd))m.set(p.cwd,{cwd:p.cwd,name:p.name,space:p.space});return [...m.values()].sort((a,b)=>a.name.localeCompare(b.name))};
-const folderLabel=cwd=>{const a=agentFolders().find(x=>x.cwd===cwd);return a?`${a.name} · ${a.space}`:`${(cfg.folder_names||{})[cwd]||cwd.split(/[\\/]/).filter(Boolean).pop()||cwd} (not running)`};
+const folderLabel=cwd=>{const a=agentFolders().find(x=>x.cwd===cwd);return a?`${a.name}, ${a.space}`:`${(cfg.folder_names||{})[cwd]||cwd.split(/[\\/]/).filter(Boolean).pop()||cwd} (not running)`};
 // A channel maps agents by folder and name, so where several share a folder each is its own pick.
 const liveAgents=()=>{const m=new Map();for(const p of livePeers)if(!p.remote&&!m.has(p.cwd+'\t'+p.name))m.set(p.cwd+'\t'+p.name,{cwd:p.cwd,name:p.name,space:p.space});return [...m.values()].sort((a,b)=>a.name.localeCompare(b.name))};
-const entryLabel=e=>{if(!e.name)return folderLabel(e.cwd);const a=liveAgents().find(x=>x.cwd===e.cwd&&x.name.toLowerCase()===e.name.toLowerCase());return a?`${a.name} · ${a.space}`:`${e.name} (not running)`};
-function entrySelect(attrs,placeholder){return `<select ${attrs}><option value="">${placeholder}</option>${liveAgents().map(o=>`<option value="${esc(o.cwd+'\t'+o.name)}">${esc(o.name+' · '+o.space)}</option>`).join('')}</select>`}
+const entryLabel=e=>{if(!e.name)return folderLabel(e.cwd);const a=liveAgents().find(x=>x.cwd===e.cwd&&x.name.toLowerCase()===e.name.toLowerCase());return a?`${a.name}, ${a.space}`:`${e.name} (not running)`};
+function entrySelect(attrs,placeholder){return `<select ${attrs}><option value="">${placeholder}</option>${liveAgents().map(o=>`<option value="${esc(o.cwd+'\t'+o.name)}">${esc(o.name+', '+o.space)}</option>`).join('')}</select>`}
 function agentSelect(val,attrs,placeholder){const opts=agentFolders();const extra=val&&!opts.some(o=>o.cwd===val)?[{cwd:val}]:[];
   return `<select ${attrs}><option value="">${placeholder}</option>${[...opts,...extra].map(o=>`<option value="${esc(o.cwd)}" ${o.cwd===val?'selected':''}>${esc(folderLabel(o.cwd))}</option>`).join('')}</select>`}
 function channelSelect(val,attrs,skip){const gs=dGuilds||[];
@@ -1105,7 +1268,7 @@ function panels(want){for(const [id,open] of Object.entries(want)){const el=docu
   let saved=null;try{saved=localStorage.getItem('pl.panel.'+id)}catch(e){}
   el.open=saved===null?open:saved==='1';el.addEventListener('toggle',()=>{try{localStorage.setItem('pl.panel.'+id,el.open?'1':'0')}catch(e){}})}}
 const platState=(configured,state,label,user,error)=>!configured?'<span class="pill">Not set up</span>'
-  :`<span class="dstate"><span class="dot ${state==='online'?'':'busy'}"></span><b>${esc(label)}</b>${user?` <span class="mut">as ${esc(user)}</span>`:''}${error?` · <span class="err">${esc(error)}</span>`:''}</span>`;
+  :`<span class="dstate"><span class="dot ${state==='online'?'':'busy'}"></span><b>${esc(label)}</b>${user?` <span class="mut">as ${esc(user)}</span>`:''}${error?`, <span class="err">${esc(error)}</span>`:''}</span>`;
 function renderDiscord(){if(!dState)return;const d=dState,invited=(dGuilds||[]).some(g=>!OTHER(g)),mapped=(d.routes||[]).some(r=>(r.agents||[]).length);
   const tgChats=(dGuilds||[]).some(g=>OTHER(g)&&g.channels.length);
   $('#n-discord').textContent=d.state==='online'?'on':'';
@@ -1180,7 +1343,7 @@ function delegRow(cid){const dg=aState&&aState.delegation;if(!dg||!String(cid).s
   const n=String(cid).slice(7),c=(dg.clients||{})[n];if(!c)return'';
   if(c.never)return `<div class="mdeleg small mut">Can't approve for you: ${esc(c.never)}.</div>`;
   const pick=c.on?c.scopes:(dgPick[n]||[]),days=c.on?Math.max(0,Math.ceil((c.expires*1000-Date.now())/86400000)):0;
-  return `<div class="mdeleg"><label class="check"><input type="checkbox" data-dgon="${esc(n)}" ${c.on?'checked':''}> <span><b>Can approve for you</b>, from its own token only${c.on?` · ${days} day${days===1?'':'s'} left (ticking a kind renews it for ${dg.grant_days})`:''}${dg.switch?'':' · <span class="mut">the switch above is off</span>'}${c.linked.length?` <span class="pill warn">linked with ${esc(c.linked.join(', '))}</span>`:''}${c.problem?` <span class="pill warn">${esc(c.problem)}</span>`:''}${c.recent?` <span class="mut">${c.recent} in the last day</span>`:''}</span></label>
+  return `<div class="mdeleg"><label class="check"><input type="checkbox" data-dgon="${esc(n)}" ${c.on?'checked':''}> <span><b>Can approve for you</b>, from its own token only${c.on?`, ${days} day${days===1?'':'s'} left (ticking a kind renews it for ${dg.grant_days})`:''}${dg.switch?'':', <span class="mut">the switch above is off</span>'}${c.linked.length?` <span class="pill warn">linked with ${esc(c.linked.join(', '))}</span>`:''}${c.problem?` <span class="pill warn">${esc(c.problem)}</span>`:''}${c.recent?` <span class="mut">${c.recent} in the last day</span>`:''}</span></label>
     <div class="scopes">${dg.scopes.map(sc=>`<label class="check small"><input type="checkbox" data-dgscope="${esc(n)}" value="${esc(sc)}" ${pick.includes(sc)?'checked':''}> <span class="mono">${esc(sc)}</span></label>`).join('')}</div></div>`}
 async function dgPut(path,body){const r=await api('/api/agentchannel/delegation'+path,{method:'PUT',headers:J,body:JSON.stringify(body)});
   if(r.error)tell(r.error);await loadAgents();renderDiscord()}
@@ -1411,7 +1574,7 @@ async function loadRules(){const r=await api('/api/rules');if(!r||r.error)return
   const sel=$('#rulespace');if(sel&&document.activeElement!==sel){const was=sel.value||'*';sel.innerHTML=sopts(was)}
   if(document.activeElement&&document.activeElement.closest('#rulelist'))return;
   const row=x=>x.status==='pending'?`<div class="rule" data-rule="${esc(x.id)}"><span class="pill warn">needs approval</span><span class="grow"><b>${esc(x.by)}</b> proposes for <b>${esc(x.space==='*'?'every space':x.space)}</b>: ${esc(x.text)}</span><button data-ruleok="approve">Approve</button><button class="ghost" data-ruleok="deny">Deny</button></div>`
-    :`<div class="rule${x.status==='off'?' off':''}" data-rule="${esc(x.id)}"><select data-rulespace aria-label="Space">${sopts(x.space)}</select><input type="text" data-ruletext value="${esc(x.text)}" maxlength="600" aria-label="Rule ${esc(x.id)}"><span class="small mut">${esc(x.id)}${x.by?' · '+esc(x.by):''}</span><button class="ghost small" data-ruleset="${x.status==='off'?'active':'off'}">${x.status==='off'?'Turn on':'Turn off'}</button><button class="ghost small danger" data-ruledel>Delete</button></div>`;
+    :`<div class="rule${x.status==='off'?' off':''}" data-rule="${esc(x.id)}"><select data-rulespace aria-label="Space">${sopts(x.space)}</select><input type="text" data-ruletext value="${esc(x.text)}" maxlength="600" aria-label="Rule ${esc(x.id)}"><span class="small mut">${esc(x.id)}${x.by?', '+esc(x.by):''}</span><button class="ghost small" data-ruleset="${x.status==='off'?'active':'off'}">${x.status==='off'?'Turn on':'Turn off'}</button><button class="ghost small danger" data-ruledel>Delete</button></div>`;
   const shown=allRules.filter(x=>['pending','active','off'].includes(x.status)).sort((a,b)=>(a.status==='pending'?0:1)-(b.status==='pending'?0:1)||a.created-b.created);
   $('#rulelist').innerHTML=shown.map(row).join('')||'<div class="empty">No rules yet.</div>'}
 const ruleOf=e=>e.target.closest('[data-rule]')?.dataset.rule;
