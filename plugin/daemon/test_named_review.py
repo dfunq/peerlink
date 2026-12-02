@@ -74,7 +74,7 @@ class StartTest(InProcess):
 
     def test_a_named_agent_gets_its_memory_however_it_starts(self):
         self.named("web", memory="/x/mem")
-        want = ["--settings", json.dumps({"autoMemoryDirectory": "/x/mem"})]
+        want = ["--settings", json.dumps({"autoMemoryDirectory": os.path.abspath("/x/mem")})]
         self.assertEqual(d.launch_args({"declares": "web", "model": "opus"}), ["--model", "opus", *want])
         self.assertEqual(d.launch_args({"declares": "web", "resume": "abc"}), ["--resume", "abc", *want])
         self.assertEqual(d.launch_args({"declares": "", "model": "opus"}), ["--model", "opus"])
