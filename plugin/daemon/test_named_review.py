@@ -139,6 +139,37 @@ class HeldMailTest(InProcess):
             self.assertEqual(d.approval_channel(web), "123")
 
 
+class HeldForTest(InProcess):
+    def setUp(self):
+        super().setUp()
+        self.named("web", space="home")
+        d.agents["a1"] = {"id": "a1", "declared": "web", "name": "web", "seen": 100}
+        d.agents["a2"] = {"id": "a2", "declared": "web", "name": "web", "seen": 200}
+        d.config["agent_spaces"] = {"a1": "secret", "a2": "acme"}
+
+    def test_of_two_records_under_its_name_the_one_seen_last_counts(self):
+        held = d.held_for("web")
+        self.assertEqual((held["agent"], d.space_of(held)[0]), ("a2", "acme"))
+        d.agents["a1"]["seen"] = 300
+        self.assertEqual(d.space_of(d.held_for("web"))[0], "secret")
+
+    def test_the_agent_its_session_has_counts_before_any_other_record(self):
+        # A session split off from its record in another terminal, now quiet past its ttl.
+        d.agents["a3"] = {"id": "a3", "name": "web", "seen": 50}
+        d.sessions["s-web"] = {"id": "s-web", "name": "web", "declared": "web", "agent": "a3", "cwd": "/x/web", "last_seen": 50}
+        d.config["agent_spaces"]["a3"] = "ops"
+        self.assertIsNone(d.live_named("web"))
+        self.assertEqual(d.space_of(d.held_for("web"))[0], "ops")
+        d.agents.pop("a3")  # deleted in the web UI: its id counts for nothing
+        self.assertEqual(d.held_for("web")["agent"], "a2")
+
+    def test_one_that_never_ran_sits_where_its_file_says(self):
+        d.agents.clear()
+        held = d.held_for("web")
+        self.assertNotIn("agent", held)
+        self.assertEqual(d.space_of(held)[0], "home")
+
+
 class SpaceYouSetTest(unittest.TestCase):
     def test_a_stopped_one_is_reached_in_the_space_you_moved_it_to(self):
         with Rig(env={"PEERLINK_TEST": "1"}) as rig:

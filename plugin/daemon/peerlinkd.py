@@ -3928,8 +3928,11 @@ def lead_target(sender_rec, word, spaces):
 
 def held_for(name):
     """Where a message to a named agent that isn't running waits: under its name, for as long as it has a file. It
-    carries the agent's id, so space_of() puts it in the space you set for it in the web UI."""
-    aid = next((a["id"] for a in agents.values() if a.get("declared") == name), "")
+    carries the agent's id, so space_of() puts it in the space you set for it in the web UI: the one its session has
+    (one gone quiet isn't forgotten yet), else of the records under its name the one seen last, not an older one."""
+    ran = [r for r in sessions.values() if r.get("declared") == name and r.get("agent") in agents]
+    known = [a for a in agents.values() if a.get("declared") == name]
+    aid = max(ran, key=lambda r: r.get("last_seen") or 0)["agent"] if ran else max(known, key=lambda a: a.get("seen") or 0)["id"] if known else ""
     return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name, **({"agent": aid} if aid else {})}
 
 
