@@ -142,12 +142,12 @@ class BetweenAgents(unittest.TestCase):
 
     def check(self, rig, agent, **body):
         self.assertTrue(os.path.exists(os.path.join(rig.home, "config.json")))
-        before = len(rig.call("GET", "/api/messages")[1]["messages"])
+        before = len(rig.user("GET", "/api/messages")["messages"])
         for bad in (["config.json"], ["./key"], "config.json"):
             code, out = agent.send(ok=False, text="see this", files=bad, **body)
             self.assertEqual(code, 400, out)
             self.assertIn("path", out["error"])
-        self.assertEqual(len(rig.call("GET", "/api/messages")[1]["messages"]), before)
+        self.assertEqual(len(rig.user("GET", "/api/messages")["messages"]), before)
 
     def test_peer_reply_task_space_lead_announcement_and_user(self):
         rig = self.rig()

@@ -102,7 +102,7 @@ class SessionSecret(unittest.TestCase):
         self.assertEqual(code, 200, out)
         self.assertEqual(boss.texts(), ["real"])
         # The secret goes nowhere a message goes.
-        for m in self.rig.call("GET", "/api/messages")[1]["messages"]:
+        for m in self.rig.user("GET", "/api/messages")["messages"]:
             self.assertNotIn(secret, json.dumps(m))
 
     def test_a_session_without_a_secret_beats_acks_and_sends_as_before(self):
@@ -115,6 +115,114 @@ class SessionSecret(unittest.TestCase):
         self.assertEqual(self.rig.call("POST", "/api/sessions/v-1/ack", {"ids": [mid]})[0], 200)
         self.assertEqual(self.say("v-1", boss.sid, "from v-1")[0], 200)
         self.assertEqual(boss.texts(), ["from v-1"])
+
+    def mail(self, sid, secret=None, how="header", both=False, extra=""):
+        """GET a session's own mail with the key: the secret in a header or in the query."""
+        headers = {"Cookie": self.rig.signed_in()} if both else {}
+        path = f"/api/messages?session={sid}{extra}"
+        if secret is not None and how == "header":
+            headers["X-Peerlink-Secret"] = str(secret)
+        elif secret is not None:
+            path += f"&secret={secret}"
+        return self.rig.call("GET", path, headers=headers)
+
+    def test_the_whole_log_and_a_conversation_are_read_only_in_the_browser(self):
+        boss, x = self.rig.agent("boss"), self.rig.agent("x")
+        boss.send(to=x.sid, text="between boss and x")
+        for path in ("/api/messages", "/api/messages?limit=1000", "/api/conversation?a=n:boss&b=n:x",
+                     "/api/snapshot", "/api/stream"):
+            for both in (False, True):  # the key with a signed-in cookie beside it gets no more than the key
+                with self.subTest(path=path, cookie=both):
+                    code, out = self.rig.call("GET", path, headers={"Cookie": self.rig.signed_in()} if both else {})
+                    self.assertEqual(code, 403, out)
+                    self.assertNotIn("between boss and x", json.dumps(out))
+        # Control: your browser reads all of it.
+        self.assertIn("between boss and x", [m["text"] for m in self.rig.user("GET", "/api/messages")["messages"]])
+        conv = self.rig.user("GET", "/api/conversation?a=n:boss&b=n:x")["messages"]
+        self.assertEqual([m["text"] for m in conv], ["between boss and x"])
+        self.assertIn("between boss and x", json.dumps(self.rig.user("GET", "/api/snapshot")["messages"]))
+
+    def test_a_key_caller_reads_only_its_own_sessions_mail_with_its_secret(self):
+        secret = self.start("s-1")
+        boss, x = self.rig.agent("boss"), self.rig.agent("x")
+        boss.send(to="s-1", text="to s-1")
+        self.assertEqual(self.say("s-1", boss.sid, "from s-1", secret=secret)[0], 200)
+        boss.send(to=x.sid, text="not s-1's")
+        for how in ("header", "query"):
+            for forged in (None, "", "guess", 7):
+                with self.subTest(how=how, forged=forged):
+                    code, out = self.mail("s-1", forged, how)
+                    self.assertEqual(code, 403, out)
+                    self.assertNotIn("messages", out)
+        # Control: with its secret, only its own mail, whichever pair or limit is asked for besides.
+        for how in ("header", "query"):
+            code, out = self.mail("s-1", secret, how, extra=f"&a={boss.sid}&b={x.sid}&limit=1000")
+            self.assertEqual(code, 200, out)
+            self.assertEqual(sorted(m["text"] for m in out["messages"]), ["from s-1", "to s-1"])
+        # Another session's secret opens nothing but its own.
+        other = self.start("s-2", pid=self.process().pid)
+        self.assertEqual(self.mail("s-1", other)[0], 403)
+        self.assertEqual(self.mail("s-2", other)[0], 200)
+
+    def test_a_session_that_has_a_secret_is_never_read_by_key_and_id_alone(self):
+        # Even when its secret no longer guards anything else: before it is shown back, and after the process ends.
+        given = self.reg("s-1", secret="")["secret"]
+        self.rig.agent("boss").send(to="s-1", text="to s-1")
+        self.assertEqual(self.mail("s-1")[0], 403)
+        self.assertEqual(self.mail("s-1", given)[0], 200)  # control
+        self.beat("s-1", secret=given)
+        self.end(self.proc)
+        self.assertEqual(self.beat("s-1")[0], 200)  # the process is gone: a resume isn't asked for it
+        self.assertEqual(self.mail("s-1")[0], 403)
+        self.assertEqual(self.mail("s-1", both=True)[0], 403)
+        self.assertEqual(self.mail("s-1", given)[0], 200)  # control
+        self.rig.crash()
+        self.assertEqual(self.mail("s-1")[0], 403)
+        self.assertEqual([m["text"] for m in self.mail("s-1", given)[1]["messages"]], ["to s-1"])  # control
+
+    def test_a_session_without_a_secret_reads_its_own_mail_by_id(self):
+        # An older plugin's session or an MCP client: no secret to show (an open limit, in the docs).
+        self.older("v-1")
+        boss, x = self.rig.agent("boss"), self.rig.agent("x")
+        boss.send(to="v-1", text="to v-1")
+        boss.send(to=x.sid, text="not v-1's")
+        code, out = self.mail("v-1")
+        self.assertEqual(code, 200, out)
+        self.assertEqual([m["text"] for m in out["messages"]], ["to v-1"])
+        # Control: a session that has one isn't read the same way.
+        self.start("s-1", pid=self.process().pid)
+        self.assertEqual(self.mail("s-1")[0], 403)
+
+    def test_the_cli_lists_its_sessions_mail_inside_an_agent_and_points_to_the_web_ui_outside(self):
+        self.older("v-1")
+        boss = self.rig.agent("boss")
+        boss.send(to="v-1", text="to v-1")
+        boss.send(to=self.rig.agent("x").sid, text="not v-1's")
+        secret = self.start("s-1", pid=self.process().pid)
+        boss.send(to="s-1", text="to s-1")
+
+        def cli(sid=None):
+            env = {k: v for k, v in self.rig.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
+            if sid:
+                env["CLAUDE_CODE_SESSION_ID"] = sid
+            daemon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "peerlinkd.py")
+            r = subprocess.run([sys.executable, daemon, "messages"], env=env, capture_output=True, text=True, timeout=30)
+            return r.returncode, r.stdout + r.stderr
+
+        code, out = cli("v-1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("to v-1", out)
+        self.assertNotIn("not v-1's", out)
+        code, out = cli()
+        self.assertNotEqual(code, 0)
+        self.assertIn("web UI", out)
+        self.assertNotIn("to v-1", out)
+        # A session with a secret: the CLI can't show it, and says where the mail is instead.
+        code, out = cli("s-1")
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("to s-1", out)
+        self.assertIn("web UI", out)
+        self.assertNotIn(secret, out)
 
     def test_before_the_first_heartbeat_and_after_the_process_ends_it_asks_for_none(self):
         # Given out but not shown back yet: a lost reply must not lock the real session out of its first heartbeat.

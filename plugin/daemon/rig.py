@@ -109,9 +109,10 @@ class Rig:
         except OSError:
             return ""
 
-    def call(self, method, path, body=None, user=False, token=""):
-        """One request: as an agent's plugin (the key), or as the user in the browser (a signed-in session)."""
-        headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{self.port}"}
+    def call(self, method, path, body=None, user=False, token="", headers=None):
+        """One request: as an agent's plugin (the key), or as the user in the browser (a signed-in session). `headers`
+        go with it besides, such as a cookie beside the key."""
+        headers = {"Content-Type": "application/json", "Host": f"127.0.0.1:{self.port}", **(headers or {})}
         if user:
             headers["Cookie"] = self.signed_in()
             if method != "GET":
@@ -259,7 +260,7 @@ class Agent:
         return out
 
     def summary(self, text):
-        self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "summary": text, "summary_kind": "model"})
+        self.rig.call("POST", f"/api/sessions/{self.sid}/heartbeat", {"busy": False, "summary": text, "summary_kind": "model", "secret": self.secret})
 
     def clear(self):
         """A /clear or resume: the same agent under a new session id, as the plugin announces it."""

@@ -278,7 +278,7 @@ class Daemon:
         with self.lock:
             if mid in self.seen:
                 return
-        code, out = self.call("GET", "/api/messages?limit=1000")
+        code, out = self.call("GET", f"/api/messages?session={quote(self.id)}&limit=1000")  # its own mail only
         parent = next((m for m in (out.get("messages") or []) if m.get("id") == mid), None) if code == 200 else None
         if not parent or self.id not in (parent.get("from"), parent.get("to")):
             raise Refused(f"{mid} isn't a message you sent or received")

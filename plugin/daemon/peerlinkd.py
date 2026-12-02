@@ -34,7 +34,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 if os.name == "nt":
     # The daemon has no console on Windows (it's started detached), so each console program it runs (hc, tasklist,
@@ -4548,6 +4548,19 @@ def secret_ok(sid, secret):
 NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
 
 
+def mail_readable(sid, secret):
+    """Whether a key caller may read session `sid`'s mail. Stricter than secret_ok: a session that was ever given a
+    secret is read only with it, also before it was shown back and after its process ended, since reading takes
+    nothing away from anyone. Called with the lock held."""
+    s = session_secrets.get(sid) or {}
+    return not s.get("hash") or hmac.compare_digest(s["hash"], secret_hash(secret))
+
+
+def session_mail(sid, limit):
+    """The messages a session sent or was sent, newest last. Called with the lock held."""
+    return [m for m in messages if sid in (m.get("from"), m.get("to"))][-limit:]
+
+
 def secret_shown(sid, secret):
     """A session showed the secret it was given: from now on it counts. Called with the lock held."""
     s = session_secrets.get(sid)
@@ -8728,6 +8741,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "Start clean works only from the web UI in your browser"})
             return self.reply(*start_clean(self.body().get("parts")))
 
+        # The whole message log, any two parties' conversation and the page that shows them are yours, in the browser:
+        # a caller with the key reads only one session's own mail, with that session's secret (GET /api/messages?session=).
+        reads_log = method == "GET" and (rest in (["snapshot"], ["stream"], ["conversation"])
+                                         or rest == ["messages"] and "session" not in q)
+        if reads_log and (not browser or self.key_ok()):
+            return self.reply(403, {"error": "the message log is read only in the web UI, in your browser; a session reads its own mail with GET /api/messages?session=<its id> and its secret"})
         if rest == ["snapshot"] and method == "GET":
             return self.reply(200, snapshot())
         if rest == ["stream"] and method == "GET":
@@ -9270,8 +9289,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"messages": conversation(q.get("a", [""])[0], q.get("b", [""])[0])})
         if rest == ["messages"]:
             if method == "GET":
+                limit = max(1, int(q.get("limit", ["100"])[0]))
                 with lock:
-                    return self.reply(200, {"messages": messages[-max(1, int(q.get("limit", ["100"])[0])):]})
+                    if "session" not in q:  # the browser's, checked above
+                        return self.reply(200, {"messages": messages[-limit:]})
+                    sid = q["session"][0]
+                    given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
+                    if not mail_readable(sid, given):
+                        return self.reply(403, NOT_THAT_SESSION)
+                    return self.reply(200, {"messages": session_mail(sid, limit)})
             if method == "POST":
                 b = self.body()
                 if self.via_remote and "@" not in str(b.get("from", "")):
@@ -9714,8 +9740,19 @@ def cli_peers(args):
 
 
 def cli_messages(args):
+    # Inside an agent, that session's own mail; the whole log is yours, in the browser.
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        sys.exit("The message log is read in the web UI: run `peerlink web`. Inside an agent, this lists that session's mail.")
     ensure_running()
-    for m in local_call("GET", "/api/messages?limit=20")["messages"]:
+    try:
+        mine = local_call("GET", f"/api/messages?session={quote(sid)}&limit=20")["messages"]
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+        sys.exit("This session's mail is behind its secret, which only its plugin holds: messages reach the agent in its "
+                 "turns, and the whole log is in the web UI (run `peerlink web`).")
+    for m in mine:
         when = time.strftime("%H:%M:%S", time.localtime(m["ts"]))
         print(f"{when} {m['id']:<5} {m['from_name']} -> {m['to_name']} [{m['status']}]: {m['text'][:100]}")
 
@@ -9904,7 +9941,7 @@ COMMANDS = {
     "status": (cli_status, "daemon version, agents, queued messages"),
     "issues": (cli_issues, "the last 20 problems agents reported with peerlink"),
     "peers": (cli_peers, "list live agents"),
-    "messages": (cli_messages, "the last 20 messages"),
+    "messages": (cli_messages, "inside an agent, the last 20 messages of its session"),
     "mute": (lambda a: cli_session_flag(a, "muted", True), "mute an agent by name"),
     "unmute": (lambda a: cli_session_flag(a, "muted", False), "unmute an agent"),
     "config": (cli_config, "show settings, or `config <name> [value]` to read or set one"),
