@@ -1684,6 +1684,40 @@ test('a session shows the secret the daemon gave it when it registers again, aft
   expect(daemon.posted.at(-1)!.body).toEqual({ secret: 's3cret' })
 })
 
+test('a session with a secret shows it on every heartbeat, ack and message it sends', async ($, on) => {
+  const { clock } = engine(on)
+  const inbox: any[] = []
+  const daemon = fakeDaemon(on, 1, null, inbox, { secret: 's3cret', wake_delay_s: 0 })
+  await $.session.start(START)
+  await settle()
+  inbox.push({ id: 'm7', from: 'discord:123', from_name: 'alex on Discord', from_host: 'discord', text: 'Ping', expects_reply: true, reply_to: null, hops: 0 })
+  for (let n = 0; n < 2; n++) {
+    await clock.advance(600000)
+    for (let i = 0; i < 10; i++) await settle()
+  }
+  await $.tool.call({ tool: 'mcp__peerlink__send_message', to: 'billing-api', text: 'hi' } as any)
+  const kinds = {
+    heartbeat: daemon.posted.filter(p => p.path.endsWith('/heartbeat') && 'busy' in p.body),
+    summary: daemon.posted.filter(p => p.path.endsWith('/heartbeat') && 'summary' in p.body),
+    ack: daemon.posted.filter(p => p.path.endsWith('/ack')),
+    send: daemon.posted.filter(p => p.path === '/api/messages'),
+  }
+  for (const [kind, calls] of Object.entries(kinds)) {
+    expect([kind, calls.length > 0]).toEqual([kind, true])
+    expect([kind, calls.map(p => p.body.secret)]).toEqual([kind, calls.map(() => 's3cret')])
+  }
+})
+
+test('a session the daemon gave no secret sends none', async ($, on) => {
+  const { clock } = engine(on)
+  const daemon = fakeDaemon(on)
+  await $.session.start(START)
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  await $.tool.call({ tool: 'mcp__peerlink__send_message', to: 'billing-api', text: 'hi' } as any)
+  expect(daemon.posted.filter(p => p.path !== '/api/sessions' && p.body && 'secret' in p.body && p.body.secret !== undefined)).toEqual([])
+})
+
 test('a reloaded plugin finds its session\'s secret', async ($, on) => {
   const { store } = engine(on)
   store.secrets = { 'me-session': 'kept' }

@@ -220,7 +220,7 @@ class Agent:
         inbox = out.get("inbox", [])
         self.seen += inbox
         if ack and inbox:
-            self.rig.call("POST", f"/api/sessions/{self.sid}/ack", {"ids": [m["id"] for m in inbox]})
+            self.rig.call("POST", f"/api/sessions/{self.sid}/ack", {"ids": [m["id"] for m in inbox], "secret": self.secret})
         return inbox
 
     def texts(self):
@@ -235,7 +235,7 @@ class Agent:
         return self.rig.wait(found, f"{self.name} to get a message with {part!r}; it has {[m['text'][:60] for m in self.seen]}", timeout)
 
     def send(self, ok=True, **body):
-        code, out = self.rig.call("POST", "/api/messages", {"from": self.sid, "from_name": self.name, **body})
+        code, out = self.rig.call("POST", "/api/messages", {"from": self.sid, "from_name": self.name, "secret": self.secret, **body})
         if ok and code != 200:
             raise AssertionError(f"{self.name} couldn't send {body}: {code} {out}")
         return out if ok else (code, out)

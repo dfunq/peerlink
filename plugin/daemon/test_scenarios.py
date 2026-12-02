@@ -67,7 +67,7 @@ class ScenarioTest(unittest.TestCase):
         core.poll()
         chief.send(to="core", text="Your first prompt.")
         for body in ({"summary": "starting"}, {"summary": "starting", "inbox": False, "ack": []}):
-            code, out = rig.call("POST", f"/api/sessions/{core.sid}/heartbeat", body)
+            code, out = rig.call("POST", f"/api/sessions/{core.sid}/heartbeat", {**body, "secret": core.secret})
             self.assertEqual((code, out.get("inbox", [])), (200, []))
         self.assertEqual([m["text"] for m in core.poll()], ["Your first prompt."])
 

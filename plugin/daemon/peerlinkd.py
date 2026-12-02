@@ -4545,6 +4545,9 @@ def secret_ok(sid, secret):
     return not secret_held(sid) or hmac.compare_digest(session_secrets[sid]["hash"], secret_hash(secret))
 
 
+NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
+
+
 def secret_shown(sid, secret):
     """A session showed the secret it was given: from now on it counts. Called with the lock held."""
     s = session_secrets.get(sid)
@@ -8923,6 +8926,9 @@ class Handler(BaseHTTPRequestHandler):
                 rec = sessions.get(sid)
                 if rec is None:
                     return self.reply(404, {"error": "unknown agent; register again"})
+                # A heartbeat takes the session's mail and sets what others see of it: only the session itself beats.
+                if not secret_ok(sid, b.get("secret")):
+                    return self.reply(403, NOT_THAT_SESSION)
                 secret_shown(sid, b.get("secret"))
                 back = not is_live(rec)
                 rec["last_seen"] = time.time()
@@ -9100,7 +9106,11 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 return self.reply(200, {"spawns": sorted(spawns.values(), key=lambda x: -x["created"])})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "ack" and method == "POST":
-            ack(rest[1], self.body().get("ids"))
+            b = self.body()
+            with lock:
+                if not secret_ok(rest[1], b.get("secret")):
+                    return self.reply(403, NOT_THAT_SESSION)
+            ack(rest[1], b.get("ids"))
             return self.reply(200, {"ok": True})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "limit" and method == "POST":
             # The agent's plugin: its turn died on the usage limit, or (lifted) one went through again.
@@ -9270,6 +9280,11 @@ class Handler(BaseHTTPRequestHandler):
                 # The key is every agent's: it speaks only as an agent registered here, never as you or a chat.
                 if not self.via_remote and b.get("from") not in sessions:
                     return self.reply(404, {"error": "unknown agent; register again"})
+                if not self.via_remote:
+                    with lock:
+                        if not secret_ok(b["from"], b.get("secret")):
+                            return self.reply(403, NOT_THAT_SESSION)
+                b.pop("secret", None)  # never stored with the message or handed to another machine
                 code, res = send(b)
                 return self.reply(code, res)
 

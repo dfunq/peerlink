@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +54,83 @@ class SessionSecret(unittest.TestCase):
     def agent_of(self, sid):
         peers = self.rig.call("GET", "/api/peers?local=1")[1]["peers"]
         return next((p["agent"] for p in peers if p["id"] == sid), None)
+
+    FORGED = ({}, {"secret": ""}, {"secret": "guess"}, {"secret": 7}, {"secret": None})
+
+    def say(self, sid, to, text, **b):
+        return self.rig.call("POST", "/api/messages", {"from": sid, "to": to, "text": text, **b})
+
+    def test_a_heartbeat_needs_the_secret(self):
+        secret = self.start("s-1")
+        boss = self.rig.agent("boss")
+        boss.send(to="s-1", text="for s-1 only")
+        for forged in self.FORGED:
+            code, out = self.beat("s-1", **forged)
+            self.assertEqual(code, 403, forged)
+            self.assertNotIn("inbox", out)
+        # The summary-only heartbeat too: it can rename what others see.
+        self.assertEqual(self.beat("s-1", summary="forged", inbox=False)[0], 403)
+        code, out = self.beat("s-1", secret=secret)
+        self.assertEqual(code, 200, out)
+        self.assertEqual([m["text"] for m in out["inbox"]], ["for s-1 only"])
+        self.assertEqual(self.beat("s-1", secret=secret, summary="mine", inbox=False)[0], 200)
+
+    def test_an_ack_needs_the_secret(self):
+        self.rig = Rig(env={"PEERLINK_TEST": "1", "PEERLINK_REDELIVER_S": "0.3"}).__enter__()  # unacked: handed out again soon
+        self.addCleanup(self.rig.__exit__, None, None, None)
+        self.folder = self.rig.folder("shop")
+        secret = self.start("s-1")
+        self.rig.agent("boss").send(to="s-1", text="still mine")
+        code, out = self.beat("s-1", secret=secret)
+        mid = out["inbox"][0]["id"]
+        for forged in self.FORGED:
+            self.assertEqual(self.rig.call("POST", "/api/sessions/s-1/ack", {"ids": [mid], **forged})[0], 403, forged)
+        # Not acked, so it's handed out again.
+        time.sleep(0.5)
+        again = self.beat("s-1", secret=secret)[1]["inbox"]
+        self.assertEqual([m["id"] for m in again], [mid])
+        self.assertEqual(self.rig.call("POST", "/api/sessions/s-1/ack", {"ids": [mid], "secret": secret})[0], 200)
+        self.assertEqual(self.beat("s-1", secret=secret)[1]["inbox"], [])
+
+    def test_sending_as_it_needs_the_secret(self):
+        secret = self.start("s-1")
+        boss = self.rig.agent("boss")
+        for i, forged in enumerate(self.FORGED):
+            code, out = self.say("s-1", boss.sid, f"forged {i}", **forged)
+            self.assertEqual(code, 403, (forged, out))
+        code, out = self.say("s-1", boss.sid, "real", secret=secret)
+        self.assertEqual(code, 200, out)
+        self.assertEqual(boss.texts(), ["real"])
+        # The secret goes nowhere a message goes.
+        for m in self.rig.call("GET", "/api/messages")[1]["messages"]:
+            self.assertNotIn(secret, json.dumps(m))
+
+    def test_a_session_without_a_secret_beats_acks_and_sends_as_before(self):
+        self.older("v-1")
+        boss = self.rig.agent("boss")
+        boss.send(to="v-1", text="for v-1")
+        code, out = self.beat("v-1")
+        self.assertEqual(code, 200, out)
+        mid = out["inbox"][0]["id"]
+        self.assertEqual(self.rig.call("POST", "/api/sessions/v-1/ack", {"ids": [mid]})[0], 200)
+        self.assertEqual(self.say("v-1", boss.sid, "from v-1")[0], 200)
+        self.assertEqual(boss.texts(), ["from v-1"])
+
+    def test_before_the_first_heartbeat_and_after_the_process_ends_it_asks_for_none(self):
+        # Given out but not shown back yet: a lost reply must not lock the real session out of its first heartbeat.
+        self.reg("s-1", secret="")
+        self.assertEqual(self.say("s-1", self.rig.agent("boss").sid, "early")[0], 200)
+        self.assertEqual(self.beat("s-1")[0], 200)
+        self.start("s-2")
+        self.assertEqual(self.beat("s-2")[0], 403)
+        self.end(self.proc)  # the secret lets go with the process, so a resume works
+        self.assertEqual(self.beat("s-2")[0], 200)
+
+    def test_a_cleared_session_beats_with_the_secret_it_carried_over(self):
+        secret = self.start("s-1")
+        self.assertEqual(self.reg("s-2", succeeds="s-1", secret=secret)["secret"], secret)
+        self.assertEqual(self.beat("s-2", secret=secret)[0], 200)
+        self.assertEqual(self.beat("s-2")[0], 403)
 
     def test_a_clear_needs_the_secret(self):
         secret = self.start("s-1")

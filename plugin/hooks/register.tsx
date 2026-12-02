@@ -643,7 +643,7 @@ function acked($: EngineInterface, batch: PeerMessage[], verify = false) {
   if (verify) for (const m of batch) if (m.text && !reput.has(m.id)) unverified.set(m.id, { m, at: -1, sid: sessionId })
   for (const id of ids) placed.add(id)
   if (placed.size > 500) for (const id of [...placed].slice(0, placed.size - 500)) placed.delete(id)
-  void call($, 'POST', `/api/sessions/${sessionId}/ack`, { ids })
+  void call($, 'POST', `/api/sessions/${sessionId}/ack`, { ids, secret: secret || undefined })
     .then(res => (res.ok ? undefined : unacked.push(...ids)))
     .catch(() => unacked.push(...ids))
 }
@@ -962,6 +962,10 @@ async function poll($: EngineInterface) {
     await announce($)
     return
   }
+  if (res.status === 403 && !refusedSaid) {
+    refusedSaid = true
+    $.ui.toast(`peerlink: ${res.data.error ?? 'this session was refused'}`)
+  }
   if (!res.ok) return
   const before = cfg?.poll_interval_ms
   cfg = res.data.config
@@ -1081,7 +1085,7 @@ async function rosterContext($: EngineInterface) {
 
 async function postSummary($: EngineInterface, next: string, kind: 'seed' | 'model' | 'manual', headline = '') {
   summary = next.slice(0, 300)
-  await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { summary, headline: headline.slice(0, 80), summary_kind: kind, inbox: false })
+  await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { summary, headline: headline.slice(0, 80), summary_kind: kind, inbox: false, secret: secret || undefined })
 }
 
 function clip(text: string, n: number) {
@@ -2216,6 +2220,7 @@ export const register: Register = (on, options) => {
     const input = e as any
     const res = await call($, 'POST', '/api/messages', {
       from: sessionId,
+      secret: secret || undefined,
       from_name: myName,
       to: input.to,
       text: input.text,
