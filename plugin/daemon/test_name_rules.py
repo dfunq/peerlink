@@ -223,11 +223,11 @@ class IssueNames(unittest.TestCase):
                     body["secret"] = secret
                 code, out = self.rig.call("POST", "/api/issues", body)
                 self.assertEqual(code, 403, out)
-        self.assertEqual(self.rig.call("GET", "/api/issues")[1]["issues"], [])
+        self.assertEqual(self.rig.user("GET", "/api/issues")["issues"], [])
         # Control: with its own secret it's filed, and the secret is kept nowhere.
         code, out = self.rig.call("POST", "/api/issues", {"from": shop.sid, "secret": shop.secret, "text": "mine"})
         self.assertEqual(code, 200, out)
-        issues = self.rig.call("GET", "/api/issues")[1]["issues"]
+        issues = self.rig.user("GET", "/api/issues")["issues"]
         self.assertEqual([(i["from"], i["text"]) for i in issues], [(shop.sid, "mine")])
         with open(os.path.join(self.rig.home, "issues.jsonl")) as f:
             self.assertNotIn(shop.secret, f.read())
@@ -246,7 +246,7 @@ class IssueNames(unittest.TestCase):
         # Controls: with its secret it's filed under its id; an id no session ever had needs none.
         self.assertEqual(self.rig.call("POST", "/api/issues", {"from": "n-shop", "secret": secret, "text": "mine"})[0], 200)
         self.assertEqual(self.rig.call("POST", "/api/issues", {"from": "n-nobody", "text": "stray"})[0], 200)
-        issues = self.rig.call("GET", "/api/issues")[1]["issues"]
+        issues = self.rig.user("GET", "/api/issues")["issues"]
         self.assertEqual(sorted((i["from"], i["text"]) for i in issues), [("n-nobody", "stray"), ("n-shop", "mine")])
 
     def test_a_report_left_while_the_daemon_was_down_names_no_session_with_a_secret(self):
@@ -271,7 +271,7 @@ class IssueNames(unittest.TestCase):
             with open(os.path.join(pending, f"{n}-{sid}.json"), "w") as f:
                 json.dump({"from": sid, "from_name": "forged", "text": f"left by {sid}", "ts": 1}, f)
         self.rig.start()
-        issues = sorted(self.rig.call("GET", "/api/issues")[1]["issues"], key=lambda i: i["text"])
+        issues = sorted(self.rig.user("GET", "/api/issues")["issues"], key=lambda i: i["text"])
         # Both are filed, with no name (no session is back yet when they are). The one naming a session that holds a
         # secret isn't put down as that session's; the control, a session with no secret to show, keeps its id.
         self.assertEqual([(i["from"], i["from_name"], i["text"]) for i in issues],
