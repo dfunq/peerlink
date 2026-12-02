@@ -39,10 +39,10 @@ body{margin:0;background:var(--bg);color:var(--fg);font:var(--t-md)/1.5 var(--fo
 /* The shell: a quiet sidebar, the current page marked in the brand coral. */
 nav{flex:0 0 216px;background:var(--side);border-right:1px solid var(--line-2);padding:16px 8px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
 nav .brand{font-weight:600;font-size:var(--t-lg);padding:0 12px 4px;display:flex;align-items:center;gap:8px;letter-spacing:-.01em}nav .brand .mark{width:20px;height:20px;flex:none}
-nav .host{font-size:var(--t-xs);color:var(--mut);padding:0 12px 16px}
+nav .host{font-size:var(--t-xs);color:var(--mut);padding:16px 12px 0;margin-top:auto;font-variant-numeric:tabular-nums}
 nav a{display:flex;justify-content:space-between;align-items:center;min-height:var(--ctl);padding:4px 12px;border-radius:var(--r-sm);color:var(--fg-2);text-decoration:none}
 nav a:hover{background:var(--hover);color:var(--fg)}nav a.on{background:var(--acc-soft);color:var(--fg);font-weight:600;box-shadow:inset 2px 0 0 var(--acc)}
-#navlinks{display:flex;flex-direction:column;gap:2px}#navtoggle{display:none}
+#navlinks{display:flex;flex-direction:column;gap:2px;flex:1}#navtoggle{display:none}
 nav .count{font-size:var(--t-xs);color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}nav .grp{font-size:var(--t-xs);font-weight:400;color:var(--mut);padding:20px 12px 4px}
 main{flex:1;min-width:0;max-width:1200px;margin:0 auto;padding:32px 40px 80px}
 body.wide main{max-width:none}
@@ -298,7 +298,7 @@ input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32p
 .err{color:var(--bad)}
 @media (max-width:720px){.app{flex-direction:column}
  nav{z-index:5;height:auto;flex:none;flex-direction:row;flex-wrap:wrap;align-items:center;overflow:visible;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}
- nav .brand{padding:4px 8px 4px 4px;flex:none}nav .host{display:none}nav .count{margin-left:8px}
+ nav .brand{padding:4px 8px 4px 4px;flex:none}nav .count{margin-left:8px}nav .host{margin-top:8px;padding:12px 12px 0;border-top:1px solid var(--line-2)}
  #navtoggle{display:grid;place-items:center;margin-left:auto;width:36px;min-height:36px;padding:0;border-color:transparent;background:transparent;color:var(--fg-2)}#navtoggle svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
  #navtoggle[aria-expanded=true]{border-color:var(--line);background:var(--card)}
  #navlinks{display:none;flex:0 0 100%;padding:8px 0 4px}nav.open #navlinks{display:flex}nav a{min-height:40px}
@@ -313,13 +313,11 @@ input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32p
 .lrow,.node,nav a,button,input,select,textarea,details.plat>summary{transition:border-color var(--dur),background-color var(--dur),box-shadow var(--dur),color var(--dur)}
 :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--acc);outline-offset:2px;transition:none}
 .lrow:focus-visible{outline-offset:-2px}
-/* The list's scaffold: one guide line per level of nesting, under the star or space icon of the level above, unbroken
-   from a space down through the spaces inside it; each indented agent and nested space gets an elbow into its icon. */
-.ltree .lrow,.ltree .lspace-h,.ltree .lspace{background-image:repeating-linear-gradient(to right,transparent 0 19px,var(--line) 19px 20px);background-size:calc(var(--d,0) * 20px) 100%;background-position:5px 0;background-repeat:no-repeat}
-.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}
-.ltree .lspace .lspace{padding-top:16px}.ltree .lspace .lspace>.lspace-h{margin-top:0;position:relative}
-.ltree .lspace .lspace>.lspace-h::before,.ltree .lrow:not([style*="--d:0"])::before{content:"";position:absolute;left:calc(var(--d) * 20px + 4px);top:50%;width:12px;height:1px;background:var(--line)}
-.ltree .lrow::before{top:22px!important}
+/* The list's scaffold: each indented agent, and each space inside another, hangs off a short rounded elbow from the
+   star or space icon of the level above; no line runs on through the rows below. */
+.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}.ltree .lspace .lspace>.lspace-h{position:relative}
+.ltree .lspace .lspace>.lspace-h::before,.ltree .lrow:not([style*="--d:0"])::before{content:"";position:absolute;left:calc(var(--d) * 20px + 4px);width:9px;border:0 solid color-mix(in srgb,var(--mut) 60%,transparent);border-left-width:1.5px;border-bottom-width:1.5px;border-bottom-left-radius:7px;pointer-events:none}
+.ltree .lrow:not([style*="--d:0"])::before{top:2px;height:20px}.ltree .lspace .lspace>.lspace-h::before{top:-12px;bottom:50%}
 .badge.named{color:var(--fg-2);background:transparent;border-color:var(--line)}
 code,.mono,pre{font-family:var(--mono)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
@@ -328,7 +326,7 @@ h1,h2{text-wrap:balance}
 b,strong{font-weight:600}
 </style></head><body><div class="app">
 <nav>
-<div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--acc)"/><path d="M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Peerlink</div><div class="host" id="hostline"></div>
+<div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--acc)"/><path d="M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Peerlink</div>
 <button type="button" class="ghost" id="navtoggle" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="navlinks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <div id="navlinks">
 <a href="#inbox" data-nav="inbox" id="nav-inbox"><span>Approvals</span> <span class="count hot" id="n-inbox"></span></a>
@@ -343,6 +341,7 @@ b,strong{font-weight:600}
 <a href="#feedback" data-nav="feedback">Feedback <span class="count" id="n-feedback"></span></a>
 <a href="#settings" data-nav="settings">Settings</a>
 <a href="#controls" data-nav="controls">Controls</a>
+<div class="host" id="hostline"></div>
 </div>
 </nav>
 <main><div id="limitbar" style="display:none" class="small"></div><div id="stalebar" style="display:none" class="small"></div><div id="offline"><span id="offwhy">Can't reach the peerlink daemon. This page reconnects once it's back.</span></div><div id="signedout">Signed out. Run <span class="mono">/peerlink web</span> in any agent to sign in again.</div>
@@ -721,7 +720,7 @@ async function refresh(force,snap){
   if(view===lastView&&!force)return;lastView=view;
   // A new peerlink version brings a new page: load it once nothing on this one is being changed.
   if(pageVersion&&st.version!==pageVersion&&!holdPaint(document.querySelector('main')))location.reload();pageVersion=pageVersion||st.version;
-  $('#hostline').innerHTML=`${esc(st.host)}<br>daemon ${esc(st.version)}`;
+  $('#hostline').innerHTML=`${esc(st.host)}<br>${esc(st.version)}`;
   $('#browsers').textContent=`${st.browsers} signed in, links work once and expire after 60 s`;
   $('#keypath').textContent=st.home+'/key';
   const groups={};for(const x of p.peers)(groups[x.space||'default']??=[]).push(x);
