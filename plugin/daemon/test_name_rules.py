@@ -206,7 +206,7 @@ class IssueNames(unittest.TestCase):
                 self.assertEqual(code, 200, out)
                 m = keeper.expect(f"from {forged}!")
                 self.assertEqual((m["from"], m["from_name"]), ("peerlink", "peerlink"))
-        issues = self.rig.call("GET", "/api/issues")[1]["issues"]
+        issues = self.rig.user("GET", "/api/issues")["issues"]  # the whole list is read in the browser
         self.assertEqual([i["from_name"] for i in issues], ["shop", "shop", "", "", ""])
 
     def test_a_report_from_a_session_shows_its_secret(self):

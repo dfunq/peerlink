@@ -269,7 +269,13 @@ class Agent:
         return old
 
     def call(self, method, path, body=None):
-        return self.rig.call(method, path, None if body is None and method == "GET" else {"by": self.sid, **(body or {})})
+        """A call its plugin makes as this session: `by` in the body, and its secret in a header, as the plugin sends it."""
+        return self.rig.call(method, path, None if body is None and method == "GET" else {"by": self.sid, **(body or {})},
+                             headers={"X-Peerlink-Secret": self.secret} if self.secret else None)
+
+    def mine(self, path):
+        """This session's own share of what waits on the user, as its plugin reads it: GET <path>?session=<its id>."""
+        return self.call("GET", path + ("&" if "?" in path else "?") + f"session={self.sid}")
 
     def peers(self):
         _, out = self.rig.call("GET", f"/api/peers?local=1&exclude={self.sid}")
