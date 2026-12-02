@@ -4271,16 +4271,20 @@ def web_send(body):
     return 200, {"id": msg["id"], "to": msg["to_name"], "task": msg.get("task")}
 
 
-def report_issue(body):
+def report_issue(body, shown=True):
     """Log a problem with peerlink itself, and pass it to the agent that maintains peerlink when one is live.
 
-    The maintainer is reached whatever its space: a report about broken routing must not depend on routing."""
+    The maintainer is reached whatever its space: a report about broken routing must not depend on routing. `shown`
+    is False for a report that couldn't show its writer's secret (one written to a file while the daemon was down):
+    it is still filed, but put down as from a session only when that session has no secret it could have shown."""
     text = (body.get("text") or "").strip()
     if not text:
         return 400, {"error": "text is required"}
     kind = "idea" if body.get("type") == "idea" else "bug"
     with lock:
-        sender = sessions.get(body.get("from", ""))
+        claimed = str(body.get("from") or "")[:100]
+        unproven = not shown and bool(claimed) and secret_held(claimed)
+        sender = None if unproven else sessions.get(claimed)
         n = max([int(i[1:]) for i in feedback if i[1:].isdigit()] or [0]) + 1
         issue = {
             "id": f"i{n}",
@@ -4290,13 +4294,14 @@ def report_issue(body):
             "ts": issue_ts(body.get("ts")),
             # Who reported it is the session the daemon knows by that id, by the name it goes by here: a body's
             # from_name is ignored, and an id that is no session here is kept only as written, with no name.
-            "from": str(body.get("from") or "")[:100],
+            "from": "" if unproven else claimed,
             "from_name": display_name(sender) if sender else "",
             "space": space_of(sender)[0] if sender else body.get("space", ""),
             "daemon": VERSION,
             "plugin": body.get("plugin", ""),
             "text": text[:20000],
-            "context": str(body.get("context") or "")[:5000],
+            "context": (f"(says it is from {claimed}, without that session's secret) " if unproven else "")
+            + str(body.get("context") or "")[:5000],
         }
         try:
             with open(ISSUES_PATH, "a") as f:
@@ -4438,7 +4443,8 @@ def file_pending_issues():
         try:
             with open(path) as f:
                 body = json.load(f)
-            report_issue({**body, "context": f"(written while the daemon was down) {body.get('context') or ''}".strip()})
+            # The plugin keeps its secret out of the file, so the report can't show it: a session with one isn't named.
+            report_issue({**body, "context": f"(written while the daemon was down) {body.get('context') or ''}".strip()}, shown=False)
             os.remove(path)
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as err:
             # One that can't be read is set aside, so it can't stop this start or the next.
@@ -4624,8 +4630,9 @@ def name_poses(name):
     read as it looks (name_key): invisible characters, compatibility forms and lookalike letters don't hide it."""
     n = str(name or "")
     low = name_key(n)
-    if any(ord(c) < 32 or ord(c) == 127 or c in "\u2028\u2029" for c in n):
-        return "a name is one line"
+    # Category Cc is C0, DEL and the C1 controls (NEL, CSI...): a line break or a terminal escape, never a letter.
+    if any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in n):
+        return "a name is one line, with no control characters"
     shown = drop_invisible(n).strip()
     if low in USER_ALIASES:
         return f"'{shown}' is your user's name"
@@ -9628,7 +9635,14 @@ class Handler(BaseHTTPRequestHandler):
                     items = items[-max(1, int(q.get("limit", ["500"])[0])):]
                 return self.reply(200, {"issues": items, "path": ISSUES_PATH})
             if method == "POST":
-                code, res = report_issue(self.body())
+                b = self.body()
+                # A report names its writer: one naming a session here shows that session's secret, as a send does.
+                with lock:
+                    # Also while the session is between registrations (a daemon restart): its secret still counts.
+                    if b.get("from") and not secret_ok(str(b["from"]), b.get("secret")):
+                        return self.reply(403, NOT_THAT_SESSION)
+                b.pop("secret", None)
+                code, res = report_issue(b)
                 return self.reply(code, res)
 
         if rest == ["restart"] and method == "POST":
