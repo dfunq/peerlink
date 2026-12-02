@@ -690,10 +690,10 @@ class HerdrLaunchTest(unittest.TestCase):
 
     def test_settings_arrive_as_json_through_either_powershell(self):
         for ps in (self.PS5, self.PS7):
-            for folder in ("D:\\it's\\my mem", "D:\\mem", "D:\\"):
+            for folder in ("D:\\it's\\my mem", "D:\\mem", "D:\\", "D:\\my mem\\"):
                 with self.subTest(ps=ps, folder=folder):
                     self.windows(ps)
-                    extra = ["--settings", json.dumps({"autoMemoryDirectory": folder})]
+                    extra = ["--settings", json.dumps({"autoMemoryDirectory": folder}), "--add-dir", folder]
                     inner = d.claude_argv("claude.exe", extra)
                     self.assertEqual(self.native_args(inner[-1], ps == self.PS5), extra)
                     # With the agent's name, one PowerShell starts another, then Claude Code: both hops keep it.
@@ -733,7 +733,7 @@ class HerdrLaunchTest(unittest.TestCase):
         # `claude` as a profile would define it: a function that passes its arguments to the program.
         function = f"function claude {{ & {d.ps_quote(sys.executable)} {d.ps_quote(show)} @args }}; "
         for folder in ("D:\\mem", "D:\\my mem", "D:\\it's", "D:\\mem\\", "D:\\", "D:\\it's\\my mem\\"):
-            extra = ["--model", "opus[1m]", "--settings", json.dumps({"autoMemoryDirectory": folder})]
+            extra = ["--model", "opus[1m]", "--settings", json.dumps({"autoMemoryDirectory": folder}), "--add-dir", folder]
             inner = d.claude_argv("claude.exe", extra)
             inner[-1] = function + inner[-1]
             with self.subTest(folder=folder, hops="one, claude a function"):

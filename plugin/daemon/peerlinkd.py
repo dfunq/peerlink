@@ -6196,10 +6196,14 @@ def ps_quote(v):
 def ps_arg(ps, v):
     """v as an argument in a command that PowerShell `ps` runs. Windows PowerShell (5.1) passes a program its arguments
     without escaping the double quotes in them, so each is escaped here, with the backslashes before it doubled, or
-    JSON arrives without its quotes. pwsh (7.3 and later) escapes them itself."""
+    JSON arrives without its quotes. It wraps an argument in quotes when there is whitespace after an even number of its
+    own, so backslashes at the end of one are doubled too. One whose only whitespace follows an odd number (compact
+    JSON with a space inside a string) is never wrapped and can't be sent whole. pwsh (7.3 and later) escapes them itself."""
     v = str(v)
     if re.split(r"[\\/]", ps)[-1].lower() in ("powershell", "powershell.exe"):
         v = re.sub(r'(\\*)"', r'\1\1\\"', v)
+        if any(c.isspace() and v[:i].count('"') % 2 == 0 for i, c in enumerate(v)):
+            v = re.sub(r"(\\+)$", r"\1\1", v)
     return ps_quote(v)
 
 
