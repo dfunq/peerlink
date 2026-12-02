@@ -6883,9 +6883,35 @@ def resume_one(a):
     return launch(sp)
 
 
+def already_running(a, ask):
+    """The live session an agent on the list runs in by now, if any: its saved session, another one that is the same
+    agent, or a fresh one under another agent id with its name, space and folder (renamed by hand, say). Agents share
+    folders, so there the name must be one of its own: a fresh session gets its folder's name (or name-2) whichever
+    agent it is. Nor does a session that is another agent on the list count by name. Called with the lock held."""
+    live = [r for r in sessions.values() if is_live(r)]
+    rec = next((r for r in live if r["id"] == a["sid"]), None) or agent_session(a.get("agent"))
+    if rec:
+        return rec
+    name, cwd = str(a.get("name") or "").lower(), a["cwd"]
+    defaults = {folder_name(cwd).lower(), os.path.basename(cwd.rstrip("/\\")).lower()} - {""}
+    if not name or any(re.fullmatch(re.escape(n) + r"(-\d+)?", name) for n in defaults):
+        return None
+    listed = {o["sid"] for o in ask["agents"]} | {o["agent"] for o in ask["agents"] if o.get("agent")}
+    return next((r for r in live if display_name(r).lower() == name and space_of(r)[0] == a.get("space")
+                 and same_folder(r.get("cwd") or "", cwd) and not is_client(r)
+                 and not {r["id"], r.get("agent")} & listed), None)
+
+
 def resume_all(ask, gap_s=2):
-    done, failed = [], []
+    done, failed, running = [], [], []
     for a in ask["agents"]:
+        with lock:  # just before each start: one may have come up since you were asked, or since the last start
+            rec = already_running(a, ask)
+            as_what = f"{display_name(rec)} ({rec['id']})" if rec else ""
+        if rec:
+            running.append(a.get("name") or a["sid"])
+            log("reboot", "not resuming", running[-1], a["sid"], ": already running as", as_what)
+            continue
         try:
             how, err = resume_one(a)
         except (OSError, subprocess.SubprocessError) as e:
@@ -6896,12 +6922,15 @@ def resume_all(ask, gap_s=2):
         time.sleep(gap_s)
     with lock:
         if resume_ask.get("id") == ask["id"]:
-            resume_ask["note"] = f"resumed {len(done)}" + (f"; failed {len(failed)}: " + "; ".join(failed) if failed else "")
+            resume_ask["note"] = f"resumed {len(done)}" + (f"; failed {len(failed)}: " + "; ".join(failed) if failed else "") \
+                + (f"; already running {len(running)}: " + ", ".join(running) if running else "")
     save_running()
     out = (ask.get("discord_out") or {}).get("channel_id")
     if out and chat_ready(out):
         try:
-            chat_post(out, f"Resumed {len(done)} of {len(ask['agents'])} agents." + (" Didn't start: " + "; ".join(failed) if failed else ""), None)
+            chat_post(out, f"Resumed {len(done)} of {len(ask['agents'])} agents."
+                      + (" Already running: " + ", ".join(running) + "." if running else "")
+                      + (" Didn't start: " + "; ".join(failed) if failed else ""), None)
         except ChatError as err:
             log("discord", "resume result post failed:", err)
 
