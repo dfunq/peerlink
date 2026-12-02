@@ -104,6 +104,10 @@ let sessionId = ''
 // What the main agent is doing, for the reaction on a Discord message it's answering: 🤔 thinking, 🛠️ tools, ❓ asking.
 let activity: 'thinking' | 'tools' | 'asking' = 'thinking'
 let myName = ''
+// What the daemon gave this session to prove it's itself: shown when it registers again, after a /clear too, and when it
+// ends. In no message, log or prompt. Kept in the store, where a plugin reload finds it.
+let secret = ''
+let refusedSaid = false
 let busy = false
 let cfg: ClientConfig | undefined
 let pending: PeerMessage[] = []
@@ -484,6 +488,17 @@ async function agentFolder($: EngineInterface, succeeds?: string) {
   return cwd
 }
 
+const secretsOf = async ($: EngineInterface) => ((await $.store.get('secrets').catch(() => undefined)) ?? {}) as Record<string, string>
+
+async function keepSecret($: EngineInterface, given: string) {
+  secret = given
+  const kept = await secretsOf($)
+  if (kept[sessionId] === given) return
+  delete kept[sessionId]
+  kept[sessionId] = given
+  await $.store.set('secrets', Object.fromEntries(Object.entries(kept).slice(-FOLDERS_KEPT))).catch(() => undefined)
+}
+
 // `succeeds`: the session id this conversation ran under before a /clear or resume, whose messages it takes over.
 async function announce($: EngineInterface, succeeds?: string) {
   // Where the session started, not where the shell or host moved it since: an agent that cds elsewhere is still the same agent.
@@ -491,8 +506,11 @@ async function announce($: EngineInterface, succeeds?: string) {
   const repo = await $.session.repo()
   branch = await branchOf($, cwd)
   branchAt = await $.clock.now()
+  secret ||= (await secretsOf($))[succeeds ?? sessionId] ?? ''
   const res = await call($, 'POST', '/api/sessions', {
     succeeds,
+    // Sent even while empty: it says this plugin keeps one.
+    secret,
     id: sessionId,
     name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent',
     had_name: myName || undefined,
@@ -512,7 +530,12 @@ async function announce($: EngineInterface, succeeds?: string) {
     myName = res.data.name
     cfg = res.data.config
     previous = res.data.previous ?? null
+    if (res.data.secret) await keepSecret($, res.data.secret)
     await offerFeedback($).catch(() => {})
+  }
+  if (res.status === 403 && !refusedSaid) {
+    refusedSaid = true
+    $.ui.toast(`peerlink: ${res.data.error ?? 'this session could not register'}`)
   }
   return res.ok
 }
@@ -928,7 +951,7 @@ async function poll($: EngineInterface) {
     unacked = []
     // What's here on purpose, waiting for the next turn: the daemon needn't hand it out again while this says so.
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
-    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
+    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
     if (!res.ok) unacked.push(...ack)
   } catch {
     await ensureDaemon($)
@@ -2074,7 +2097,7 @@ export const register: Register = (on, options) => {
       try {
         // Why it ended: only /exit and /logout are on purpose. Any other end (a signal, a shutdown) keeps the agent
         // on the list the daemon asks about after a reboot.
-        await call($, 'DELETE', `/api/sessions/${sessionId}?reason=${encodeURIComponent(String(e.reason ?? ''))}`)
+        await call($, 'DELETE', `/api/sessions/${sessionId}?reason=${encodeURIComponent(String(e.reason ?? ''))}`, secret ? { secret } : undefined)
       } catch {}
     }
     return next(e)
