@@ -84,7 +84,7 @@ class ScheduleIdentity(unittest.TestCase):
         sent = self.run_schedule(c)
         self.assertEqual([m["to"] for m in sent], ["agent:hq"])  # adopt() hands it to hq when it registers
         self.assertEqual(len(self.launched), 1)
-        self.assertEqual(d.name_claims[self.folder], ["hq"])
+        self.assertEqual(d.name_claims["hq"], "hq")
 
     def test_an_agent_still_open_in_its_terminal_is_not_started_again(self):
         # Its session stopped reporting (asleep, a poller that died), but Claude is still open in its herdr pane.
@@ -96,7 +96,7 @@ class ScheduleIdentity(unittest.TestCase):
         self.assertEqual(self.launched, [])
         self.assertEqual([m["to"] for m in sent], ["agent:notes"])
         self.assertIn("still open", c["note"])
-        self.assertEqual(d.name_claims.get(self.folder), [])
+        self.assertNotIn("hq", d.name_claims)
 
     def test_a_terminal_back_at_its_shell_or_reused_is_started_again(self):
         self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")

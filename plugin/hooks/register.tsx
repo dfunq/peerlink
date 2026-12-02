@@ -473,6 +473,8 @@ async function announce($: EngineInterface, succeeds?: string) {
     id: sessionId,
     name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent',
     had_name: myName || undefined,
+    // The named agent this session was started as (peerlink start <name>); none is a guest.
+    agent: (await $.env.get('PEERLINK_AGENT')) || undefined,
     cwd,
     repo: repo?.remote ?? repo?.root ?? '',
     branch,

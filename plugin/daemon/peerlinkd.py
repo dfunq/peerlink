@@ -74,6 +74,7 @@ def page_csp(html):
 
 
 UI_CSP = page_csp(UI_HTML)
+import agentfiles  # noqa: E402
 import herdr_sync  # noqa: E402
 import herdr_mod  # noqa: E402
 import reboot  # noqa: E402
@@ -81,7 +82,7 @@ import reboot  # noqa: E402
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
-              "cronlib.py", "webui.py", "herdr_sync.py", "herdr_mod.py", "reboot.py")
+              "cronlib.py", "webui.py", "agentfiles.py", "herdr_sync.py", "herdr_mod.py", "reboot.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -839,8 +840,37 @@ def worktree_main(d):
 ROLE_MAX = 1500
 
 
+def agent_file(rec):
+    """A named agent's file, None for a guest (a session that declared no name)."""
+    return agentfiles.read(HOME, (rec or {}).get("declared") or "")
+
+
+def named_agent(name):
+    """The file of the agent of that name, running or not; None when there's none."""
+    return agentfiles.read(HOME, str(name or "").strip().lstrip("@").lower())
+
+
+def named_lead(space):
+    """The named agent whose file says it leads the space; None when none does (or two do: neither wins by chance)."""
+    if not space or space == DEFAULT_SPACE:
+        return None
+    found = [a for a in map(named_agent, agentfiles.names(HOME)) if a and clean_space(a["leads"]) == space]
+    return found[0] if len(found) == 1 else None
+
+
+def live_named(name):
+    """The live session of a named agent, or None."""
+    want = str(name or "").lower()
+    live = [r for r in sessions.values() if want and r.get("declared") == want and is_live(r)]
+    return max(live, key=lambda r: r["last_seen"]) if live else None
+
+
 def role_of(rec):
-    """What this agent is there for: the role you set for it in the web UI, else the folder's."""
+    """What this agent is there for: a named agent's own file (and AGENTS.md), else the role you set for it in the web
+    UI, else its folder's."""
+    own = agent_file(rec)
+    if own:
+        return "\n\n".join(filter(None, (agentfiles.shared(HOME), own["role"])))
     return session_cfg(rec.get("id", "")).get("role") or folder_role(rec)
 
 
@@ -882,6 +912,11 @@ def space_of(rec):
     if cached and now - cached[0] < SPACE_CACHE_S:
         return cached[1]
     cwd = rec.get("cwd", "")
+    own = agent_file(rec)
+    if own:
+        found = (clean_space(own["space"]) or DEFAULT_SPACE, "agent", agentfiles.path(HOME, own["name"]))
+        rec["_space"] = (now, found, "")
+        return found
     found = (DEFAULT_SPACE, "default", "")
     mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
     started = clean_space(config["sessions"].get(rec.get("id") or "", {}).get("started_in"))
@@ -905,6 +940,9 @@ def space_of(rec):
 def space_lead(space):
     """(folder, how) of a space's lead: 'set' by you, else 'only' (the first agent alone in it, see
     note_lone_leads); ('', '') when it has none."""
+    own = named_lead(space)
+    if own:
+        return own["cwd"] or os.path.expanduser("~"), "set"
     chosen = (config.get("space_leads") or {}).get(space) or {}
     return (chosen["cwd"], chosen.get("how") == "set" and "set" or "only") if chosen.get("cwd") else ("", "")
 
@@ -913,6 +951,9 @@ def lead_rec(space):
     """The live session leading a space: the agent you picked, while it runs in the lead's folder in that space, else
     the space's agent there going by the folder's name, else its most recently seen one there. None when the space has
     no lead or none of its agents runs there: an agent of another space sharing the folder never stands in for it."""
+    own = named_lead(space)
+    if own:
+        return live_named(own["name"])
     folder = space_lead(space)[0]
     if not folder:
         return None
@@ -933,6 +974,9 @@ def standing_here(space, folder):
 def leads(rec):
     """How rec leads its space ('set' or 'only'), or '' when it doesn't."""
     space = space_of(rec)[0]
+    own = named_lead(space)
+    if own:
+        return "set" if rec.get("declared") == own["name"] else ""
     folder, how = space_lead(space)
     # A worker never leads, even with no standing agent left in the lead's folder to lead instead (i79).
     if not (folder and rec.get("cwd") == folder) or worker_spawn(rec):
@@ -998,7 +1042,7 @@ def note_lone_leads():
             folders.setdefault(space_of(r)[0], set()).add(r.get("cwd", ""))
             folder_seen[r.get("cwd", "")] = now
     for space, cwds in folders.items():
-        if space == DEFAULT_SPACE or len(cwds) != 1 or "" in cwds:
+        if space == DEFAULT_SPACE or len(cwds) != 1 or "" in cwds or named_lead(space):
             continue
         cwd = next(iter(cwds))
         # A lead you set always wins. An implicit lead elsewhere gives way once its folder has been quiet a while, or
@@ -1528,12 +1572,15 @@ def forget_spaces():
 
 
 def display_name(rec):
+    if rec.get("declared"):
+        return rec["declared"]
     nick = session_cfg(rec["id"])["nickname"]
     return nick or rec.get("name") or rec["id"]
 
 
 def unique_name(name, sid):
     taken = {display_name(r).lower() for r in sessions.values() if r["id"] != sid and is_live(r)}
+    taken |= set(agentfiles.names(HOME))  # a named agent's name is its own, running or not
     candidate, n = name, 2
     while candidate.lower() in taken:
         candidate, n = f"{name}-{n}", n + 1
@@ -1597,6 +1644,7 @@ def public_peer(rec):
         "summary": rec.get("summary", ""),
         "headline": rec.get("headline", ""),
         "summary_ts": rec.get("summary_ts"),  # when it last changed: peers see how old it is
+        "declared": rec.get("declared", ""),
         "role": role_of(rec),
         "folder_role": folder_role(rec),
         "space": space,
@@ -1980,10 +2028,16 @@ def load_messages():
             continue
         if m.get("status") != "queued":
             continue
-        if m.get("v") == 2 and time.time() - m["ts"] < 3600:
+        if m.get("v") == 2 and (time.time() - m["ts"] < 3600 or waits_for_named(m)):
             inboxes.setdefault(m["to"], []).append(m)
         else:
             m["status"] = "expired"
+
+
+def waits_for_named(m):
+    """Whether a queued message waits under a named agent's name: it keeps until that agent takes it. A schedule's
+    prompt doesn't: late, it's lost and said so (held_schedule_runs)."""
+    return str(m.get("to") or "").startswith("agent:") and m.get("from") != "peerlink" and bool(named_agent(m["to"][6:]))
 
 
 def session_gone(sid):
@@ -2092,6 +2146,8 @@ def receivers(route):
 def entry_is(a, cwd, name=""):
     """Whether a channel's entry is this agent: its folder, and its name when the entry names one. No name to check
     (a folder alone) matches any entry there."""
+    if named_agent(a.get("name")):
+        return a["name"].lower() == name.lower()  # a named agent is its name, wherever it runs
     return a["cwd"] == cwd and (not a.get("name") or not name or a["name"].lower() == name.lower())
 
 
@@ -2099,6 +2155,8 @@ def entry_agent(a):
     """The live agent a channel's entry reaches: the one it names, else the folder's."""
     if not a.get("name"):
         return successor(a["cwd"])
+    if named_agent(a["name"]):
+        return live_named(a["name"])
     named = [r for r in sessions.values() if is_live(r) and r.get("cwd") == a["cwd"] and display_name(r).lower() == a["name"].lower()]
     return max(named, key=lambda r: r["last_seen"]) if named else None
 
@@ -3848,7 +3906,15 @@ def lead_target(sender_rec, word, spaces):
     agent = lead_rec(space)
     if agent and space_of(agent)[0] == space:
         return agent, None
+    own = named_lead(space)
+    if own:
+        return held_for(own["name"]), None
     return {"id": f"folder:{folder}", "cwd": folder, "name": folder_name(folder)}, None
+
+
+def held_for(name):
+    """Where a message to a named agent that isn't running waits: under its name, for as long as it has a file."""
+    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name}
 
 
 def send(body):
@@ -3981,6 +4047,8 @@ def send(body):
             # reply, else its folder's live agent. Two agents can share a folder, so the right one is found first.
             back = continuation(parent["from"], parent.get("from_name", ""), parent.get("from_cwd", ""))
             theirs = agents.get(agent_of.get(parent["from"]) or "")
+            if not back and theirs and named_agent(theirs.get("declared")):
+                back = live_named(theirs["declared"]) or held_for(theirs["declared"])
             if not back and theirs and theirs.get("cwd"):
                 # Its agent isn't running: the reply waits for that agent (adopt() hands it over), not for another
                 # one in its folder.
@@ -4004,6 +4072,12 @@ def send(body):
             target, err = lead_target(sender_rec, word, spaces)
         if target is None and err is None:
             target, err = resolve(to, spaces, sender_rec)
+        own = named_agent(to) if target is None and err is None and sender_rec and to else None
+        if own:
+            if (clean_space(own["space"]) or DEFAULT_SPACE) in spaces or clean_space(own["leads"]) in spaces:
+                target = held_for(own["name"])
+            else:
+                err = f"{own['name']} is in the '{clean_space(own['space']) or DEFAULT_SPACE}' space, which you can't reach"
         if err:
             return 409, {"error": err}
 
@@ -4036,7 +4110,7 @@ def send(body):
             "from_cwd": sender_rec.get("cwd", "") if sender_rec else "",
             "to_cwd": target.get("cwd", ""),
             "from_space": space_of(sender_rec)[0] if sender_rec else (clean_space(body.get("space")) or ""),
-            "to_space": space_of(target)[0],
+            "to_space": clean_space((named_agent(target.get("declared")) or {}).get("space")) or space_of(target)[0],
             "text": text[:20000],
             "expects_reply": (bool(body.get("expects_reply")) or kind == "task") and not last_word,
             "reply_to": body.get("reply_to") or None,
@@ -4064,7 +4138,7 @@ def send(body):
     log("msg", msg["id"], msg["from_name"], "->", msg["to_name"])
     out = {"id": msg["id"], "to": msg["to_name"], "status": "queued", "task": msg.get("task")}
     if target.get("held"):
-        out["note"] = f"{msg['to_name']} isn't running right now: it waits up to an hour for it"
+        out["note"] = f"{msg['to_name']} isn't running right now: it waits {'until it starts' if target.get('declared') else 'up to an hour for it'}"
     if last_word:
         out["note"] = f"delivered as this thread's last reply: it reached its {limit}-reply limit, so neither of you can reply to it"
     return 200, out
@@ -4495,6 +4569,42 @@ def split_warning(aid, holder, rec):
         task_message(None, lead.get("cwd", ""), text, prefer=lead)
 
 
+def declare(rec, b):
+    """(name, why not): the named agent a registering session says it is. One session runs as it: while another that
+    holds the name is still running, this one is a guest. Called with the lock held."""
+    name = str(b.get("agent") or "").strip().lower()
+    was = rec.pop("declared", "")
+    if not name:
+        return "", ""
+    # What a named agent starts inherits its environment, name and all: once refused, that process stays a guest.
+    mine = agents.get(agent_of.get(b.get("succeeds") or "") or agent_of.get(rec["id"]) or "") or {}
+    if b.get("pid") and mine.get("pid") == b["pid"] and mine.get("refused") == name:
+        return "", f"{name} was already running when this session started: it stays a guest"
+    if not named_agent(name):
+        return "", f"there is no agent called {name}: peerlink agent new {name} makes one"
+    pid, old = b.get("pid"), b.get("succeeds")
+    for r in sessions.values():
+        if r["id"] in (rec["id"], old) or r.get("declared") != name:
+            continue
+        if pid_alive(r.get("pid")) and str(r.get("pid") or "") != str(pid or "") and (is_live(r) or r.get("pid")):
+            return "", f"{name} is already running (pid {r.get('pid') or '?'}): this session is a guest"
+        r.pop("declared", None)  # it's gone, and this one is the agent now
+    rec["declared"] = rec["name"] = name
+    if was != name:
+        rec.pop("agent", None)
+    rec.pop("_space", None)
+    return name, ""
+
+
+def named_record(name):
+    """The agent record of a named agent, made the first time it starts. Called with the lock held."""
+    a = next((a for a in agents.values() if a.get("declared") == name), None)
+    if a is None:
+        aid = new_agent_id()
+        a = agents[aid] = {"id": aid, "created": time.time(), "declared": name}
+    return a
+
+
 def agent_session(aid):
     """The live session an agent is running in now, or None."""
     live = [r for r in sessions.values() if aid and r.get("agent") == aid and is_live(r)]
@@ -4502,12 +4612,17 @@ def agent_session(aid):
 
 
 def agent_for(rec, old=None):
-    """Say which agent this session is, at registration: the one it was already, the one the session it continues
-    was, else the agent of its name in its folder that isn't running elsewhere, else a new one. Returns the agent
+    """Say which agent this session is, at registration: the named agent it declares, else the one it was already or
+    the session it continues was, else the one the daemon started it to be, else a new guest: never one guessed from
+    its folder, its terminal or a name it happens to have. Returns the agent
     and the session it last ran in (None when it's new or the same). Called with the lock held."""
     now = time.time()
     aid = rec.get("agent") or agent_of.get(old or "") or agent_of.get(rec["id"])
     claim = str(rec.pop("_claim", "") or "").lower()
+    if rec.get("declared"):
+        aid = named_record(rec["declared"])["id"]
+    elif (agents.get(aid) or {}).get("declared"):
+        aid = None  # the named agent it was runs elsewhere, or it declares no name now: a guest
     # An agent runs in one session. One still running in another terminal keeps it, and this session is another agent:
     # two sessions sharing one would take turns as it (its name, its lead badge) on every heartbeat.
     holder = next((r for r in sessions.values() if aid and r.get("agent") == aid and running_elsewhere(r, rec)), None)
@@ -4515,32 +4630,8 @@ def agent_for(rec, old=None):
         split_warning(aid, holder, rec)
         aid = None
     if aid not in agents:
-        cwd, term = rec.get("cwd", ""), rec.get("terminal") or ""
-        # Still listed as live, but the process in its pane is gone and this one took its place: an unclean exit
-        # (SIGTERM, a crash) leaves its session live until it times out.
-        replaced = lambda r: bool(term) and r.get("terminal") == term and not pid_alive(r.get("pid"))
-        others = [r for r in sessions.values() if r["id"] != rec["id"] and is_live(r) and r.get("cwd") == cwd and not replaced(r)]
-        free = [a for a in agents.values() if a.get("cwd") == cwd
-                and not ((s := agent_session(a["id"])) and s["id"] != rec["id"] and not replaced(s))]
-        names = {display_name(rec).lower(), str(rec.get("name") or "").lower()} - {""}
-        named = lambda want: [a for a in free if {a["name"].lower(), str(a.get("reg") or "").lower()} & want]
-        # The terminal it runs in (a herdr terminal, a tmux pane, a tty, with the pane's shell) says best which agent
-        # a new process is: a restart in the same pane is the same agent. One the daemon started for an agent (a
-        # schedule's, a standing agent's restart) is that agent. A name says less: a fresh session takes its folder's
-        # name, or name-2 when another live agent here has it, whichever agent it is. So that stand-in claims nothing,
-        # and while another agent runs in the folder neither does the folder's own name: two sessions starting
-        # together there would each take the other's agent. A name of its own still finds its agent, and with no
-        # terminal to go by (Windows) names count as they always did.
-        known = [a for a in free if term and a.get("terminal") == term] or (named({claim}) if claim else [])
-        if not known:
-            live = {display_name(r).lower() for r in others}
-            stand_ins = {n for n in names if (m := re.fullmatch(r"(.+)-\d+", n)) and m.group(1) in live}
-            default = {folder_name(cwd).lower(), os.path.basename(cwd.rstrip("/\\")).lower()} - {""}
-            known = named(names - stand_ins - (default if term and others else set()))
-            # With no terminal (Windows) a name is all there is: name-2 still finds the agent going by name-2 now, but
-            # never one renamed since, whose name-2 was only the stand-in it registered under.
-            if not known and not term:
-                known = [a for a in free if a["name"].lower() in stand_ins]
+        known = [a for a in agents.values() if claim and not a.get("declared") and claim in (a["name"].lower(), str(a.get("reg") or "").lower())
+                 and not ((r := agent_session(a["id"])) and r["id"] != rec["id"])]
         # A worker a spawn just started is new each time: a hire under the name of one that just retired here is
         # another agent, and never takes that one's id, its identity or its unread mail.
         hire = any(sp.get("worker") and sp.get("agent_id") == rec["id"] and not sp.get("agent") for sp in spawns.values())
@@ -4551,7 +4642,7 @@ def agent_for(rec, old=None):
             agents[aid] = {"id": aid, "created": now}
     a = agents[aid]
     before = a.get("sid") if a.get("sid") != rec["id"] else None
-    a.update(name=display_name(rec), reg=rec.get("name") or "", cwd=rec.get("cwd", ""), sid=rec["id"], seen=now)
+    a.update(name=display_name(rec), reg=rec.get("name") or "", cwd=rec.get("cwd", ""), sid=rec["id"], seen=now, pid=rec.get("pid"))
     # A key another agent's running session holds (a second claude in the same shell, after ctrl-Z) isn't this one's
     # to keep: the pane is that agent's, and a restart there should come back as it.
     held = any(r["id"] != rec["id"] and r.get("agent") != aid and r.get("terminal") == rec.get("terminal")
@@ -4573,41 +4664,6 @@ def same_folder(a, b):
     normalization (a Google Drive path can come NFD from one source and NFC from another)."""
     spell = lambda p: unicodedata.normalize("NFC", os.path.realpath(os.path.expanduser(p)))
     return a == b or spell(a) == spell(b)
-
-
-def moved_folder(rec, cwd):
-    """A session that comes back in another folder (a new process resuming its conversation there, not a shell cd,
-    which the plugin never reports) is a new agent there: the agent it was keeps its settings, its queued messages and
-    the claim to its name, under a key no session has, for its next session to take up. Called with the lock held."""
-    sid = rec["id"]
-    aid = rec.get("agent") or agent_of.get(sid)
-    if aid not in agents:
-        aid = None
-    was = rec.get("cwd") or (agents.get(aid) or {}).get("cwd")
-    if not cwd or not was or same_folder(was, cwd):
-        return False
-    # With no agent to keep them for, its settings go; its queued messages wait under a key no session has, where
-    # adopt() hands them to the next agent in the folder they were sent to.
-    left = f"{sid}@{aid or 'gone'}"
-    if sid in config["sessions"]:
-        kept = config["sessions"].pop(sid)
-        if aid:
-            config["sessions"][left] = kept
-        else:
-            log("agent", sid, "left", was, "with no agent record: its settings are dropped")
-        save_config()
-    if sid in inboxes:
-        inboxes[left] = inboxes.pop(sid)
-        for m in inboxes[left]:
-            m["to"] = left
-    if aid in agents:
-        agents[aid]["sid"] = left
-        agent_of[left] = aid
-    agent_of.pop(sid, None)
-    for k in ("name", "agent", "summary", "headline", "summary_ts", "_space"):
-        rec.pop(k, None)
-    log("agent", sid, "moved from", was, "to", cwd, "and is a new agent there")
-    return True
 
 
 def agent_seen(rec):
@@ -4771,8 +4827,8 @@ def adopt(rec, old=None, spawn=None):
         if sid.startswith("agent:"):
             # Held for an agent by name (a schedule's run): only that agent takes it, never another in its folder.
             # It knows its agent by id, so one that took the old name doesn't get it and a renamed one does.
-            named = sid == f"agent:{display_name(rec).lower()}"
-            box = [m for m in inboxes[sid] if (m["agent_id"] == rec.get("agent") if m.get("agent_id") in agents else named)]
+            named = sid == f"agent:{display_name(rec).lower()}" and (rec.get("declared") or not named_agent(sid[6:]))
+            box = list(inboxes[sid]) if rec.get("declared") and named else [m for m in inboxes[sid] if (m["agent_id"] == rec.get("agent") if m.get("agent_id") in agents else named)]
         elif sid.startswith("spawn:"):
             # A first prompt for the agent a spawn started: that one takes it, found by its tmux pane, else the first
             # new one in that folder.
@@ -4786,7 +4842,8 @@ def adopt(rec, old=None, spawn=None):
             # Queued for another agent that shares this folder: it waits for that agent, not for whoever starts first.
             box = []
         else:
-            box = [m for m in inboxes[sid] if sid == old or agent_of.get(sid) == rec.get("agent") or (m.get("to_cwd") and m.get("to_cwd") == rec.get("cwd"))]
+            box = [m for m in inboxes[sid] if sid == old or agent_of.get(sid) == rec.get("agent")
+                   or (sid.startswith("folder:") and m.get("to_cwd") == rec.get("cwd"))]
         if not box:
             continue
         inboxes[sid] = [m for m in inboxes[sid] if m not in box]
@@ -4892,6 +4949,10 @@ def rename_self(sid, name, hold=False):
         rec = sessions.get(sid)
         if rec is None:
             return 404, {"error": "unknown agent; register again"}
+        if rec.get("declared"):
+            return 409, {"error": f"you are {rec['declared']}, as ~/.peerlink/agents/{rec['declared']}/AGENT.md says: a named agent keeps its name"}
+        if named_agent(name):
+            return 409, {"error": f"{name} is a named agent's"}
         if any(r["id"] != sid and is_live(r) and display_name(r).lower() == name.lower() for r in sessions.values()):
             return 409, {"error": f"another running agent is called {name}"}
         now, holds = time.time(), config.setdefault("name_holds", {})
@@ -5986,6 +6047,16 @@ def launch_args(sp):
     return [a for k in ("model", "effort") if sp.get(k) for a in (f"--{k}", sp[k])]
 
 
+def declared_argv(sp, argv):
+    """argv saying which named agent it starts, through an environment variable; a guest says so too, so that one the
+    daemon was started by never lends its name."""
+    name = sp.get("declares") or ""
+    if not IS_WINDOWS:
+        return ["/usr/bin/env", f"PEERLINK_AGENT={name}", *argv]
+    ps = windows_shell()
+    return [ps, "-NoLogo", "-Command", f"$env:PEERLINK_AGENT={ps_quote(name)}; & " + " ".join(map(ps_quote, argv))] if ps else argv
+
+
 def launch_note(sp):
     args = launch_args(sp)
     return f" It starts with {' '.join(args)}." if args else ""
@@ -6607,7 +6678,7 @@ def launch_hc(hc, claude, sp):
         # A tab id the app doesn't know yet becomes a new tab with that id, so it can be named after the agent.
         tab = "tb" + secrets.token_hex(16)
         argv += ["--label", f"herdr.space={space}", "--label", f"herdr.tab={tab}"]
-    argv += claude_argv(claude, launch_args(sp))
+    argv += declared_argv(sp, claude_argv(claude, launch_args(sp)))
     r = subprocess.run(argv, timeout=20, capture_output=True, text=True)
     if r.returncode != 0:
         return "", (r.stderr or r.stdout).strip()[:300] or f"hc exited with {r.returncode}"
@@ -6628,7 +6699,7 @@ def launch(sp):
     sink = os.environ.get("PEERLINK_TEST_LAUNCH") if SCRATCH_HOME else None
     if sink:  # a test's daemon: what would start is a line in a file the test reads
         with open(sink, "a") as f:
-            f.write(json.dumps({"dir": sp["dir"], "args": launch_args(sp)}) + "\n")
+            f.write(json.dumps({"dir": sp["dir"], "args": launch_args(sp), "agent": sp.get("declares") or ""}) + "\n")
         return "in the test's launch file", ""
     claude = find_claude()
     if not claude:
@@ -6653,14 +6724,14 @@ def launch(sp):
                 if "trust this folder" in pane:
                     return "", f"Claude Code there is waiting for you to trust the folder: run tmux attach -t {name} and choose \"Yes, I trust this folder\""
                 return f"still starting in tmux (tmux attach -t {name})", ""
-            subprocess.run([tmux, "new-session", "-d", "-s", name, "-c", sp["dir"], *claude_argv(claude, launch_args(sp))], check=True, timeout=10, capture_output=True)
+            subprocess.run([tmux, "new-session", "-d", "-s", name, "-c", sp["dir"], *declared_argv(sp, claude_argv(claude, launch_args(sp)))], check=True, timeout=10, capture_output=True)
             sp["tmux"] = name
             return f"in tmux (tmux attach -t {name})", ""
         if sys.platform == "darwin":
             quote = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
             # Terminal runs your shell, so an alias of yours named claude applies by itself.
-            shell = claude_argv(claude, launch_args(sp))
-            run = quote(shell[-1]) if shell[0] != claude else " & \" \" & ".join(f"quoted form of {quote(a)}" for a in shell)
+            shell = declared_argv(sp, claude_argv(claude, launch_args(sp)))
+            run = quote(shell[-1]) if shell[0] != claude and not sp.get("declares") else " & \" \" & ".join(f"quoted form of {quote(a)}" for a in shell)
             script = f'tell application "Terminal" to do script "cd " & quoted form of {quote(sp["dir"])} & " && " & {run}'
             subprocess.run(["osascript", "-e", script], check=True, timeout=15, capture_output=True)
             return "in a new Terminal window", ""
@@ -7325,7 +7396,7 @@ def enable_schedule(cid):
 
 
 starting = {}  # (folder, agent name) -> when the daemon last started it for a schedule
-name_claims = {}  # folder -> names the next agents to register there take: ones started for a schedule
+name_claims = {}  # lowercase name -> name: agents without a file being started for a schedule, which say so as they register
 
 
 def schedule_agent(c):
@@ -7335,6 +7406,8 @@ def schedule_agent(c):
     registered under or had before a rename, when only one running agent had it."""
     if not c.get("agent"):
         return None
+    if named_agent(c["agent"]):
+        return live_named(c["agent"])
     aid = c.get("agent_id")
     if aid and aid in agents:
         return agent_session(aid)
@@ -7351,8 +7424,8 @@ def schedule_agent_id(name):
     """The id of the agent a schedule made for `name` runs for: the running one by that name, else the one last
     known by it; '' when there's none yet (it takes the id of the agent started for it). Called with the lock held."""
     want = str(name or "").lstrip("@").lower()
-    if not want:
-        return ""
+    if not want or named_agent(want):
+        return ""  # a named agent's schedule goes by its name
     rec = agent_named(want)
     if rec and rec.get("agent") in agents:
         return rec["agent"]
@@ -7363,7 +7436,10 @@ def schedule_agent_id(name):
 def keep_agent(c, rec):
     """A schedule follows the agent it ran for: its id, and its name now (a rename since). Called with the lock held."""
     aid = (rec or {}).get("agent") or ""
-    if aid in agents:
+    if rec and rec.get("declared"):
+        c["agent"] = rec["declared"]
+        c.pop("agent_id", None)
+    elif aid in agents:
         c["agent_id"] = aid
     if rec and c.get("agent") and display_name(rec).lower() != c["agent"].lower():
         log("schedule", c["id"], "follows", c["agent"], "renamed", display_name(rec))
@@ -7407,7 +7483,7 @@ def follow_agent(rec):
     def mine(c):
         aid = c.get("agent_id")
         return aid == rec.get("agent") if aid in agents else (c.get("agent") or "").lower() == name
-    moved = [c for c in schedules.values() if cwd and c.get("agent") and mine(c) and c["folder"] != cwd]
+    moved = [c for c in schedules.values() if cwd and c.get("agent") and not named_agent(c["agent"]) and mine(c) and c["folder"] != cwd]
     for c in moved:
         log("schedule", c["id"], "follows", c["agent"], "to", tilde_path(cwd))
         c["folder"] = cwd
@@ -7451,7 +7527,9 @@ def fire_schedule(c, now):
     elif c.get("agent"):
         # Not running: it waits for that agent (an hour, as any queued message), never another in its folder, under
         # the name it goes by now.
-        if (agents.get(c.get("agent_id") or "") or {}).get("name"):
+        if named_agent(c["agent"]):
+            c.pop("agent_id", None)
+        elif (agents.get(c.get("agent_id") or "") or {}).get("name"):
             c["agent"] = agents[c["agent_id"]]["name"]
         msg["to"], msg["to_name"] = f"agent:{c['agent'].lower()}", c["agent"]
         if c.get("agent_id"):
@@ -7472,9 +7550,8 @@ def fire_schedule(c, now):
     # One start per agent at a time: a second run while it's still starting waits for it.
     if agent or not c["start"] or not start_due(c, now):
         return None
-    claims = name_claims.setdefault(c["folder"], [])
-    if c.get("agent") and c["agent"] not in claims:
-        claims.append(c["agent"])
+    if c.get("agent"):
+        name_claims[c["agent"].lower()] = c["agent"]
     return c
 
 
@@ -7512,9 +7589,8 @@ def held_schedule_runs(sid, old, now):
             m["held_since"], m["ts"], m["retried"] = m["ts"], now, True
             c["note"] = f"{who} didn't take its prompt within an hour: starting it again"
             log("schedule", c["id"], c["note"], m["id"])
-            claims = name_claims.setdefault(c["folder"], [])
-            if c.get("agent") and c["agent"] not in claims:
-                claims.append(c["agent"])
+            if c.get("agent"):
+                name_claims[c["agent"].lower()] = c["agent"]
             starts.append(c)
         else:
             c["note"] = f"a run's prompt ({m['id']}) expired: {who} never took it"
@@ -7530,19 +7606,19 @@ def start_for_schedule(c):
     hc = open_in_terminal(c)
     if hc:
         with lock:
-            if c.get("agent") in name_claims.get(c["folder"], []):
-                name_claims[c["folder"]].remove(c["agent"])
+            name_claims.pop((c.get("agent") or "").lower(), None)
             c["note"] = f"{c['agent']} is still open in the herdr app (hc attach {hc}): the prompt waits for it"
             save_schedules()
         log("schedule", c["id"], c["note"])
         return
-    how, err = launch({"dir": c["folder"], "id": c["id"]})
+    own = named_agent(c.get("agent"))
+    how, err = launch({"dir": (own or {}).get("cwd") or c["folder"], "id": c["id"], **({k: own[k] for k in ("model", "effort")} if own else {}),
+                       "declares": own["name"] if own else c.get("agent") or ""})
     with lock:
         who = c.get("agent") or "an agent"
         c["note"] = f"couldn't start {who}: {err}" if err else f"{who} is {how}" if how.startswith("still") else f"started {who} {how}"
         if err:
-            if c.get("agent") and c["agent"] in name_claims.get(c["folder"], []):
-                name_claims[c["folder"]].remove(c["agent"])
+            name_claims.pop((c.get("agent") or "").lower(), None)
             # Said once: the same failure on every run is noise until it changes or a start goes through.
             if err != c.get("start_err"):
                 schedule_told(c, f"Schedule {c['id']} ran, but no agent was running in {tilde_path(c['folder'])} and one couldn't start: {err}. The prompt waits there for an hour.")
@@ -8254,11 +8330,11 @@ def reap():
             started = spawns.get(sid[6:]) if sid.startswith("spawn:") else None
             if started and started["status"] == "started" and not spawn_agent(started) and now - started["updated"] < SPAWN_TTL_S:
                 continue  # a first prompt waits as long as its agent may still join: a trust or login prompt can take hours
-            kept = [m for m in inboxes[sid] if now - m["ts"] < 3600]
-            late, retry = held_schedule_runs(sid, [m for m in inboxes[sid] if now - m["ts"] >= 3600], now)
+            kept = [m for m in inboxes[sid] if now - m["ts"] < 3600 or waits_for_named(m)]
+            late, retry = held_schedule_runs(sid, [m for m in inboxes[sid] if m not in kept], now)
             kept += late
             starts += retry
-            expire([m for m in inboxes[sid] if now - m["ts"] >= 3600 and m not in late])
+            expire([m for m in inboxes[sid] if m not in kept])
             if kept:
                 inboxes[sid] = kept
             else:
@@ -8793,7 +8869,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 fresh = sid not in sessions and not b.get("succeeds")
                 rec = sessions.get(sid, {"id": sid, "started": time.time()})
-                moved = not b.get("succeeds") and moved_folder(rec, b.get("cwd") or "")
+                declared, refused = declare(rec, b)
                 # One a spawn started, in a folder that may already have its agent: it takes the name and role it
                 # was asked for, never the folder's, which belong to the agent already there.
                 spawn = spawn_of({"cwd": b.get("cwd") or "", "pid": b.get("pid")}, fresh) if sid not in sessions else None
@@ -8811,17 +8887,14 @@ class Handler(BaseHTTPRequestHandler):
                     if not spawn.get("worker"):  # a standing agent started again by name; a worker is new each time
                         rec["_claim"] = spawn["name"]
                 if b.get("name") and not rec.get("name"):
-                    # A folder keeps the name it was given: a new session there (a restart, a resume) is still "notes".
-                    # One registering again after a daemon restart keeps the name it had, not whichever is free first;
-                    # one that just moved folder doesn't: the name it had belongs to the agent it was, in the old folder.
-                    # A plugin that reloaded as it restarted the daemon has forgotten its name too: the agent this
-                    # session belongs to still has it.
-                    kept = (agents.get(agent_of.get(sid) or "") or {}).get("name")
-                    given = (not moved and (b.get("had_name") or kept)) or (config.get("folder_names") or {}).get(b.get("cwd") or "")
-                    # One the daemon started for a schedule comes up as the agent the schedule is for.
-                    claims = name_claims.get(b.get("cwd") or "")
-                    if claims and not b.get("succeeds"):
-                        given = rec["_claim"] = claims.pop(0)
+                    # A guest goes by its folder's last part, as a label only: nothing is kept for the next one there.
+                    # One registering again keeps the name it had; one whose plugin reloaded as it restarted the daemon
+                    # has forgotten it, and the agent this session belongs to still has it.
+                    given = b.get("had_name") or (agents.get(agent_of.get(sid) or "") or {}).get("name")
+                    # One the daemon started for a schedule says which agent it is for.
+                    said = str(b.get("agent") or "").lower()
+                    if said in name_claims and not b.get("succeeds"):
+                        given = rec["_claim"] = name_claims.pop(said)
                     rec["name"] = unique_name(given or b["name"], sid)
                 if b.get("summary") is not None and b["summary"] != rec.get("summary"):
                     # The same summary its folder had before (a daemon restart, a resume) keeps its age.
@@ -8871,6 +8944,9 @@ class Handler(BaseHTTPRequestHandler):
                 # Which agent this is, whatever session it's in: what you set for it (a role, a nickname, muting) and
                 # its summary come with it into a session that says nothing of the last one.
                 agent, before = agent_for(rec, old)
+                if refused and not declared:
+                    agent["refused"] = str(b.get("agent")).strip().lower()
+                    log("agent", sid, "is a guest:", refused)
                 if before and before in config["sessions"] and sid not in config["sessions"]:
                     config["sessions"][sid] = dict(config["sessions"][before])
                     save_config()
@@ -8884,7 +8960,7 @@ class Handler(BaseHTTPRequestHandler):
                 # sooner after a daemon restart) moves aside.
                 nick = session_cfg(sid)["nickname"]
                 for other in [r for r in sessions.values() if nick and r["id"] != sid and is_live(r)
-                              and not session_cfg(r["id"])["nickname"] and display_name(r).lower() == nick.lower()]:
+                              and not r.get("declared") and not session_cfg(r["id"])["nickname"] and display_name(r).lower() == nick.lower()]:
                     other["name"] = unique_name(other["name"], other["id"])
                     log("agent", other["id"], "renamed", other["name"], "for", sid)
                 adopt(rec, old, spawn)
@@ -8895,7 +8971,7 @@ class Handler(BaseHTTPRequestHandler):
             log("agent", sid, rec.get("name"))
             save_running()
             with lock:  # client_config walks the sessions, which every other agent registering now is changing
-                out = {"id": sid, "name": display_name(rec), "config": client_config(sid), "previous": previous}
+                out = {"id": sid, "name": display_name(rec), "config": client_config(sid), "previous": previous, "declared": declared, "guest": refused}
             return self.reply(200, out)
 
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "heartbeat" and method == "POST":
@@ -8966,6 +9042,9 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             with lock:
                 cur = config["sessions"].setdefault(sid, {})
+                was = sessions.get(sid) or {}
+                if b.get("nickname") and (was.get("declared") or named_agent(b["nickname"])):
+                    return self.reply(409, {"error": "a named agent keeps its name, and no other agent takes it"})
                 for k in ("nickname", "muted", "auto_wake"):
                     if k in b:
                         cur[k] = b[k]
@@ -9396,12 +9475,61 @@ def restart_self(server):
 
 
 def cli_start(args):
+    if args and not args[0].startswith("-"):
+        return run_agent(args[0].lower(), args[1:])
     if "--after-restart" in args:
         for _ in range(50):
             if not health():
                 break
             time.sleep(0.1)
     detach()
+
+
+def run_agent(name, extra):
+    """`peerlink start <name>`: Claude Code here in this terminal, as that agent."""
+    own = named_agent(name)
+    if not own:
+        sys.exit(f"peerlink: no agent is called {name} (peerlink agent new {name} makes one; peerlink agent lists them)")
+    cwd = own["cwd"] or os.getcwd()
+    if not os.path.isdir(cwd):
+        sys.exit(f"peerlink: {name} works in {cwd}, which isn't there: fix cwd in {tilde_path(agentfiles.path(HOME, name))}")
+    claude = find_claude()
+    if not claude:
+        sys.exit("peerlink: Claude Code (claude) isn't on PATH")
+    settings = ["--settings", json.dumps({"autoMemoryDirectory": own["memory"]})] if own["memory"] else []
+    argv = claude_argv(claude, [*launch_args(own), *settings, *extra])
+    os.environ["PEERLINK_AGENT"] = name
+    os.chdir(cwd)
+    if IS_WINDOWS:
+        return subprocess.call(argv)
+    os.execvp(argv[0], argv)
+
+
+def cli_agent(args):
+    """`peerlink agent`: the named agents; `new NAME [--cwd DIR] [--space S]` makes one; `show NAME`."""
+    if not args or args[0] == "list":
+        running = {p.get("name"): p for p in (local_call("GET", "/api/peers?local=1") or {}).get("peers", [])} if health() else {}
+        for a in map(named_agent, agentfiles.names(HOME)):
+            live = running.get(a["name"])
+            print(f"  {a['name']:<20} {'running' if live and live.get('declared') else '-':<8} {a['space'] or DEFAULT_SPACE:<14} {tilde_path(a['cwd']) if a['cwd'] else ''}")
+        return
+    if args[0] == "show" and len(args) == 2 and named_agent(args[1]):
+        print(tilde_path(agentfiles.path(HOME, args[1].lower())))
+        with open(agentfiles.path(HOME, args[1].lower()), encoding="utf-8") as f:
+            print(f.read())
+        return
+    if args[0] == "new" and len(args) >= 2:
+        name, front, rest = args[1].lower(), {}, args[2:]
+        while len(rest) >= 2 and rest[0] in ("--cwd", "--space", "--leads", "--description", "--model", "--effort"):
+            front[rest[0][2:]], rest = rest[1], rest[2:]
+        if rest or not agentfiles.valid(name):
+            sys.exit("peerlink: an agent's name is lowercase letters, digits and dashes, and not a reserved word" if not rest else f"peerlink: what is {rest[0]}?")
+        front["cwd"] = tilde_path(os.path.abspath(os.path.expanduser(front.get("cwd") or os.getcwd())))
+        if not agentfiles.write(HOME, name, front):
+            sys.exit(f"peerlink: {name} already has a file: {tilde_path(agentfiles.path(HOME, name))}")
+        print(f"Made {tilde_path(agentfiles.path(HOME, name))}: write what it is there for below the dashes, then peerlink start {name}")
+        return
+    sys.exit("usage: peerlink agent [list | new NAME [--cwd DIR] [--space S] [--leads S] [--description T] [--model M] [--effort E] | show NAME]")
 
 
 def serve():
@@ -9815,7 +9943,8 @@ COMMANDS = {
     "mute": (lambda a: cli_session_flag(a, "muted", True), "mute an agent by name"),
     "unmute": (lambda a: cli_session_flag(a, "muted", False), "unmute an agent"),
     "config": (cli_config, "show settings, or `config <name> [value]` to read or set one"),
-    "start": (cli_start, "start in the background"),
+    "start": (cli_start, "start <agent>: Claude Code here, as that agent; alone, the daemon in the background"),
+    "agent": (cli_agent, "the named agents; new NAME makes one, show NAME prints it"),
     "stop": (cli_stop, "stop the daemon"),
     "restart": (cli_restart, "restart the daemon"),
     "rotate-key": (cli_rotate, "new key: signs out every browser, invalidates links"),
