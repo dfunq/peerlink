@@ -4466,11 +4466,13 @@ AGENT_SESSIONS_KEPT = 2000
 AGENT_KEPT_S = 60 * 86400
 
 
-# session id -> {"hash", "pid", "new"}: the secret a session proves itself with when it registers again, ends, or hands
-# its agent on to the next session (a /clear). Ids and pids are no secret, every key holder sees them. Only a hash is
-# kept, through a daemon restart. "new": given out but not shown back yet, so a reply that got lost locks nobody out.
+# session id -> {"hash", "pid"}: the secret a session proves itself with when it registers again, ends, or hands its agent
+# on to the next session (a /clear). Ids and pids are no secret, every key holder sees them. Only a hash is kept, through
+# a daemon restart. One given out but not shown back yet also has "new", the secret itself, in memory only: asked again
+# after a reply that got lost, the same process gets the same one.
+# With no "hash": a session running without a secret (an older plugin's), and the "agents" it has been. A caller can't be
+# told from it, so nobody gets a secret as it while its process runs: that would lock the real one out.
 session_secrets = {}
-SESSION_SECRET = secrets.token_hex(32)  # what they're made from; a session that asks twice before using it gets the same
 
 
 def secret_hash(secret):
@@ -4481,11 +4483,21 @@ def secret_held(sid):
     """Whether a session's secret still counts: while its process runs, or, with no pid, while a session with that
     secret is registered. One that ended lets go, so a resume without it works. Called with the lock held."""
     s = session_secrets.get(sid)
-    if not s or s.get("new"):
+    if not s or not s.get("hash") or s.get("new"):
         return False
     if s.get("pid"):
         return pid_alive(s["pid"])
     return any((session_secrets.get(r) or {}).get("hash") == s["hash"] for r in sessions)
+
+
+def unsecured(sid):
+    """Whether a session was seen running without a secret and its process may still run (no pid: can't be told).
+    Called with the lock held, before a registering caller's pid is taken."""
+    s = session_secrets.get(sid)
+    if not s or s.get("hash"):
+        return False
+    other = (sessions.get(sid) or {}).get("pid")  # the same session resumed in a second terminal
+    return pid_alive(s.get("pid")) or bool(other and pid_alive(other))
 
 
 def secret_ok(sid, secret):
@@ -4503,28 +4515,37 @@ def secret_shown(sid, secret):
 
 def secret_for(sid, b, old):
     """The secret a session registering now uses: the one it already has, or that of the session it continues, else a
-    new one. '' for a plugin that doesn't say it keeps one. Called once secret_ok, with the lock held."""
-    given = str(b.get("secret") or "")
-    pid = b.get("pid") or (session_secrets.get(sid) or {}).get("pid")
-    for known in (sid, old):
-        s = session_secrets.get(known or "")
-        if s and given and hmac.compare_digest(s["hash"], secret_hash(given)):
-            session_secrets[sid] = {"hash": s["hash"], "pid": pid}
-            return given
-    if "secret" not in b:
-        session_secrets.pop(sid, None)
+    new one. '' for one that gets none. Called once secret_ok, with the lock held."""
+    given, s = str(b.get("secret") or ""), session_secrets.get(sid) or {}
+    matches = lambda kept: bool(given and kept and hmac.compare_digest(kept.get("hash") or "", secret_hash(given)))
+    if unsecured(sid):
+        if not pid_alive(s.get("pid")):
+            s["pid"] = sessions[sid]["pid"]
         return ""
-    given = sign(f"session:{sid}", SESSION_SECRET)
-    session_secrets[sid] = {"hash": secret_hash(given), "pid": pid, "new": True}
-    return given
+    pid = b.get("pid") or s.get("pid")
+    if not matches(s) and s.get("new") and pid_alive(s.get("pid")):  # another process neither gets it nor replaces it
+        return s["new"] if "secret" in b and str(b.get("pid")) == str(s.get("pid")) else ""
+    if matches(s) or matches(session_secrets.get(old or "")):
+        session_secrets[sid] = {"hash": secret_hash(given), "pid": pid}
+        return given
+    if "secret" not in b:
+        session_secrets[sid] = {"pid": b.get("pid")}
+        return ""
+    new = secrets.token_hex(32)  # never made from anything: one given out earlier under this id is no use later
+    session_secrets[sid] = {"hash": secret_hash(new), "pid": b.get("pid"), "new": new}
+    return new
 
 
 def agent_kept(aid, sid):
     """Whether the session an agent last ran in still runs and keeps it from session `sid`, which has another secret
-    or none. Called with the lock held."""
+    or none. Not while a session without a secret that has been this agent still runs: whoever continued that one may
+    be a stranger, and the real one must be able to come back. Called with the lock held."""
     last = (agents.get(aid or "") or {}).get("sid")
-    mine = (session_secrets.get(sid) or {}).get("hash")
-    return bool(last) and last != sid and secret_held(last) and session_secrets[last]["hash"] != mine
+    if not last or last == sid or not secret_held(last):
+        return False
+    if session_secrets[last]["hash"] == (session_secrets.get(sid) or {}).get("hash"):
+        return False
+    return not any(aid in (s.get("agents") or ()) and unsecured(k) for k, s in session_secrets.items())
 
 
 agent_seq = [0]  # the highest agent id ever handed out: kept in agents.json, so a deleted agent's id never returns
@@ -4543,7 +4564,7 @@ def load_agents():
         agent_of.update({k: v for k, v in data.get("sessions", {}).items() if v in agents})
         agent_seq[0] = int(data.get("seq") or 0)
         if not reboot.rebooted(data.get("boot") or 0, reboot.boot_time()):  # after a reboot the pids are other processes'
-            session_secrets.update({k: v for k, v in (data.get("secrets") or {}).items() if v.get("hash")})
+            session_secrets.update({k: v for k, v in (data.get("secrets") or {}).items() if isinstance(v, dict)})
     except (KeyError, TypeError, AttributeError, ValueError):
         pass
     # Ids handed out before the counter was kept can live on where their agent no longer does: in a spawn, or a
@@ -4563,9 +4584,7 @@ def new_agent_id():
 def save_agents():
     for gone in list(agent_of)[:-AGENT_SESSIONS_KEPT]:
         agent_of.pop(gone)
-    for gone in [s for s, v in session_secrets.items() if not v.get("new") and s not in sessions and not secret_held(s)]:
-        session_secrets.pop(gone)
-    for gone in [s for s, v in session_secrets.items() if v.get("new") and s not in sessions]:
+    for gone in [s for s in session_secrets if s not in sessions and not secret_held(s) and not unsecured(s)]:
         session_secrets.pop(gone)
     kept = {s: v for s, v in session_secrets.items() if not v.get("new")}
     try:
@@ -4746,6 +4765,8 @@ def agent_for(rec, old=None):
     if rec.get("terminal") and not held:
         a["terminal"] = rec["terminal"]
     rec["agent"] = agent_of[rec["id"]] = aid
+    if unsecured(rec["id"]) and aid not in (been := session_secrets[rec["id"]].setdefault("agents", [])):
+        been.append(aid)
     # The spawn that started it knows its agent for good: agent_of forgets old sessions.
     for sp in spawns.values():
         if sp.get("agent_id") == rec["id"] and not sp.get("agent"):
@@ -8859,7 +8880,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 if not secret_ok(rest[1], b.get("secret")):
                     return self.reply(403, {"error": "only the session itself says it ended"})
-                session_secrets.pop(rest[1], None)
+                if not unsecured(rest[1]):  # its process still runs, so it may be someone else saying it ended
+                    session_secrets.pop(rest[1], None)
                 session_left(rest[1], (q.get("reason") or [""])[0])
                 session_gone(rest[1])
             save_running()
