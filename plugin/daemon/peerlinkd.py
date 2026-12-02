@@ -4582,9 +4582,46 @@ def split_warning(aid, holder, rec):
            "text": text, "expects_reply": False, "reply_to": None, "hops": 0, "status": "delivered", "v": 2}
     next_msg[0] += 1
     record(msg)
-    lead = lead_rec(space_of(holder)[0])
-    if lead and lead.get("id") not in (holder["id"], rec["id"]):
-        task_message(None, lead.get("cwd", ""), text, prefer=lead)
+    channel = approval_channel(holder)
+    if channel and chat_token(chatlink.platform(channel)):
+        # Off the lock: a chat can be slow to answer, or still connecting just after the daemon starts.
+        threading.Thread(target=post_split, args=(channel, aid, holder, rec, text), name="split-warning", daemon=True).start()
+    else:
+        tell_split(aid, holder, rec, text, posted=False)
+
+
+def post_split(channel, aid, holder, rec, text, wait_s=90):
+    """Post a split warning to your chat, then tell the agents. Called without the lock."""
+    posted = False
+    for _ in range(wait_s):
+        if chat_ready(channel):
+            break
+        time.sleep(1)
+    try:
+        if chat_ready(channel):
+            chat_post(channel, f"⚠️ {text}")
+            posted = True
+        else:
+            log("agent split: the chat isn't connected, so nothing was posted")
+    except Exception as err:  # whatever went wrong, the agents must still be told
+        log("agent split: post failed:", err)
+    with lock:
+        tell_split(aid, holder, rec, text, posted)
+
+
+def tell_split(aid, holder, rec, text, posted):
+    """The agents' part of a split warning: the space's lead hears of it, unless it's one of the two. When no chat took
+    it, that lead is to tell you in its terminal, else the session that just came up is. Called with the lock held."""
+    # Each as it is now: one may have had a /clear while the chat was connecting. Until it has an agent of its own,
+    # the session that came up may still carry the other one's.
+    now = rec if rec.get("agent") == aid else agent_session(rec.get("agent")) or rec
+    two = [r["id"] for r in (holder, rec, now, agent_session(aid)) if r]
+    to = lead_rec(space_of(holder)[0])
+    if not to or to.get("id") in two:
+        to = None if posted else now
+    if to:
+        ask = "" if posted else "\n\nNo chat message of this reached your user: tell them in your reply here."
+        task_message(None, to.get("cwd", ""), text + ask, prefer=to)
 
 
 def declare(rec, b):
