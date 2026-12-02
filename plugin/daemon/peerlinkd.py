@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.10.2"
+VERSION = "0.10.3"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -4304,7 +4304,7 @@ def report_issue(body, shown=True):
             "daemon": VERSION,
             "plugin": body.get("plugin", ""),
             "text": text[:20000],
-            "context": (f"(says it is from {claimed}, {why}) " if unproven else "")
+            "context": (f"(says it is from {claimed!r}, {why}) " if unproven else "")
             + str(body.get("context") or "")[:5000],
         }
         try:
@@ -9643,8 +9643,9 @@ class Handler(BaseHTTPRequestHandler):
                 # A report's writer is never the user, peerlink, a space, a chat or another machine: those ids are
                 # refused here as at registration, so no report reads as theirs.
                 if b.get("from") and reserved_id(b["from"]):
-                    log("issue", str(b["from"])[:80], "refused: a reserved id")
-                    return self.reply(400, {"error": f"'{str(b['from'])[:80]}' is reserved: a report's writer is a session "
+                    forged = repr(str(b["from"])[:80])
+                    log("issue", forged, "refused: a reserved id")
+                    return self.reply(400, {"error": f"{forged} is reserved: a report's writer is a session "
                                                      "id, with no ':', '@' or '#', and isn't user, peerlink, space, lead or a chat's name"})
                 # A report names its writer: one naming a session here shows that session's secret, as a send does.
                 with lock:
