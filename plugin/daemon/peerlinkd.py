@@ -246,7 +246,7 @@ DEFAULT_CONFIG = {
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
     "sessions": {},
     "folder_spaces": {},  # folder -> the space you put it in from the web UI; wins over its .peerlink
-    "space_parents": {},  # space -> the space it sits inside, set on the Spaces page; wins over parent: lines
+    "space_parents": {},  # space -> the space it sits inside, set in the web UI; wins over parent: lines
     "folder_names": {},
     "remotes": [],
     "listen_host": "127.0.0.1",
@@ -949,7 +949,7 @@ def space_of(rec):
         found = (chosen, "set", cwd)
     elif path and read_space_file(path):
         found = (read_space_file(path), "file", path)
-    # A parent: line in the .peerlink names the space this one sits inside, unless you set it on the Spaces page. It
+    # A parent: line in the .peerlink names the space this one sits inside, unless you set it in the web UI. It
     # holds for an agent in the space that file names, however it got there: a lead restarted by a spawn is still nested.
     parent = read_space_file(path, "parent") if path and read_space_file(path) == found[0] else ""
     rec["_space"] = (now, found, "" if parent == found[0] else parent)
@@ -1007,7 +1007,7 @@ def leads(rec):
 
 
 def space_parent(space):
-    """The space `space` sits inside: as you set on the Spaces page, else a parent: line in one of its agents'
+    """The space `space` sits inside: as you set in the web UI, else a parent: line in one of its agents'
     .peerlink; '' at the top."""
     parents = config.get("space_parents") or {}
     if space in parents:
@@ -1020,7 +1020,7 @@ def space_parent(space):
 
 def nested_in(space, top):
     """Whether `space` sits inside `top`, at any depth (a space isn't inside itself), going only by the parents you set
-    on the Spaces page. A parent: line an agent's .peerlink claims doesn't count: it would let any agent put its space
+    in the web UI. A parent: line an agent's .peerlink claims doesn't count: it would let any agent put its space
     under a lead's and have that lead's hires there skip your approval. A space you list in lead_only_spaces ends the
     walk: it and the spaces inside it aren't inside any space above it here."""
     parents, seen = config.get("space_parents") or {}, {space}
@@ -1331,7 +1331,7 @@ def set_folder_space(cwd, space):
 
 
 def set_parent(space, parent):
-    """You set the space `space` sits inside ('' for the top level), on the Spaces page. Its lead is told."""
+    """You set the space `space` sits inside ('' for the top level), in the web UI. Its lead is told."""
     space, parent = clean_space(space), clean_space(parent)
     if not space or space == DEFAULT_SPACE:
         return 400, {"error": "pick a named space"}
