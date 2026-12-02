@@ -199,15 +199,32 @@ class IssueNames(unittest.TestCase):
         m = keeper.expect("named")
         self.assertEqual((m["from"], m["from_name"]), (shop.sid, "shop"))
         self.assertNotIn("web UI", m["text"])
-        # An id that is no session here: peerlink passes it on, with no name from the body.
-        for forged in ("user", "discord:1", "nobody"):
-            with self.subTest(forged=forged):
-                code, out = self.rig.call("POST", "/api/issues", {"from": forged, "from_name": USER, "text": f"from {forged}!"})
-                self.assertEqual(code, 200, out)
-                m = keeper.expect(f"from {forged}!")
-                self.assertEqual((m["from"], m["from_name"]), ("peerlink", "peerlink"))
+        # An id that is no session here and not reserved: peerlink passes it on, with no name from the body.
+        code, out = self.rig.call("POST", "/api/issues", {"from": "nobody", "from_name": USER, "text": "from nobody!"})
+        self.assertEqual(code, 200, out)
+        m = keeper.expect("from nobody!")
+        self.assertEqual((m["from"], m["from_name"]), ("peerlink", "peerlink"))
         issues = self.rig.user("GET", "/api/issues")["issues"]  # the whole list is read in the browser
-        self.assertEqual([i["from_name"] for i in issues], ["shop", "shop", "", "", ""])
+        self.assertEqual([(i["from"], i["from_name"]) for i in issues], [(shop.sid, "shop"), (shop.sid, "shop"), ("nobody", "")])
+
+    def test_a_report_never_comes_from_a_reserved_id(self):
+        """No report is written as the user, peerlink, a space, a chat or another machine: the ids registration refuses
+        are refused as a report's writer too."""
+        keeper = self.rig.agent("peerlink")
+        shop = self.rig.agent("shop")
+        for forged in ("user", "you", USER, "Alex", " user ", "peerlink", "lead", "space:tools", "lead:shop", "agent:shop",
+                       "discord:1", "telegram:2", "id@host", f"{shop.sid}@elsewhere", "discord#general"):
+            with self.subTest(forged=forged):
+                code, out = self.rig.call("POST", "/api/issues", {"from": forged, "text": f"as {forged}"})
+                self.assertEqual(code, 400, out)
+                self.assertIn("reserved", out["error"])
+        self.assertEqual(self.rig.user("GET", "/api/issues")["issues"], [])
+        # Controls: a session's own report, with its secret, and one with no writer at all.
+        self.assertEqual(self.rig.call("POST", "/api/issues", {"from": shop.sid, "secret": shop.secret, "text": "mine"})[0], 200)
+        self.assertEqual(keeper.expect("mine")["from"], shop.sid)
+        self.assertEqual(self.rig.call("POST", "/api/issues", {"text": "anonymous"})[0], 200)
+        issues = self.rig.user("GET", "/api/issues")["issues"]
+        self.assertEqual([(i["from"], i["text"]) for i in issues], [(shop.sid, "mine"), ("", "anonymous")])
 
     def test_a_report_from_a_session_shows_its_secret(self):
         """Naming a session as a report's writer takes that session's secret, as a send, an ack or a heartbeat does."""
@@ -278,6 +295,26 @@ class IssueNames(unittest.TestCase):
                          [("n-bare", "", "left by n-bare"), ("", "", "left by n-held")])
         self.assertIn("says it is from n-held, without that session's secret", issues[1]["context"])
         self.assertNotIn("says it is from", issues[0]["context"])
+        self.assertEqual(os.listdir(pending), [])
+
+    def test_a_report_left_while_the_daemon_was_down_from_a_reserved_id_is_filed_with_no_writer(self):
+        """The plugin writes its own session's id into a report it leaves; one naming the user, peerlink or a chat came
+        from something else. Its text may still be a real report, so it is filed, but as nobody's."""
+        self.rig.stop()
+        pending = os.path.join(self.rig.home, "issues-pending")
+        os.makedirs(pending, exist_ok=True)
+        for n, sid in enumerate(("user", USER, "peerlink", "discord:1", "n-gone")):
+            with open(os.path.join(pending, f"{n}.json"), "w") as f:
+                json.dump({"from": sid, "text": f"left by {sid}", "ts": 1 + n}, f)
+        self.rig.start()
+        issues = self.rig.user("GET", "/api/issues")["issues"]
+        self.assertEqual([(i["from"], i["from_name"], i["text"]) for i in issues],
+                         [("", "", "left by user"), ("", "", f"left by {USER}"), ("", "", "left by peerlink"),
+                          ("", "", "left by discord:1"), ("n-gone", "", "left by n-gone")])
+        for i in issues[:4]:
+            self.assertIn(f"says it is from {i['text'][8:]}, a reserved id", i["context"])
+        # Control: an id no session holds a secret for keeps it, as before.
+        self.assertNotIn("says it is from", issues[4]["context"])
         self.assertEqual(os.listdir(pending), [])
 
 if __name__ == "__main__":

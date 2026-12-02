@@ -4276,14 +4276,18 @@ def report_issue(body, shown=True):
 
     The maintainer is reached whatever its space: a report about broken routing must not depend on routing. `shown`
     is False for a report that couldn't show its writer's secret (one written to a file while the daemon was down):
-    it is still filed, but put down as from a session only when that session has no secret it could have shown."""
+    it is still filed, but put down as from a session only when that session has no secret it could have shown. One
+    naming a reserved id (the user, peerlink, a chat) is filed with no writer: the endpoint refuses those, and the
+    plugin writes its own session's id, so such a file came from elsewhere, but its text may still be a real report."""
     text = (body.get("text") or "").strip()
     if not text:
         return 400, {"error": "text is required"}
     kind = "idea" if body.get("type") == "idea" else "bug"
     with lock:
         claimed = str(body.get("from") or "")[:100]
-        unproven = not shown and bool(claimed) and secret_held(claimed)
+        reserved = bool(claimed) and reserved_id(claimed)
+        unproven = bool(claimed) and (reserved or (not shown and secret_held(claimed)))
+        why = "a reserved id" if reserved else "without that session's secret"
         sender = None if unproven else sessions.get(claimed)
         n = max([int(i[1:]) for i in feedback if i[1:].isdigit()] or [0]) + 1
         issue = {
@@ -4300,7 +4304,7 @@ def report_issue(body, shown=True):
             "daemon": VERSION,
             "plugin": body.get("plugin", ""),
             "text": text[:20000],
-            "context": (f"(says it is from {claimed}, without that session's secret) " if unproven else "")
+            "context": (f"(says it is from {claimed}, {why}) " if unproven else "")
             + str(body.get("context") or "")[:5000],
         }
         try:
@@ -9636,6 +9640,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"issues": items, "path": ISSUES_PATH})
             if method == "POST":
                 b = self.body()
+                # A report's writer is never the user, peerlink, a space, a chat or another machine: those ids are
+                # refused here as at registration, so no report reads as theirs.
+                if b.get("from") and reserved_id(b["from"]):
+                    log("issue", str(b["from"])[:80], "refused: a reserved id")
+                    return self.reply(400, {"error": f"'{str(b['from'])[:80]}' is reserved: a report's writer is a session "
+                                                     "id, with no ':', '@' or '#', and isn't user, peerlink, space, lead or a chat's name"})
                 # A report names its writer: one naming a session here shows that session's secret, as a send does.
                 with lock:
                     # Also while the session is between registrations (a daemon restart): its secret still counts.
