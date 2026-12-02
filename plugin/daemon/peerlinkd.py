@@ -6078,7 +6078,7 @@ def declared_argv(sp, argv):
     if not IS_WINDOWS:
         return ["/usr/bin/env", f"PEERLINK_AGENT={name}", *argv]
     ps = windows_shell()
-    return [ps, "-NoLogo", "-Command", f"$env:PEERLINK_AGENT={ps_quote(name)}; & " + " ".join(map(ps_quote, argv))] if ps else argv
+    return [ps, "-NoLogo", "-Command", f"$env:PEERLINK_AGENT={ps_quote(name)}; & " + " ".join(ps_arg(ps, a) for a in argv)] if ps else argv
 
 
 def launch_note(sp):
@@ -6193,6 +6193,16 @@ def ps_quote(v):
     return "'" + str(v).replace("'", "''") + "'"
 
 
+def ps_arg(ps, v):
+    """v as an argument in a command that PowerShell `ps` runs. Windows PowerShell (5.1) passes a program its arguments
+    without escaping the double quotes in them, so each is escaped here, with the backslashes before it doubled, or
+    JSON arrives without its quotes. pwsh (7.3 and later) escapes them itself."""
+    v = str(v)
+    if re.split(r"[\\/]", ps)[-1].lower() in ("powershell", "powershell.exe"):
+        v = re.sub(r'(\\*)"', r'\1\1\\"', v)
+    return ps_quote(v)
+
+
 def windows_shell():
     """The PowerShell whose profile defines `claude` as an alias or function (your own flags, such as a permission
     mode), pwsh first, then Windows PowerShell; '' when neither does."""
@@ -6219,7 +6229,7 @@ def claude_argv(claude, extra=()):
         return [claude, *extra]
     if IS_WINDOWS:
         ps = windows_shell()
-        return [ps, "-NoLogo", "-Command", " ".join(["claude", *map(ps_quote, extra)])] if ps else [claude, *extra]
+        return [ps, "-NoLogo", "-Command", " ".join(["claude", *(ps_arg(ps, a) for a in extra)])] if ps else [claude, *extra]
     sh = user_shell()
     if not sh:
         return [claude, *extra]
