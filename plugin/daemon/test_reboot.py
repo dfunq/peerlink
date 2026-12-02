@@ -147,6 +147,7 @@ class AlreadyRunning(unittest.TestCase):
         self.cwd = tempfile.mkdtemp(prefix="peerlink-shared-")
         self.started, self.notes = [], []
         for name, value in (("sessions", {}), ("resume_ask", {}), ("resume_one", self.start), ("save_running", lambda: None),
+                            ("config", dict(d.DEFAULT_CONFIG)),
                             ("log", lambda *a: self.notes.append(" ".join(map(str, a))))):
             p = mock.patch.object(d, name, value)
             p.start()
