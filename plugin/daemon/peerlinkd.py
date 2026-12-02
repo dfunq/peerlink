@@ -1361,9 +1361,12 @@ def find_agent(word):
         return None
     if w in agents:
         return w
-    live = [r for r in sessions.values() if is_live(r) and r.get("agent") and display_name(r).lower() == w]
+    own = named_agent(w)
+    live = [r for r in sessions.values() if is_live(r) and r.get("agent") and display_name(r).lower() == w and (r.get("declared") or not own)]
     if live:
         return max(live, key=lambda r: r["last_seen"])["agent"]
+    if own:
+        return (known_record(w) or {}).get("id")
     named = [a for a in agents.values() if (a.get("name") or "").lower() == w]
     return max(named, key=lambda a: a.get("seen") or 0)["id"] if named else None
 
@@ -3928,9 +3931,9 @@ def lead_target(sender_rec, word, spaces):
 
 def held_for(name):
     """Where a message to a named agent that isn't running waits: under its name, for as long as it has a file. It
-    carries the agent's id, so space_of() puts it in the space you set for it in the web UI."""
-    aid = next((a["id"] for a in agents.values() if a.get("declared") == name), "")
-    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name, **({"agent": aid} if aid else {})}
+    carries the id of the agent it starts as, so space_of() puts it in the space you set for that one in the web UI."""
+    a = known_record(name)
+    return {"id": f"agent:{name}", "cwd": "", "name": name, "held": True, "declared": name, **({"agent": a["id"]} if a else {})}
 
 
 def send(body):
@@ -4622,12 +4625,32 @@ def declare(rec, b):
     return name, ""
 
 
-def named_record(name):
-    """The agent record of a named agent, made the first time it starts. Called with the lock held."""
-    a = next((a for a in agents.values() if a.get("declared") == name), None)
+def record_holder(a, name):
+    """The running session that has a named agent's record without being that agent (it was, and its name was taken
+    while it was quiet), or None: the agent can't start as a record in use. Called with the lock held."""
+    return next((r for r in sessions.values() if r.get("agent") == a["id"] and r.get("declared") != name
+                 and is_live(r) and pid_alive(r.get("pid"))), None)
+
+
+def known_record(name):
+    """The record a named agent starts as, and mail for it is held for; None when the start makes one. Of several
+    under its name: the one that started under it last, else the one seen last. Called with the lock held."""
+    known = [a for a in agents.values() if a.get("declared") == name and not record_holder(a, name)]
+    return max(known, key=lambda a: (a.get("named") or 0, a.get("seen") or 0)) if known else None
+
+
+def named_record(rec):
+    """The agent record of the named agent a session is, made the first time it starts. Called with the lock held."""
+    name = rec["declared"]
+    a = known_record(name)
     if a is None:
+        for other in [a for a in agents.values() if a.get("declared") == name]:
+            holder = record_holder(other, name)
+            if holder:
+                split_warning(other["id"], holder, rec)
         aid = new_agent_id()
         a = agents[aid] = {"id": aid, "created": time.time(), "declared": name}
+    a["named"] = time.time()
     return a
 
 
@@ -4646,7 +4669,7 @@ def agent_for(rec, old=None):
     aid = rec.get("agent") or agent_of.get(old or "") or agent_of.get(rec["id"])
     claim = str(rec.pop("_claim", "") or "").lower()
     if rec.get("declared"):
-        aid = named_record(rec["declared"])["id"]
+        aid = named_record(rec)["id"]
     elif (agents.get(aid) or {}).get("declared"):
         aid = None  # the named agent it was runs elsewhere, or it declares no name now: a guest
     # An agent runs in one session. One still running in another terminal keeps it, and this session is another agent:
@@ -5639,9 +5662,12 @@ def rules_lead_agent(name):
     """The agent id of the agent going by `name` now (the most recently seen, if more than one did), or ""."""
     name = str(name or "").strip().lower()
     with lock:
-        live = [r for r in sessions.values() if r.get("agent") and is_live(r) and display_name(r).lower() == name]
+        own = named_agent(name)  # only the agent itself goes by a named agent's name
+        live = [r for r in sessions.values() if r.get("agent") and is_live(r) and display_name(r).lower() == name and (r.get("declared") or not own)]
         if live:
             return max(live, key=lambda r: r.get("last_seen", 0))["agent"]
+        if own:
+            return (known_record(name) or {}).get("id") or ""
         known = [a for a in agents.values() if a.get("name", "").lower() == name]
         return max(known, key=lambda a: a.get("seen", 0))["id"] if name and known else ""
 
