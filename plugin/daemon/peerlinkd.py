@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.10.5"
+VERSION = "0.10.6"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -4722,8 +4722,10 @@ def schedule_mine(rec, c):
         return True
     if c.get("agent_id") == aid:
         return True
+    # By name only while the session still holds that name: a stale session that lost it acts on nothing of the name's.
     declared = str(agents[aid].get("declared") or "").lower()
-    return bool(declared) and not c.get("agent_id") and str(c.get("agent") or "").lstrip("@").lower() == declared
+    return (bool(declared) and str(rec.get("declared") or "").lower() == declared and not c.get("agent_id")
+            and str(c.get("agent") or "").lstrip("@").lower() == declared)
 
 
 def session_tasks(sid):
