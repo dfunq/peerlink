@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -549,7 +550,8 @@ class HiringTest(unittest.TestCase):
         self.step = None
         return killed, steps, wait
 
-    def test_hard_stop_waits_out_a_turn_before_ending_the_process(self):
+    def hard_stop_through_a_turn(self, os_name):
+        """hard_stop on a worker the lead retired, in a turn for three looks, with os.name set to os_name."""
         sid = self.register(self.hire(), "w0")
         self.assertEqual(d.retire("s-lead", {"agent": "w0"})[0], 200)  # the lead's own retire: a turn doesn't call it off
         asked = d.sessions[sid]["terminate"]
@@ -562,11 +564,23 @@ class HiringTest(unittest.TestCase):
             if n == 4:
                 d.set_busy(d.sessions[sid], False)
         self.step = step
-        REAL_HARD_STOP(sid, grace=60, asked=asked, wait=wait)
+        with unittest.mock.patch.object(d.os, "name", os_name):
+            REAL_HARD_STOP(sid, grace=60, asked=asked, wait=wait)
+        self.assertNotIn(sid, d.sessions)
+        return killed, steps
+
+    @unittest.skipUnless(hasattr(signal, "SIGKILL"), "no SIGKILL on this OS")
+    def test_hard_stop_waits_out_a_turn_before_ending_the_process(self):
+        killed, steps = self.hard_stop_through_a_turn("posix")
         # The grace minute, three looks while the turn runs, then SIGTERM and 5 s before SIGKILL.
         self.assertEqual(steps, [60, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S, 5])
-        self.assertTrue(killed)
-        self.assertNotIn(sid, d.sessions)
+        self.assertEqual(killed, [signal.SIGTERM, 0, signal.SIGKILL])
+
+    def test_hard_stop_on_windows_waits_out_a_turn_then_ends_the_process_outright(self):
+        killed, steps = self.hard_stop_through_a_turn("nt")
+        # The same wait for the turn, but on Windows SIGTERM ends it outright: no 5 s, no SIGKILL.
+        self.assertEqual(steps, [60, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S])
+        self.assertEqual(killed, [signal.SIGTERM])
 
     def test_hard_stop_leaves_a_worker_whose_idle_retire_was_called_off(self):
         sp, sid = self.retire_w0_for_idling()
