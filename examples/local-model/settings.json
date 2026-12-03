@@ -1,0 +1,53 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "mcp__peerlink__send_message",
+      "mcp__peerlink__list_peers",
+      "mcp__peerlink__task",
+      "mcp__peerlink__update_task",
+      "mcp__peerlink__set_summary",
+      "mcp__peerlink__close_thread",
+      "mcp__peerlink__clear_context",
+      "mcp__peerlink__report_issue",
+      "mcp__peerlink__retire",
+      "Write(./out/**)",
+      "Edit(./out/**)"
+    ],
+    "deny": [
+      "Bash",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "mcp__peerlink__request_spawn",
+      "mcp__peerlink__schedule",
+      "mcp__peerlink__rule",
+      "mcp__peerlink__set_role",
+      "mcp__peerlink__set_goal",
+      "mcp__peerlink__link",
+      "mcp__peerlink__rename",
+      "mcp__peerlink__check_approval"
+    ]
+  },
+  "enabledPlugins": {
+    "peerlink@peerlink": true
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__peerlink__send_message",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$LOCAL_MODEL_HOME/peer-guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
