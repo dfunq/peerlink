@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.10.3"
+VERSION = "0.10.4"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -7662,7 +7662,23 @@ def sched_view(c):
 def fire_schedule(c, now):
     """Send the prompt to the folder's agent, or hold it for one; the next run is set. Returns c when an agent
     has to be started for it. Called with the lock held."""
-    text = f"Scheduled ({when_text(c)}; cancel with the schedule tool, id {c['id']}): {c['prompt']}"
+    # The run is spent, and saved, before anything is sent: a crash or a failed write from here on can lose this run
+    # but never send it twice. Its next run counts from now, so a backlog of missed slots (the daemon asleep, the
+    # machine shut) is one run, not one per slot.
+    slot = c.get("next_run") or now
+    c["last_run"], c["runs"], c["updated"] = now, c.get("runs", 0) + 1, now
+    try:
+        c["next_run"] = cron_next(c["cron"], now) if c["cron"] else None
+    except ValueError:
+        c["next_run"] = None
+    if not c["cron"]:
+        c["status"] = "done"
+    save_schedules()
+    # Which run this is, by the clock: an agent reads its turns with no times on them, so runs half an hour apart with
+    # nothing between them look back to back.
+    due = time.localtime(slot)
+    due = time.strftime("%H:%M" if due[:3] == time.localtime(now)[:3] else "%Y-%m-%d %H:%M", due)
+    text = f"Scheduled ({when_text(c)}, the {due} run; cancel with the schedule tool, id {c['id']}): {c['prompt']}"
     if c.get("prompt_file"):
         book, err = read_playbook(c["prompt_file"])
         text += (f"\n\nThe playbook {tilde_path(c['prompt_file'])}, as it reads now:\n\n{book}" if book
@@ -7698,13 +7714,6 @@ def fire_schedule(c, now):
         inboxes.setdefault(msg["to"], []).append(msg)
         record(msg)
     agent = own or (None if c.get("agent") else queue_for_folder(c["folder"], msg))
-    c["last_run"], c["runs"], c["updated"] = now, c.get("runs", 0) + 1, now
-    try:
-        c["next_run"] = cron_next(c["cron"], now) if c["cron"] else None
-    except ValueError:
-        c["next_run"] = None
-    if not c["cron"]:
-        c["status"] = "done"
     c["note"] = f"sent to {display_name(agent)}" if agent else f"{c['agent']} wasn't running" if c.get("agent") else "no agent was running there"
     save_schedules()
     log("schedule", c["id"], "ran:", c["note"])
