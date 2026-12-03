@@ -97,7 +97,7 @@ class LegacyRequester(unittest.TestCase):
             self.addCleanup(p.stop)
         d.agents.update({"a1": {"id": "a1", "name": "boss", "declared": "boss"}, "a2": {"id": "a2", "name": "other"}})
         d.agent_of.update({"s-old": "a1", "s-new": "a1", "s-other": "a2"})
-        self.boss = {"id": "s-new", "agent": "a1", "cwd": "/x/boss"}
+        self.boss = {"id": "s-new", "agent": "a1", "cwd": "/x/boss", "declared": "boss"}
         self.other = {"id": "s-other", "agent": "a2", "cwd": "/x/other"}
         self.c = {"id": "c9", "folder": "/x/boss", "agent": "boss", "requester": {"id": "s-old", "name": "boss", "cwd": "/x/boss"}}
 
@@ -112,6 +112,13 @@ class LegacyRequester(unittest.TestCase):
         self.assertFalse(self.d.schedule_mine(self.boss, {**self.c, "agent": "someone"}))
         self.assertFalse(self.d.schedule_mine({"id": "s-x", "agent": "a-gone"}, self.c))
         self.assertFalse(self.d.schedule_mine(None, self.c))
+
+    def test_a_session_that_lost_the_name_gets_none_of_its_schedules(self):
+        del self.d.agent_of["s-old"]
+        stale = {"id": "s-stale", "agent": "a1", "cwd": "/x/boss"}  # the agent's, but no longer declared as boss
+        self.assertFalse(self.d.schedule_mine(stale, self.c))
+        self.assertFalse(self.d.schedule_mine({**stale, "declared": "someone"}, self.c))
+        self.assertTrue(self.d.schedule_mine({**stale, "declared": "Boss"}, self.c))
 
 
 if __name__ == "__main__":
