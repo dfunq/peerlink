@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.10.4"
+VERSION = "0.10.5"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -4706,6 +4706,26 @@ def asked_by(sid, x):
     return bool(sid) and (x.get("requester") or {}).get("id") == sid
 
 
+def schedule_mine(rec, c):
+    """Whether agent session `rec` may see and cancel schedule `c`: it asked for it, in this session or an earlier one
+    of the same agent (a restart is a new session id, not a new agent), or the schedule runs as it. Another agent's
+    schedule never is. Called with the lock held."""
+    if not rec:
+        return False
+    if asked_by(rec["id"], c):
+        return True
+    aid = rec.get("agent")
+    if not aid or aid not in agents:
+        return False
+    req = c.get("requester") or {}
+    if (req.get("agent") or agent_of.get(req.get("id") or "")) == aid:
+        return True
+    if c.get("agent_id") == aid:
+        return True
+    declared = str(agents[aid].get("declared") or "").lower()
+    return bool(declared) and not c.get("agent_id") and str(c.get("agent") or "").lstrip("@").lower() == declared
+
+
 def session_tasks(sid):
     """The tasks session `sid` asked for or owns, newest first. Called with the lock held."""
     rec = sessions.get(sid)
@@ -7433,7 +7453,7 @@ def create_schedule(body, by=None):
         n = max([int(i[1:]) for i in schedules] or [0]) + 1
         c = {"id": f"c{n}", "folder": folder, "agent": name, "agent_id": schedule_agent_id(name), "prompt": prompt[:8000], "prompt_file": prompt_file, "cron": cron, "at": at,
              "start": start, "next_run": next_run, "last_run": None, "runs": 0, "note": "",
-             "requester": {"id": by["id"], "name": display_name(by), "cwd": by.get("cwd", "")} if by else {"name": USER_NAME, "cwd": ""},
+             "requester": {"id": by["id"], "agent": by.get("agent") or "", "name": display_name(by), "cwd": by.get("cwd", "")} if by else {"name": USER_NAME, "cwd": ""},
              "status": "pending" if by and start and not auto_approved(by) else "active", "created": now, "updated": now}
         schedules[c["id"]] = c
         save_schedules()
@@ -7485,7 +7505,7 @@ def cancel_schedule(cid, by=None):
         c = schedules.get(cid)
         if c is None:
             return 404, {"error": f"no schedule {cid}"}
-        if (by and by["id"] != c["requester"].get("id") and by.get("cwd") != c["requester"].get("cwd")
+        if (by and not schedule_mine(by, c) and by.get("cwd") != c["requester"].get("cwd")
                 and not within(c["folder"], by.get("cwd"))):
             return 403, {"error": f"{cid} isn't yours, and {tilde_path(c['folder'])} isn't your folder or inside it"}
         if c["status"] in ("cancelled", "done", "denied", "expired"):
@@ -9324,13 +9344,15 @@ class Handler(BaseHTTPRequestHandler):
             code, out = request_spawn(self.body())
             return self.reply(code, out)
         if rest == ["schedules"] and method == "GET":
-            # Every schedule is yours to see, in the browser; a key caller sees the ones its own session asked for.
+            # Every schedule is yours to see, in the browser; a key caller sees the ones its agent asked for, in this
+            # session or an earlier one, and the ones that run as it.
             sid = None if browser and not self.key_ok() else self.own_share(q)
             if sid is None and not (browser and not self.key_ok()):
                 return self.reply(403, NOT_YOUR_SHARE)
             with lock:
+                rec = sessions.get(sid) if sid else None
                 return self.reply(200, {"schedules": [sched_view(c) for c in sorted(schedules.values(), key=lambda c: -c["created"])
-                                                      if sid is None or asked_by(sid, c)]})
+                                                      if sid is None or asked_by(sid, c) or schedule_mine(rec, c)]})
         if rest == ["schedules"] and method == "POST":
             b = self.body()
             if browser and not self.key_ok():
