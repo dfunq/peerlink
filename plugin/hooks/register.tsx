@@ -1018,6 +1018,17 @@ async function poll($: EngineInterface) {
   if (res.data.terminate && !terminating && (!res.data.terminate.idle || atRest)) {
     // The user asked for this session to end: /exit, once the turn it's in is done.
     terminating = true
+    // An idle retire is called off by a message or a turn that reaches the daemon after this heartbeat: say it's
+    // exiting first, so nothing calls it off from here on, and stay if it already was. Only an explicit no stays: a
+    // daemon without this route ends the session as before.
+    if (res.data.terminate.idle) {
+      const ack = await call($, 'POST', `/api/sessions/${sessionId}/exiting`, { secret: secret || undefined }).catch(() => null)
+      if (ack?.ok && ack.data?.exit === false) {
+        terminating = false
+        $.ui.log('peerlink: the idle retire was called off before this session ended, so it stays.')
+        return
+      }
+    }
     const by = res.data.terminate.by ?? 'the user'
     $.ui.toast(`peerlink: ending this session, as asked from ${by}`)
     $.ui.log(`peerlink: ending this session after the current turn, as asked from ${by}.`)

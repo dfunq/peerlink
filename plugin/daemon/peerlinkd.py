@@ -7912,7 +7912,10 @@ def terminate(sid, by, idle=False):
         rec = sessions.get(sid)
         if rec is None or not is_live(rec):
             return 404, {"error": "that agent isn't running"}
-        if rec.get("terminate"):
+        held = rec.get("terminate")
+        # An ask that only peerlink's idle retire holds gives way to one you or its lead make: that one isn't called
+        # off by a message or a turn, and the idle ask's hard_stop sees it replaced and leaves the end to this one's.
+        if held and (idle or not held.get("idle")):
             return 200, {"ok": True, "already": True}
         asked = rec["terminate"] = {"by": by, "ts": time.time(), **({"idle": True} if idle else {})}
         entry = {"ts": time.time(), "agent": display_name(rec), "id": sid, "cwd": rec.get("cwd", ""), "by": by, "pid": rec.get("pid")}
@@ -7927,7 +7930,8 @@ def keep_idle_worker(rec, why):
     off, its spawn runs again and its lead is told. A retire you or its lead asked for stays."""
     with lock:
         asked = rec.get("terminate")
-        if not asked or not asked.get("idle"):
+        # Not once its plugin has said it's exiting: the session is on its way out whatever comes now.
+        if not asked or not asked.get("idle") or asked.get("exiting"):
             return
         rec.pop("terminate")
         rec.pop("idle_nudged", None)
@@ -7939,6 +7943,17 @@ def keep_idle_worker(rec, why):
             if sp["requester"].get("cwd"):
                 tell_hirer(sp, f"{who} {why} before it ended, so peerlink's idle retire is called off and it keeps running. "
                                "Links made for it ended with the retire: make them again if it needs them.")
+
+
+def exiting(rec):
+    """Its plugin is about to run /exit for the terminate it holds: from now on nothing calls that off. Returns False
+    when there's none any more (a message or a turn called an idle retire off since its last heartbeat), and then the
+    plugin stays. Called with the lock held."""
+    asked = rec.get("terminate")
+    if not asked:
+        return False
+    asked["exiting"] = True
+    return True
 
 
 def owned_tasks(rec, open_only=True):
@@ -7974,7 +7989,12 @@ def retire(sid, body):
         if target is by and still:
             return 409, {"error": "you still own " + ", ".join(f"{t['id']} ({t['title'][:60]})" for t in still)
                                   + ": mark each done or failed with update_task first, then retire"}
-        who, line = end_worker(target, sp, "self" if target is by else "lead")
+        if sp["status"] == "retired" and (target.get("terminate") or {}).get("idle"):
+            # peerlink's idle retire already ended its spawn and told the lead: this ask only makes the end stick.
+            who = display_name(target)
+            line = f"{who} retired" if target is by else f"You retired {who}"
+        else:
+            who, line = end_worker(target, sp, "self" if target is by else "lead")
     terminate(target["id"], f"{who} itself (retired)" if target is by else f"{display_name(by)}, the lead that hired it")
     return 200, {"retired": who, "told": hirer.get("name") if target is by else "", "note": line}
 
@@ -9241,6 +9261,18 @@ class Handler(BaseHTTPRequestHandler):
                 if secret:
                     out["secret"] = secret
             return self.reply(200, out)
+
+        if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "exiting" and method == "POST":
+            b = self.body()
+            with lock:
+                rec = sessions.get(rest[1])
+                if rec is None:
+                    return self.reply(404, {"error": "unknown agent; register again"})
+                if not secret_ok(rest[1], b.get("secret")):
+                    return self.reply(403, NOT_THAT_SESSION)
+                ok = exiting(rec)
+            log("terminate", rest[1], "exiting" if ok else "exit refused: the ask was called off")
+            return self.reply(200, {"exit": ok})
 
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "heartbeat" and method == "POST":
             sid = rest[1]

@@ -12,7 +12,7 @@ async function settle() {
 // A daemon in memory: what the plugin posts, and the peers it answers.
 function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unknown[] = [], config: Record<string, unknown> = {}, code = '') {
   const posted: { path: string; body: any; search?: string; headers?: Record<string, string> }[] = []
-  const state = { code, down: false, forget: false, notLead: true, threads: { owes: [] as any[], waiting: [] as any[] }, once: {} as Record<string, unknown> }
+  const state = { code, down: false, forget: false, notLead: true, threads: { owes: [] as any[], waiting: [] as any[] }, once: {} as Record<string, unknown>, calledOff: false }
   const peers = [
     { id: 'p1', name: 'billing-api', host: 'Mac', cwd: '/Users/x/r/billing', branch: 'main', summary: 'Owns the invoice schema', busy: false, muted: false },
   ]
@@ -47,6 +47,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
     if (path.endsWith('/goal'))
       return body.agent === 'stranger' ? { value: { status: 403, ok: false, headers: {}, text: JSON.stringify({ error: 'only stranger itself, the lead of its space, or the lead that hired it sets its goal' }) } }
         : ok({ agent: body.agent, id: 'm20', queued: true, note: `${body.agent}'s goal is set, to run after its current turn` })
+    if (path.endsWith('/exiting')) return ok({ exit: !state.calledOff })
     if (path.endsWith('/retire')) return ok(body.agent ? { retired: body.agent, told: '', note: `You retired ${body.agent}` } : { retired: 'web', told: 'acme', note: 'web retired' })
     if (path === '/api/spawns' && body?.worker) return ok({ id: 's4', status: 'queued' })
     if (path.endsWith('/link')) return ok(body.theirs === 'pgs' ? { status: 'asked', lead: 'stripe' } : { status: 'linked' })
@@ -1458,6 +1459,31 @@ test("an idle retire that comes with a message to read doesn't /exit; a quiet on
   // The message's turn ends, and the session sits quiet: this time the retire goes ahead.
   await $.turn.complete(TURN)
   await settle()
+  daemon.state.once = { terminate: { by: 'peerlink (w0 idle 30m)', idle: true } }
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(ran).toEqual(['exit'])
+})
+
+test("an idle retire the daemon called off after the last heartbeat doesn't /exit: the plugin asks first", async ($, on) => {
+  const { clock } = engine(on)
+  const ran: string[] = []
+  on('command.run', { command: 'exit' }, () => {
+    ran.push('exit')
+    return { text: '' }
+  })
+  const daemon = fakeDaemon(on, 1, null, [], { wake_delay_s: 0 })
+  await $.session.start(START)
+  await settle()
+  // A message reached the daemon between the heartbeat and /exit, and called the retire off.
+  daemon.state.calledOff = true
+  daemon.state.once = { terminate: { by: 'peerlink (w0 idle 30m)', idle: true } }
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(daemon.posted.filter(p => p.path === '/api/sessions/me-session/exiting').length).toBe(1)
+  expect(ran).toEqual([])
+  // A later idle retire that nothing calls off goes ahead.
+  daemon.state.calledOff = false
   daemon.state.once = { terminate: { by: 'peerlink (w0 idle 30m)', idle: true } }
   await clock.advance(600000)
   for (let i = 0; i < 10; i++) await settle()

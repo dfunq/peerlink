@@ -463,6 +463,58 @@ class HiringTest(unittest.TestCase):
         self.assertTrue(d.sessions[sid1].get("terminate"))
         self.assertEqual(d.spawns[sp1]["status"], "retired")
 
+    def test_a_retire_the_lead_asks_for_during_an_idle_retire_is_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        idle_ask = d.sessions[sid]["terminate"]
+        told = len(self.told("lead"))
+        status, out = d.retire("s-lead", {"agent": "w0"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["note"], "You retired w0")
+        self.assertEqual(len(self.told("lead")), told, "the lead heard of the retire twice")
+        asked = d.sessions[sid]["terminate"]
+        self.assertIsNot(asked, idle_ask)
+        self.assertFalse(asked.get("idle"))
+        self.assertEqual(d.send({"from": "s-other", "to": "w0", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid], True)
+        self.assertIs(d.sessions[sid]["terminate"], asked)
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertEqual(self.called_off(), [])
+        # The idle ask's hard_stop sees it replaced and leaves the end to the lead's.
+        killed, steps, wait = self.hard_stop_rig(sid)
+        REAL_HARD_STOP(sid, grace=60, asked=idle_ask, wait=wait)
+        self.assertEqual(killed, [])
+        self.assertIn(sid, d.sessions)
+
+    def test_a_web_ui_terminate_during_an_idle_retire_is_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        self.assertEqual(d.terminate(sid, "the web UI"), (200, {"ok": True}))
+        self.assertEqual(d.sessions[sid]["terminate"]["by"], "the web UI")
+        self.assertEqual(d.send({"from": "s-lead", "to": "w0", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid], True)
+        self.assertEqual(d.sessions[sid]["terminate"]["by"], "the web UI")
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertEqual(self.called_off(), [])
+        # A second idle ask never replaces one you made.
+        self.assertTrue(d.terminate(sid, "peerlink", idle=True)[1].get("already"))
+        self.assertFalse(d.sessions[sid]["terminate"].get("idle"))
+
+    def test_once_its_plugin_says_it_is_exiting_an_idle_retire_is_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        with d.lock:
+            self.assertTrue(d.exiting(d.sessions[sid]))
+        self.assertEqual(d.send({"from": "s-lead", "to": "w0", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid], True)
+        self.assertTrue(d.sessions[sid].get("terminate"))
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertEqual(self.called_off(), [])
+
+    def test_a_plugin_whose_idle_retire_was_called_off_is_told_to_stay(self):
+        sp, sid = self.retire_w0_for_idling()
+        d.send({"from": "s-lead", "to": "w0", "text": "wait"})  # lands after the heartbeat that carried the retire
+        with d.lock:
+            self.assertFalse(d.exiting(d.sessions[sid]))
+        self.assertEqual(d.spawns[sp]["status"], "started")
+
     def test_the_sweep_looks_again_before_retiring_a_worker_a_message_just_reached(self):
         sp = self.hire()
         sid = self.register(sp, "w0")
