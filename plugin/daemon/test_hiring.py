@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-hiring-
 import peerlinkd  # noqa: E402
 
 d = peerlinkd
+REAL_HARD_STOP = d.hard_stop  # setUp swaps it out; the hard-stop tests call the real one
 
 
 class HiringTest(unittest.TestCase):
@@ -414,6 +416,193 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(d.spawns[sp]["status"], "started")
         self.assertFalse(d.sessions[sid].get("terminate"))
         self.assertEqual(len(self.nudges()), 2)
+
+    def retire_w0_for_idling(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+        d.reap()
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertTrue(d.sessions[sid]["terminate"].get("idle"))
+        return sp, sid
+
+    def called_off(self):
+        return [t for t in self.told("lead") if "idle retire is called off" in t]
+
+    def test_a_message_that_lands_after_an_idle_retire_began_calls_it_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        status, out = d.send({"from": "s-lead", "to": "w0", "text": "Do not exit: the E2E is still running."})
+        self.assertEqual(status, 200, out)
+        self.assertFalse(d.sessions[sid].get("terminate"))
+        self.assertEqual(d.spawns[sp]["status"], "started")
+        self.assertEqual(len(self.called_off()), 1)
+        self.assertIn(f"w0 got {out['id']} from lead before it ended", self.called_off()[0])
+        # Its idle clock starts again from that message: nothing retires it on the next sweep.
+        d.take_inbox(sid)
+        d.reap()
+        self.assertFalse(d.sessions[sid].get("terminate"))
+        self.assertEqual(d.spawns[sp]["status"], "started")
+
+    def test_a_turn_that_starts_after_an_idle_retire_began_calls_it_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        d.set_busy(d.sessions[sid], True)
+        self.assertFalse(d.sessions[sid].get("terminate"))
+        self.assertEqual(d.spawns[sp]["status"], "started")
+        self.assertIn("w0 started a turn before it ended", self.called_off()[0])
+
+    def test_peerlink_s_own_notes_and_a_retire_the_lead_asked_for_are_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        with d.lock:
+            d.task_message(None, d.sessions[sid]["cwd"], "a note from peerlink", prefer=d.sessions[sid])
+        self.assertTrue(d.sessions[sid].get("terminate"))
+        # The lead retires its other worker itself: a message after that doesn't keep it.
+        sp1 = self.hire(1)
+        sid1 = self.register(sp1, "w1")
+        self.assertEqual(d.retire("s-lead", {"agent": "w1"})[0], 200)
+        self.assertEqual(d.send({"from": "s-other", "to": "w1", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid1], True)
+        self.assertTrue(d.sessions[sid1].get("terminate"))
+        self.assertEqual(d.spawns[sp1]["status"], "retired")
+
+    def test_a_retire_the_lead_asks_for_during_an_idle_retire_is_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        idle_ask = d.sessions[sid]["terminate"]
+        told = len(self.told("lead"))
+        status, out = d.retire("s-lead", {"agent": "w0"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["note"], "You retired w0")
+        self.assertEqual(len(self.told("lead")), told, "the lead heard of the retire twice")
+        asked = d.sessions[sid]["terminate"]
+        self.assertIsNot(asked, idle_ask)
+        self.assertFalse(asked.get("idle"))
+        self.assertEqual(d.send({"from": "s-other", "to": "w0", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid], True)
+        self.assertIs(d.sessions[sid]["terminate"], asked)
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertEqual(self.called_off(), [])
+        # The idle ask's hard_stop sees it replaced and leaves the end to the lead's.
+        killed, steps, wait = self.hard_stop_rig(sid)
+        REAL_HARD_STOP(sid, grace=60, asked=idle_ask, wait=wait)
+        self.assertEqual(killed, [])
+        self.assertIn(sid, d.sessions)
+
+    def test_a_web_ui_terminate_during_an_idle_retire_is_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        self.assertEqual(d.terminate(sid, "the web UI"), (200, {"ok": True}))
+        self.assertEqual(d.sessions[sid]["terminate"]["by"], "the web UI")
+        self.assertEqual(d.send({"from": "s-lead", "to": "w0", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid], True)
+        self.assertEqual(d.sessions[sid]["terminate"]["by"], "the web UI")
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertEqual(self.called_off(), [])
+        # A second idle ask never replaces one you made.
+        self.assertTrue(d.terminate(sid, "peerlink", idle=True)[1].get("already"))
+        self.assertFalse(d.sessions[sid]["terminate"].get("idle"))
+
+    def test_once_its_plugin_says_it_is_exiting_an_idle_retire_is_not_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        with d.lock:
+            self.assertTrue(d.exiting(d.sessions[sid]))
+        self.assertEqual(d.send({"from": "s-lead", "to": "w0", "text": "wait"})[0], 200)
+        d.set_busy(d.sessions[sid], True)
+        self.assertTrue(d.sessions[sid].get("terminate"))
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertEqual(self.called_off(), [])
+
+    def test_a_plugin_whose_idle_retire_was_called_off_is_told_to_stay(self):
+        sp, sid = self.retire_w0_for_idling()
+        d.send({"from": "s-lead", "to": "w0", "text": "wait"})  # lands after the heartbeat that carried the retire
+        with d.lock:
+            self.assertFalse(d.exiting(d.sessions[sid]))
+        self.assertEqual(d.spawns[sp]["status"], "started")
+
+    def test_the_sweep_looks_again_before_retiring_a_worker_a_message_just_reached(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+        with d.lock:
+            found = d.sweep_idle_workers(time.time())
+        self.assertEqual([r["id"] for r, _ in found], [sid])
+        d.sessions[sid]["last_msg_in"] = time.time()  # a message came between the sweep and the retire
+        d.retire_idle(*found[0])
+        self.assertFalse(d.sessions[sid].get("terminate"))
+        self.assertEqual(d.spawns[sp]["status"], "started")
+
+    def hard_stop_rig(self, sid):
+        """Runs the real hard_stop for sid with a claude process that never ends by itself; returns what it killed
+        and a wait() that runs `step` each time it would sleep."""
+        d.sessions[sid]["pid"] = 4242
+        killed, steps = [], []
+        ps = unittest.mock.Mock(stdout="claude\n")
+        p1 = unittest.mock.patch.object(d.subprocess, "run", lambda *a, **k: ps)
+        p2 = unittest.mock.patch.object(d.os, "kill", lambda pid, sig: killed.append(sig))
+        p3 = unittest.mock.patch.object(d, "session_gone", lambda s: d.sessions.pop(s, None))
+        for p in (p1, p2, p3):
+            p.start()
+            self.addCleanup(p.stop)
+
+        def wait(s):
+            steps.append(s)
+            if self.step:
+                self.step(len(steps))
+            if sid in d.sessions:
+                d.sessions[sid]["last_seen"] = d.time.time()  # it still checks in
+        self.step = None
+        return killed, steps, wait
+
+    def hard_stop_through_a_turn(self, os_name):
+        """hard_stop on a worker the lead retired, in a turn for three looks, with os.name set to os_name."""
+        sid = self.register(self.hire(), "w0")
+        self.assertEqual(d.retire("s-lead", {"agent": "w0"})[0], 200)  # the lead's own retire: a turn doesn't call it off
+        asked = d.sessions[sid]["terminate"]
+        killed, steps, wait = self.hard_stop_rig(sid)
+        d.set_busy(d.sessions[sid], True)  # in a turn when the grace minute is up
+
+        def step(n):
+            if n <= 4:
+                self.assertEqual(killed, [], "ended mid-turn")
+            if n == 4:
+                d.set_busy(d.sessions[sid], False)
+        self.step = step
+        with unittest.mock.patch.object(d.os, "name", os_name):
+            REAL_HARD_STOP(sid, grace=60, asked=asked, wait=wait)
+        self.assertNotIn(sid, d.sessions)
+        return killed, steps
+
+    @unittest.skipUnless(hasattr(signal, "SIGKILL"), "no SIGKILL on this OS")
+    def test_hard_stop_waits_out_a_turn_before_ending_the_process(self):
+        killed, steps = self.hard_stop_through_a_turn("posix")
+        # The grace minute, three looks while the turn runs, then SIGTERM and 5 s before SIGKILL.
+        self.assertEqual(steps, [60, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S, 5])
+        self.assertEqual(killed, [signal.SIGTERM, 0, signal.SIGKILL])
+
+    def test_hard_stop_on_windows_waits_out_a_turn_then_ends_the_process_outright(self):
+        killed, steps = self.hard_stop_through_a_turn("nt")
+        # The same wait for the turn, but on Windows SIGTERM ends it outright: no 5 s, no SIGKILL.
+        self.assertEqual(steps, [60, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S, d.HARD_STOP_POLL_S])
+        self.assertEqual(killed, [signal.SIGTERM])
+
+    def test_hard_stop_leaves_a_worker_whose_idle_retire_was_called_off(self):
+        sp, sid = self.retire_w0_for_idling()
+        asked = d.sessions[sid]["terminate"]
+        killed, steps, wait = self.hard_stop_rig(sid)
+        self.step = lambda n: self.assertEqual(d.send({"from": "s-lead", "to": "w0", "text": "Stay"})[0], 200) if n == 1 else None
+        REAL_HARD_STOP(sid, grace=60, asked=asked, wait=wait)
+        self.assertEqual(killed, [])
+        self.assertIn(sid, d.sessions)
+
+    def test_hard_stop_ends_a_turn_that_runs_past_its_cap(self):
+        sp, sid = self.retire_w0_for_idling()
+        killed, steps, wait = self.hard_stop_rig(sid)
+        d.sessions[sid]["busy"] = True
+        clock = [time.time()]
+        self.step = lambda n: clock.__setitem__(0, clock[0] + d.HARD_STOP_BUSY_CAP_S / 3)
+        with unittest.mock.patch.object(d.time, "time", lambda: clock[0]):
+            # A retire the lead asked for: a turn doesn't call it off, and busy stays set from here on.
+            asked = d.sessions[sid]["terminate"] = {"by": "lead", "ts": clock[0]}
+            REAL_HARD_STOP(sid, grace=60, asked=asked, wait=wait)
+        self.assertTrue(killed)
+        self.assertLessEqual(len(steps), 5)
 
     def test_a_standing_agent_is_never_nudged_or_retired_however_long_it_idles(self):
         standing = d.request_spawn({"by": "s-lead", "dir": self.dirs[0], "purpose": "a lead", "first_prompt": "go", "name": "w0"})[1]["id"]

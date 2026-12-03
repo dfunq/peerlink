@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.10.6'
+const DAEMON_VERSION = '0.10.7'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -1012,9 +1012,23 @@ async function poll($: EngineInterface) {
     summaryDue = true
     void summarize($)
   }
-  if (res.data.terminate && !terminating) {
+  // An idle retire (peerlink's, for a worker that sat idle) waits for a quiet moment: in a turn, or with a message
+  // here to read, the session stays, and the daemon calls the retire off when it hears of either.
+  const atRest = !busy && !pending.length && !(Array.isArray(res.data.inbox) && res.data.inbox.length)
+  if (res.data.terminate && !terminating && (!res.data.terminate.idle || atRest)) {
     // The user asked for this session to end: /exit, once the turn it's in is done.
     terminating = true
+    // An idle retire is called off by a message or a turn that reaches the daemon after this heartbeat: say it's
+    // exiting first, so nothing calls it off from here on, and stay if it already was. Only an explicit no stays: a
+    // daemon without this route ends the session as before.
+    if (res.data.terminate.idle) {
+      const ack = await call($, 'POST', `/api/sessions/${sessionId}/exiting`, { secret: secret || undefined }).catch(() => null)
+      if (ack?.ok && ack.data?.exit === false) {
+        terminating = false
+        $.ui.log('peerlink: the idle retire was called off before this session ended, so it stays.')
+        return
+      }
+    }
     const by = res.data.terminate.by ?? 'the user'
     $.ui.toast(`peerlink: ending this session, as asked from ${by}`)
     $.ui.log(`peerlink: ending this session after the current turn, as asked from ${by}.`)

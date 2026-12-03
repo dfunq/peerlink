@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.10.6"
+VERSION = "0.10.7"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -1707,6 +1707,8 @@ def set_busy(rec, busy):
     busy = bool(busy)
     if rec.get("busy") != busy or "busy_since" not in rec:
         rec["busy_since"] = time.time()
+        if busy:
+            keep_idle_worker(rec, "started a turn")
     rec["busy"] = busy
 
 
@@ -1893,6 +1895,9 @@ def recent_messages(msgs, now=None):
 
 
 def record(msg):
+    # A message for a worker peerlink is retiring for idling keeps it: someone still has work for it.
+    if msg.get("from") not in (None, "", "peerlink") and msg.get("to") in sessions:
+        keep_idle_worker(sessions[msg["to"]], f"got {msg.get('id') or 'a message'} from {msg.get('from_name') or 'someone'}")
     messages.append(msg)
     if len(messages) > 500:
         messages[:] = recent_messages(messages)
@@ -7900,19 +7905,55 @@ def limit_for(sid):
 # Ending an agent: you ask (web UI, or "/kill <name>" on Discord, confirmed with a button), never an agent.
 # Its plugin ends the session once the turn it's in finishes; a minute later, if it's still there, the daemon
 # ends the process itself.
-def terminate(sid, by):
+def terminate(sid, by, idle=False):
+    """idle: peerlink retires a worker for idling, which a message to it or a turn it starts calls off (keep_idle_worker)
+    until it has ended."""
     with lock:
         rec = sessions.get(sid)
         if rec is None or not is_live(rec):
             return 404, {"error": "that agent isn't running"}
-        if rec.get("terminate"):
+        held = rec.get("terminate")
+        # An ask that only peerlink's idle retire holds gives way to one you or its lead make: that one isn't called
+        # off by a message or a turn, and the idle ask's hard_stop sees it replaced and leaves the end to this one's.
+        if held and (idle or not held.get("idle")):
             return 200, {"ok": True, "already": True}
-        rec["terminate"] = {"by": by, "ts": time.time()}
+        asked = rec["terminate"] = {"by": by, "ts": time.time(), **({"idle": True} if idle else {})}
         entry = {"ts": time.time(), "agent": display_name(rec), "id": sid, "cwd": rec.get("cwd", ""), "by": by, "pid": rec.get("pid")}
     append_log_to(TERMINATIONS_PATH, entry)
     log("terminate", entry["agent"], "by", by)
-    threading.Thread(target=hard_stop, args=(sid,), daemon=True).start()
+    threading.Thread(target=hard_stop, args=(sid,), kwargs={"asked": asked}, daemon=True).start()
     return 200, {"ok": True}
+
+
+def keep_idle_worker(rec, why):
+    """A worker peerlink is retiring for idling got a message or started a turn before it ended: the retire is called
+    off, its spawn runs again and its lead is told. A retire you or its lead asked for stays."""
+    with lock:
+        asked = rec.get("terminate")
+        # Not once its plugin has said it's exiting: the session is on its way out whatever comes now.
+        if not asked or not asked.get("idle") or asked.get("exiting"):
+            return
+        rec.pop("terminate")
+        rec.pop("idle_nudged", None)
+        who, sp = display_name(rec), worker_spawn(rec)
+        log("worker", who, "idle retire called off:", why)
+        if sp and sp["status"] == "retired":
+            sp["status"], sp["updated"] = "started", time.time()
+            save_spawns()
+            if sp["requester"].get("cwd"):
+                tell_hirer(sp, f"{who} {why} before it ended, so peerlink's idle retire is called off and it keeps running. "
+                               "Links made for it ended with the retire: make them again if it needs them.")
+
+
+def exiting(rec):
+    """Its plugin is about to run /exit for the terminate it holds: from now on nothing calls that off. Returns False
+    when there's none any more (a message or a turn called an idle retire off since its last heartbeat), and then the
+    plugin stays. Called with the lock held."""
+    asked = rec.get("terminate")
+    if not asked:
+        return False
+    asked["exiting"] = True
+    return True
 
 
 def owned_tasks(rec, open_only=True):
@@ -7948,7 +7989,12 @@ def retire(sid, body):
         if target is by and still:
             return 409, {"error": "you still own " + ", ".join(f"{t['id']} ({t['title'][:60]})" for t in still)
                                   + ": mark each done or failed with update_task first, then retire"}
-        who, line = end_worker(target, sp, "self" if target is by else "lead")
+        if sp["status"] == "retired" and (target.get("terminate") or {}).get("idle"):
+            # peerlink's idle retire already ended its spawn and told the lead: this ask only makes the end stick.
+            who = display_name(target)
+            line = f"{who} retired" if target is by else f"You retired {who}"
+        else:
+            who, line = end_worker(target, sp, "self" if target is by else "lead")
     terminate(target["id"], f"{who} itself (retired)" if target is by else f"{display_name(by)}, the lead that hired it")
     return 200, {"retired": who, "told": hirer.get("name") if target is by else "", "note": line}
 
@@ -8091,9 +8137,11 @@ def sweep_idle_workers(now):
 
 def retire_idle(rec, sp):
     """Retire a worker that sat idle IDLE_RETIRE_S: its last summary goes on each task it still owns as a handoff
-    note, then it ends as a retire would end it."""
+    note, then it ends as a retire would end it. A message or a turn before it ends calls that off (keep_idle_worker)."""
     with lock:
-        if sp["status"] != "started" or rec.get("terminate"):
+        # Looked at again here: a message or a turn may have come since the sweep found it idle.
+        since = idle_since(rec)
+        if sp["status"] != "started" or rec.get("terminate") or since is None or time.time() - since < IDLE_RETIRE_S:
             return
         who = display_name(rec)
         summary = oneline(rec.get("summary") or "")
@@ -8105,7 +8153,7 @@ def retire_idle(rec, sp):
             save_tasks()
         _, line = end_worker(rec, sp, "idle")
     log("worker", who, "retired after", idle_text(IDLE_RETIRE_S), "idle")
-    terminate(rec["id"], f"peerlink ({who} idle {idle_text(IDLE_RETIRE_S)})")
+    terminate(rec["id"], f"peerlink ({who} idle {idle_text(IDLE_RETIRE_S)})", idle=True)
 
 
 STUCK_TEXT = "can't start turns: needs a prompt typed in its terminal"
@@ -8184,13 +8232,36 @@ def clear_context(sid, by):
     return 200, {"ok": True}
 
 
-def hard_stop(sid, grace=60):
-    time.sleep(grace)
-    with lock:
-        rec = sessions.get(sid)
-        if rec is None or not is_live(rec):
-            return
-        pid = rec.get("pid")
+# A session asked to end that's still in a turn after the grace minute is waited for, up to this long, before its
+# process is ended: killed mid-turn, Claude Code can't put the terminal back (on Windows TerminateProcess leaves it
+# sending mouse and focus reports to the shell; see README, "A Windows pane full of [555;...M").
+HARD_STOP_BUSY_CAP_S = 30 * 60
+HARD_STOP_POLL_S = 5
+
+
+def hard_stop(sid, grace=60, asked=None, wait=time.sleep):
+    """End the process of a session asked to end (asked: its terminate) that hasn't ended itself after grace seconds:
+    never while that ask was called off, and not mid-turn until HARD_STOP_BUSY_CAP_S has passed."""
+    wait(grace)
+    deadline, said = time.time() + HARD_STOP_BUSY_CAP_S, False
+    while True:
+        with lock:
+            rec = sessions.get(sid)
+            if rec is None or not is_live(rec):
+                return
+            if asked is not None and rec.get("terminate") is not asked:
+                log("terminate", sid, "called off before its process was ended")
+                return
+            busy, pid = bool(rec.get("busy")), rec.get("pid")
+        if not busy:
+            break
+        if time.time() >= deadline:
+            log("terminate", sid, f"still in a turn after {idle_text(HARD_STOP_BUSY_CAP_S)}: ending its process anyway")
+            break
+        if not said:
+            said = True
+            log("terminate", sid, "in a turn: waiting for it to end before ending its process")
+        wait(HARD_STOP_POLL_S)
     # Only a process that is Claude Code's: a stale pid may belong to something else by now.
     try:
         if not pid:
@@ -8207,7 +8278,7 @@ def hard_stop(sid, grace=60):
     try:
         os.kill(int(pid), signal.SIGTERM)  # on Windows, this ends it outright
         if os.name != "nt":
-            time.sleep(5)
+            wait(5)
             os.kill(int(pid), 0)
             os.kill(int(pid), signal.SIGKILL)
     except OSError:
@@ -9190,6 +9261,18 @@ class Handler(BaseHTTPRequestHandler):
                 if secret:
                     out["secret"] = secret
             return self.reply(200, out)
+
+        if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "exiting" and method == "POST":
+            b = self.body()
+            with lock:
+                rec = sessions.get(rest[1])
+                if rec is None:
+                    return self.reply(404, {"error": "unknown agent; register again"})
+                if not secret_ok(rest[1], b.get("secret")):
+                    return self.reply(403, NOT_THAT_SESSION)
+                ok = exiting(rec)
+            log("terminate", rest[1], "exiting" if ok else "exit refused: the ask was called off")
+            return self.reply(200, {"exit": ok})
 
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "heartbeat" and method == "POST":
             sid = rest[1]
