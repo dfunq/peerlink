@@ -9372,6 +9372,15 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return bool(origin) and origin == f"http://{self.headers.get('Host', '')}"
 
+    def acts_as(self, sid):
+        """Whether this caller may act as session `sid`: you (your browser, or a device you paired), or a key caller
+        showing that session's secret (X-Peerlink-Secret, or secret in the body). The daemon key alone is any agent's."""
+        if self.is_local() and not self.key_ok() and (self.web_session() or getattr(self, "owner", None)):
+            return True
+        given = self.headers.get("X-Peerlink-Secret") or self.body().get("secret") or ""
+        with lock:
+            return secret_ok(sid, str(given))
+
     def route(self, method):
         self._body = None  # a kept-alive connection reuses this handler: never the last request's body
         url = urlparse(self.path)
@@ -9678,6 +9687,16 @@ class Handler(BaseHTTPRequestHandler):
                     out["secret"] = secret
             return self.reply(200, out)
 
+        # Every route that acts as one session, or hands back its settings (its delivery mark among them), takes that
+        # session's secret: the key alone would let any agent move, rename or retire another, or read its config.
+        # config checks for itself (muting another agent is allowed); clear and terminate are the browser's alone.
+        if (len(rest) >= 3 and rest[0] == "sessions" and rest[2] not in ("config", "clear", "terminate")
+                or len(rest) == 2 and rest[0] == "sessions" and method == "DELETE"):
+            with lock:
+                known = rest[1] in sessions or rest[1] in session_secrets
+            if known and not self.acts_as(rest[1]):
+                return self.reply(403, NOT_THAT_SESSION)
+
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "exiting" and method == "POST":
             b = self.body()
             with lock:
@@ -9762,6 +9781,10 @@ class Handler(BaseHTTPRequestHandler):
             # settings must not overwrite changes made since.
             sid = rest[1]
             b = self.body()
+            own = self.acts_as(sid)
+            # Another agent (/peerlink mute, peerlink mute) may mute or unmute one, and gets none of its settings back.
+            if not own and set(b) - {"muted", "secret", "by"}:
+                return self.reply(403, NOT_THAT_SESSION)
             with lock:
                 cur = config["sessions"].setdefault(sid, {})
                 was = sessions.get(sid) or {}
@@ -9790,6 +9813,8 @@ class Handler(BaseHTTPRequestHandler):
                     name_folder(rec, b["nickname"])
                 save_config()
             forget_spaces()
+            if not own:
+                return self.reply(200, {"ok": True})
             with lock:
                 return self.reply(200, {"config": client_config(sid), "sessions": config["sessions"]})
 

@@ -164,13 +164,13 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(sent["to"], "bob@hostb")
         q = bob.expect("Is the build green?")
         self.assertEqual(q["from_name"], "alice@hosta")
-        self.assertEqual(a.call("GET", f"/api/sessions/{alice.sid}/threads")[1]["waiting"][0]["with"], "bob@hostb")
+        self.assertEqual(alice.call("GET", f"/api/sessions/{alice.sid}/threads")[1]["waiting"][0]["with"], "bob@hostb")
         bob.send(reply_to=q["id"], text="Green.")  # no "to": reply_to says who
         ans = alice.expect("Green.")
         mine = {m["id"]: m for m in a.user("GET", "/api/messages")["messages"]}
         self.assertEqual(mine[ans["reply_to"]]["text"], "Is the build green?")
         self.assertEqual(mine[ans["reply_to"]]["status"], "forwarded")
-        self.assertEqual(a.call("GET", f"/api/sessions/{alice.sid}/threads")[1]["waiting"], [])
+        self.assertEqual(alice.call("GET", f"/api/sessions/{alice.sid}/threads")[1]["waiting"], [])
         # And alice's answer to that threads onto bob's message on b.
         alice.send(reply_to=ans["id"], text="Thanks.")
         back = bob.expect("Thanks.")
