@@ -81,12 +81,13 @@ import reboot  # noqa: E402
 import herdr_adapter  # noqa: E402
 import delivery  # noqa: E402
 import cursor_agents  # noqa: E402
+import owner_pairing  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
-              "delivery.py", "cursor_agents.py")
+              "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -3726,6 +3727,8 @@ def on_press(press):
     if press["custom_id"] in ("pr:0", "pl:0"):  # "pl:0" from before 0.8.33; an agent's buttons are "pl:<message>:<n>"
         chat_answer_press(press, clear=True)
         return lift_limit(f"resumed on {chatlink.name(press['channel_id'])} by {press['author']}")
+    if press["custom_id"].startswith("po:"):
+        return on_owner_press(press)
     if press["custom_id"].startswith("pk:"):
         _, sid, idx = (press["custom_id"].split(":") + ["", ""])[:3]
         code, out = terminate(sid, chat_via(press["channel_id"], press["author"])) if idx == "0" else (200, {"kept": True})
@@ -9228,6 +9231,12 @@ class Handler(BaseHTTPRequestHandler):
             return
 
     def body(self):
+        if getattr(self, "_body", None) is not None:  # read once per request: the owner checks look at it first
+            return self._body
+        self._body = self._read_body()
+        return self._body
+
+    def _read_body(self):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -9282,6 +9291,7 @@ class Handler(BaseHTTPRequestHandler):
         return bool(origin) and origin == f"http://{self.headers.get('Host', '')}"
 
     def route(self, method):
+        self._body = None  # a kept-alive connection reuses this handler: never the last request's body
         url = urlparse(self.path)
         parts = [p for p in url.path.split("/") if p]
         q = parse_qs(url.query)
@@ -9312,12 +9322,24 @@ class Handler(BaseHTTPRequestHandler):
             attrs = f"{COOKIE}={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={WEB_SESSION_TTL_S}"
             return self.reply(302, "", "text/plain", {"Set-Cookie": attrs, "Location": "/"})
 
-        browser = self.is_local() and self.web_session()
+        self.owner = None
+        if rest and rest[0] == "owner" and self.is_local() and not self.via_remote:
+            return self.reply(*owner_api(rest[1:], method, self))
+        # A paired device (owner_pairing.py) stands in for your browser on owner-only routes, short of a few.
+        if self.is_local() and not self.via_remote and not self.key_ok() and not self.web_session():
+            self.owner = owner_pairs.check(self.headers)
+            if self.owner:
+                refused = owner_refused(rest, method, self.body() if method != "GET" else {}, self.owner)
+                if refused:
+                    return self.reply(*refused)
+                if method != "GET":
+                    log("owner", method, url.path, owner_via(self.owner))
+        browser = self.is_local() and (self.web_session() or (self.owner and f"owner:{self.owner['id']}"))
         if self.is_local() and not self.via_remote and not (self.key_ok() or browser):
             if method == "GET" and url.path in ("/", "/index.html"):
                 return self.page(401, "Sign in", "Open the web UI with <code>/peerlink web</code> in Claude Code, or <code>peerlink web</code> in a shell. Each link works once.")
             return self.reply(401, {"error": "missing or wrong key"})
-        if browser and method != "GET" and not self.same_origin():
+        if browser and method != "GET" and not self.owner and not self.same_origin():  # a header token isn't sent by other sites
             return self.reply(403, {"error": "cross-origin request refused"})
 
         if method == "GET" and url.path in ("/", "/index.html"):
@@ -9808,19 +9830,19 @@ class Handler(BaseHTTPRequestHandler):
             # Only you, in the browser; an agent lifts it by getting a turn through.
             if not browser or self.key_ok():
                 return self.reply(403, {"error": "the usage limit is resumed from the web UI or Discord"})
-            code, out = lift_limit("resumed in the web UI")
+            code, out = lift_limit(f"resumed {owner_via(self.owner) if self.owner else 'in the web UI'}")
             return self.reply(code, out)
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "clear" and method == "POST":
             # Only you, in the browser: no agent wipes another's context.
             if not browser or self.key_ok():
                 return self.reply(403, {"error": "an agent's context is cleared from the web UI"})
-            code, out = clear_context(rest[1], "the web UI")
+            code, out = clear_context(rest[1], owner_via(self.owner) if self.owner else "the web UI")
             return self.reply(code, out)
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "terminate" and method == "POST":
             # Only you, in the browser: no agent ends another.
             if not browser or self.key_ok():
                 return self.reply(403, {"error": "agents are ended from the web UI or Discord"})
-            code, out = terminate(rest[1], "the web UI")
+            code, out = terminate(rest[1], owner_via(self.owner) if self.owner else "the web UI")
             return self.reply(code, out)
         if len(rest) == 3 and rest[0] == "spaces" and rest[2] == "lead" and method == "POST":
             # Only you, in the browser: no agent or bot makes itself, or another, a lead.
@@ -9885,7 +9907,7 @@ class Handler(BaseHTTPRequestHandler):
             # Only you, in the browser: an agent holding the key must not close your tasks or answer for you.
             if not browser:
                 return self.reply(403, {"error": "approvals are answered from the web UI, a chat (Discord, Telegram, Slack or Teams) or /peerlink approve or deny in a terminal"})
-            code, out = inbox_act(self.body())
+            code, out = inbox_act(self.body(), via=owner_via(self.owner) if self.owner else None)
             return self.reply(code, out)
         if rest == ["decide"] and method == "GET":
             # What waits for your yes (starts, schedules, rules, resuming after a reboot): all of it in your browser. A key
@@ -10400,6 +10422,140 @@ def ask_then(question, ok, do):
             do()
     threading.Thread(target=run, daemon=True).start()
     return 202, {"asked": True, "note": "Asked on this machine's screen; it happens only if you say yes there."}
+
+
+# Owner pairing (owner_pairing.py): a client such as the herdr mod acts as you once you approve it where no agent
+# answers. Touch ID on a Mac, else Approve on a chat channel of yours (only your allowed users can press).
+owner_touch = owner_pairing.TouchID(log=log)
+owner_chat_asks = {}  # key -> {"done", "channel_id", "message_id"}
+
+
+def owner_via(owner):
+    return f"via {owner['device']} (pairing {owner['id']})"
+
+
+def owner_chat_channel():
+    """Your first chat channel with its bot running (never an outside agent's), or ''."""
+    for r in discord.get("routes", []):
+        cid = r.get("channel_id", "")
+        if cid and cid != "dm" and not external(cid) and chat_ready(cid):
+            return cid
+    return ""
+
+
+def owner_ask(reason, code, done):
+    """Ask you, in the background: done(yes, via) once. A test's daemon never asks a real screen: it answers from
+    PEERLINK_TEST_OWNER (yes, no, or chat to go to the chat buttons)."""
+    def run():
+        canned = os.environ.get("PEERLINK_TEST_OWNER", "") if SCRATCH_HOME else None
+        if canned in ("yes", "no"):
+            return done(canned == "yes", "test")
+        if canned is None and owner_pairing.TouchID.possible():
+            got = owner_touch.ask(f"peerlink: {reason}")
+            if got in (owner_pairing.YES, owner_pairing.NO):
+                return done(got == owner_pairing.YES, "Touch ID")
+            if got == owner_pairing.TIMED_OUT:
+                return done(False, "Touch ID: nobody answered")
+        channel = owner_chat_channel()
+        if not channel:
+            return done(False, "no Touch ID here and no chat channel to ask in")
+        key = secrets.token_hex(6)
+        with lock:
+            owner_chat_asks[key] = {"done": done, "channel_id": channel, "message_id": ""}
+        try:
+            sent = chat_post(channel, f"🔐 {reason}" + (f"\nCode: **{code}**" if code else ""), None, choices(["Approve", "Deny"], f"po:{key}"))
+        except ChatError as err:
+            with lock:
+                owner_chat_asks.pop(key, None)
+            return done(False, f"couldn't ask in chat: {err}")
+        with lock:
+            if key in owner_chat_asks:
+                owner_chat_asks[key]["message_id"] = sent
+        time.sleep(owner_pairing.PAIR_TTL_S)
+        with lock:
+            left = owner_chat_asks.pop(key, None)
+        if left:
+            try:
+                chat_clear_buttons(channel, sent)
+            except ChatError:
+                pass
+            done(False, "nobody answered in chat")
+    threading.Thread(target=run, daemon=True).start()
+
+
+def on_owner_press(press):
+    """Approve or Deny on a pairing or a step-up. The bot only passes on presses from you and your allowed users."""
+    _, key, idx = (press["custom_id"].split(":") + ["", ""])[:3]
+    with lock:
+        ask = owner_chat_asks.pop(key, None)
+    if not ask or ask["channel_id"] != press["channel_id"]:
+        chat_answer_press(press, "That request isn't open anymore.")
+        return
+    chat_answer_press(press)
+    ask["done"](idx == "0", chat_via(press["channel_id"], press["author"]))
+
+
+owner_pairs = owner_pairing.Pairings(ask=owner_ask, log=log)
+# What a paired device never does, even with a fresh yes: these stay in your browser.
+OWNER_NEVER = (["web"], ["key"], ["herdr", "install-mods"], ["clean"], ["stream"])
+OWNER_NEVER_WRITE = ("discord", "telegram", "slack", "teams", "agentchannel")
+
+
+def owner_risky(rest, method, body):
+    """What a paired device asks that loosens a guard, said for the prompt; '' when nothing does."""
+    if rest == ["config"] and method in ("PUT", "POST"):
+        changed = [k for k in body if k in BROWSER_ONLY_SETTINGS and body[k] != config.get(k)]
+        if changed:
+            return "change " + ", ".join(changed)
+    if rest in (["inbox"], ["decide"]) and method == "POST" and str(body.get("id") or "") in rules:
+        if body.get("action") == "approve" or (rest == ["decide"] and body.get("approve")):
+            return f"approve rule {body.get('id')}"
+    if len(rest) == 2 and rest[0] == "rules" and method == "POST":
+        return f"change or remove rule {rest[1]}"
+    return ""
+
+
+def owner_refused(rest, method, body, owner):
+    """(code, body) when a paired device may not make this call now, else None."""
+    rest = rest or []
+    if any(rest[:len(r)] == r for r in OWNER_NEVER) or (method != "GET" and rest[:1] and rest[0] in OWNER_NEVER_WRITE):
+        return 403, {"error": "a paired device can't do this: it's done in the web UI, in your browser"}
+    what = owner_risky(rest, method, body)
+    if what and not owner_pairs.fresh(owner):
+        return 428, {"error": f"{what} needs a fresh confirmation: POST /api/owner/step-up first", "step_up": what}
+    return None
+
+
+def owner_api(rest, method, h):
+    """/api/owner/*: start and poll a pairing (anyone local; only the starter gets the token), the token's own
+    checks, step-up, and paired devices (your browser, or a device about itself)."""
+    body = h.body() if method != "GET" else {}
+    web = h.web_session() and not h.key_ok()
+    if web and method != "GET" and not h.same_origin():
+        return 403, {"error": "cross-origin request refused"}
+    me = owner_pairs.check(h.headers)
+    if rest == ["pair"] and method == "POST":
+        return owner_pairs.start(body.get("device"))
+    if len(rest) == 2 and rest[0] == "pair" and method == "GET":
+        return owner_pairs.poll(rest[1], h.headers.get("X-Pair-Poll", ""))
+    if rest == ["devices"] and method == "GET":
+        if not (web or me):
+            return 403, {"error": "paired devices are listed in the web UI"}
+        return 200, {"devices": owner_pairs.devices(), "you": me and me["id"]}
+    if len(rest) == 2 and rest[0] == "devices" and method == "DELETE":
+        # Your browser drops any; a device drops itself. An agent can't unpair you.
+        if not (web or (me and me["id"] == rest[1])):
+            return 403, {"error": "a paired device is removed in the web UI, or by itself"}
+        return owner_pairs.revoke(rest[1], "the web UI" if web else owner_via(me))
+    if not me:
+        return 401, {"error": "pair first: POST /api/owner/pair"}
+    if rest == ["me"] and method == "GET":
+        return 200, {"pair": me["id"], "device": me["device"]}
+    if rest == ["step-up"] and method == "POST":
+        return owner_pairs.step_up(me, body.get("what"))
+    if len(rest) == 2 and rest[0] == "step-up" and method == "GET":
+        return owner_pairs.step_status(me, rest[1])
+    return 404, {"error": "not found"}
 
 
 def open_url(url):

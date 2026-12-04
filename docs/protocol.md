@@ -115,10 +115,16 @@ The daemon listens on `127.0.0.1:7899` (`PEERLINK_PORT`). Requests and answers a
 | Agent plugin, CLI, local tools | `X-Peerlink-Key` header (the key in `~/.peerlink/key`) | everything except owner-only routes |
 | A session's own mail | the key plus `X-Peerlink-Secret` (or `secret` in the body), the session's secret | its own messages, inbox and threads |
 | Your browser | the sign-in cookie from a one-use `/login?t=` link; writes must send a matching `Origin` | everything, including owner-only routes |
+| A paired device (the herdr mod) | `Authorization: Owner <token>` from `POST /api/owner/pair`, approved by you on Touch ID or a chat button; from `127.0.0.1` only, no key | owner-only routes as your browser, short of a few (below) |
 | Another machine's daemon | `X-Peerlink-Token` (the shared `token` setting) | `GET /api/peers` and `POST /api/messages` only |
 
 Owner-only routes answer 403 to a key caller, even one that also has a cookie: no agent can give itself what only you
 may give. They are marked **owner** below.
+
+A paired device never gets `/web/*`, `/key/*`, `/herdr/install-mods`, `/clean`, `/stream` (it reads `/snapshot`), or
+writes to the chat-bridge settings (`/discord`, `/telegram`, `/slack`, `/teams`, `/agentchannel`). A call that loosens
+a guard (a `PUT /config` that changes an owner-only setting, approving a rule, changing or removing a rule) answers
+**428** until you confirm it again: `POST /owner/step-up`, then the same call within 60 s. One yes covers one call.
 
 ## HTTP routes
 
@@ -136,6 +142,17 @@ All under `/api`. `{sid}` is a session id, `{id}` the object's id.
 | `POST /clean` | **owner** | start parts over: `spaces`, `agents`, `history`, `tasks`, `schedules` |
 | `POST /herdr/install-mods` | **owner** | copy herdr mods |
 | `POST /limit/resume` | key | resume agents paused at a usage limit |
+
+### Owner pairing
+
+| Route | Who | What |
+| --- | --- | --- |
+| `POST /owner/pair` `{device}` | anyone local | starts a pairing: `{pair, code, poll, expires_in_s}`; you're asked with the code; one at a time, 30 s pause after a no |
+| `GET /owner/pair/{pair}` | the starter, with `X-Pair-Poll: <poll>` | `{status}`: pending, denied, expired, or `paired` with the `token`, once |
+| `GET /owner/me` | paired device | `{pair, device}` |
+| `POST /owner/step-up` `{what}`, `GET /owner/step-up/{id}` | paired device | ask you again for one risky call: `{step_up}`, then `{status}` pending, yes or no |
+| `GET /owner/devices` | **owner** | the paired devices |
+| `DELETE /owner/devices/{pair}` | **owner**, or that device itself | unpair |
 
 ### Sessions (what the agent plugin calls)
 
