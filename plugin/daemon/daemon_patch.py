@@ -1,7 +1,7 @@
 """For tests: patch a daemon name wherever the daemon's code reads it.
 
-What tasks.py, schedules.py and chatbridge.py define is imported back into peerlinkd, so such a name is bound in two
-modules, and code in each reads its own binding. patched() replaces it in every module that binds it, with one object.
+What the modules split out of peerlinkd (MODULES below) define is imported back into peerlinkd, so such a name is bound
+in two modules, and code in each reads its own binding. patched() replaces it in every module that binds it, with one object.
 Import it after peerlinkd, once PEERLINK_HOME is set.
 """
 import unittest.mock
@@ -9,9 +9,10 @@ import unittest.mock
 import chatbridge
 import peerlinkd
 import schedules
+import spawns
 import tasks
 
-MODULES = (peerlinkd, tasks, schedules, chatbridge)
+MODULES = (peerlinkd, tasks, schedules, chatbridge, spawns)
 
 
 class patched:

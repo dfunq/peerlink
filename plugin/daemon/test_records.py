@@ -804,16 +804,16 @@ class SpawnToldTest(unittest.TestCase):
     def test_word_of_a_started_agent_goes_to_the_agent_that_asked_not_the_one_going_by_its_folder(self):
         folder = tempfile.mkdtemp(prefix="peerlink-shared-")
         now = peerlinkd.time.time()
-        keep = (dict(peerlinkd.config.get("folder_names") or {}), list(peerlinkd.config.get("auto_approve_folders") or []),
-                peerlinkd.launch, peerlinkd.save_spawns)
+        keep = (dict(peerlinkd.config.get("folder_names") or {}), list(peerlinkd.config.get("auto_approve_folders") or []))
         lead = {"id": "s-lead", "name": "repo", "cwd": folder, "last_seen": now - 5}
         worker = {"id": "s-work", "name": "repo-worker", "cwd": folder, "last_seen": now}
         peerlinkd.sessions.update({"s-lead": lead, "s-work": worker})
         peerlinkd.config["folder_names"] = {**keep[0], folder: os.path.basename(folder)}
         lead["name"] = os.path.basename(folder)
         peerlinkd.config["auto_approve_folders"] = [folder]
-        peerlinkd.launch = lambda sp: ("in tmux (tmux attach -t x)", None)
-        peerlinkd.save_spawns = lambda: None
+        patches = [patched("launch", lambda sp: ("in tmux (tmux attach -t x)", None)), patched("save_spawns", lambda: None)]
+        for p in patches:
+            p.start()
         peerlinkd.inboxes.clear()
         try:
             status, out = peerlinkd.request_spawn({"by": "s-work", "dir": folder, "purpose": "click-through", "first_prompt": "Run it."})
@@ -825,7 +825,8 @@ class SpawnToldTest(unittest.TestCase):
             peerlinkd.sessions.pop("s-lead", None)
             peerlinkd.sessions.pop("s-work", None)
             peerlinkd.config["folder_names"], peerlinkd.config["auto_approve_folders"] = keep[0], keep[1]
-            peerlinkd.launch, peerlinkd.save_spawns = keep[2], keep[3]
+            for p in reversed(patches):
+                p.stop()
             peerlinkd.inboxes.clear()
 
 

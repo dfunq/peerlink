@@ -15,6 +15,7 @@ if "peerlinkd" not in sys.modules:
 
 import cursor_agents  # noqa: E402
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 def exe(home, version):
@@ -105,7 +106,7 @@ class ArgvTest(unittest.TestCase):
                       "cursor_flags": list(extra)}
                 with mock.patch.dict(d.config, {"cursor_agents": True}), \
                         mock.patch.object(cursor_agents, "find_cli", return_value=CLI), \
-                        mock.patch.object(d, "find_hc", return_value="/hc"), \
+                        patched("find_hc", return_value="/hc"), \
                         mock.patch.object(d.subprocess, "run", side_effect=AssertionError("launched")):
                     how, err = d.launch_cursor(sp)
                 self.assertEqual(how, "")
@@ -118,7 +119,7 @@ class ArgvTest(unittest.TestCase):
             cursor_agents.cursor_argv(CLI, "-f")
         with mock.patch.dict(d.config, {"cursor_agents": True, "cursor_flags": "--yolo"}), \
                 mock.patch.object(cursor_agents, "find_cli", return_value=CLI), \
-                mock.patch.object(d, "find_hc", return_value="/hc"), \
+                patched("find_hc", return_value="/hc"), \
                 mock.patch.object(d.subprocess, "run", side_effect=AssertionError("launched")):
             how, err = d.launch_cursor({"id": "s2", "dir": "/work", "name": "ada", "prompt": "hi", "harness": "cursor"})
         self.assertEqual(how, "")
@@ -130,7 +131,7 @@ class ArgvTest(unittest.TestCase):
         done = mock.Mock(returncode=0, stdout='{"address": "t4"}', stderr="")
         with mock.patch.dict(d.config, {"cursor_agents": True}), \
                 mock.patch.object(cursor_agents, "find_cli", return_value=CLI), \
-                mock.patch.object(d, "find_hc", return_value="/hc"), \
+                patched("find_hc", return_value="/hc"), \
                 mock.patch.object(d, "hc_app_space", return_value="hs1"), \
                 mock.patch.object(d.subprocess, "run", return_value=done) as run:
             how, err = d.launch_cursor(sp)
@@ -173,7 +174,7 @@ class RuntimeTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PEERLINK_TEST_LAUNCH": ""}), \
                 mock.patch.object(d, "TEST_MODE", False), \
                 mock.patch.dict(d.config, {"cursor_agents": False}), \
-                mock.patch.object(d, "find_claude", return_value=""), \
+                patched("find_claude", return_value=""), \
                 mock.patch.object(cursor_agents, "find_cli") as find, \
                 mock.patch.object(d.subprocess, "run", side_effect=AssertionError("launched")):
             how, err = d.launch(sp)
@@ -186,7 +187,7 @@ class RuntimeTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PEERLINK_TEST_LAUNCH": ""}), \
                 mock.patch.object(d, "TEST_MODE", False), \
                 mock.patch.dict(d.config, {"cursor_agents": True}), \
-                mock.patch.object(d, "launch_cursor", return_value=("in the herdr app", "")) as launch:
+                patched("launch_cursor", return_value=("in the herdr app", "")) as launch:
             self.assertEqual(d.launch(sp), ("in the herdr app", ""))
         launch.assert_called_once_with(sp)
 
@@ -210,7 +211,7 @@ class DeliverTest(unittest.TestCase):
         rec = self.rec()
         msg = {"id": "m9", "text": "secret sk-live and also --force"}
         with mock.patch.dict(d.config, {"cursor_agents": True}), \
-                mock.patch.object(d, "find_hc", return_value="/hc"), \
+                patched("find_hc", return_value="/hc"), \
                 mock.patch.object(d, "in_background", side_effect=lambda fn, *a: fn(*a)), \
                 mock.patch.object(d.subprocess, "run") as run:
             d.queue_inbox(rec, msg)
@@ -224,7 +225,7 @@ class DeliverTest(unittest.TestCase):
     def test_the_nudge_never_runs_under_the_lock(self):
         rec = self.rec()
         with mock.patch.dict(d.config, {"cursor_agents": True}), \
-                mock.patch.object(d, "find_hc", return_value="/hc"), \
+                patched("find_hc", return_value="/hc"), \
                 mock.patch.object(d, "in_background") as bg, \
                 mock.patch.object(d.subprocess, "run", side_effect=AssertionError("ran inline")):
             d.queue_inbox(rec, {"id": "m3", "text": "hi"})
