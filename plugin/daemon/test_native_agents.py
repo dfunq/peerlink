@@ -1,6 +1,5 @@
 """herdr_first: named agents become Claude Code definitions, started with `claude --agent <name>`; the daemon's socket
 deliveries carry a mark so a managed session can refuse anyone else's. Run: python3 -m unittest discover -s plugin/daemon"""
-import json
 import os
 import sys
 import tempfile
@@ -116,6 +115,8 @@ class DaemonTest(Homes):
                 mock.patch.object(d, "trust_folder", side_effect=trusted.append), \
                 mock.patch.object(d, "claude_trusts", return_value=False), \
                 mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}), \
+                mock.patch.object(d, "IS_WINDOWS", False), \
+                mock.patch.object(d, "claude_argv", lambda claude, extra=(): [claude, *extra]), \
                 mock.patch.object(d.subprocess, "run", return_value=done) as run, \
                 mock.patch("builtins.print"):
             self.assertEqual(d.run_defined(d.named_agent("web"), "claude", folder, ["--agent", "web"]), 0)
