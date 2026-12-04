@@ -303,7 +303,7 @@ def deliver(agent, msg):
     Off, the inbox only, the same queue as before. True when the socket took it or the inbox queued it."""
     sock = messaging_endpoints.get(agent.get("id")) if isinstance(agent, dict) else None
     # While the usage limit holds this agent, the inbox keeps the message: a socket would start a turn it can't take.
-    if sock and config.get("socket_delivery") and not limit_for(agent.get("id")) and _socket_delivery.deliver(sock, msg):
+    if sock and config.get("socket_delivery") and not limit_for(agent.get("id")) and _socket_delivery.deliver(sock, marked(agent, msg)):
         # Aimed at this session: it's delivered. One message shared across a space (an announcement) stays
         # queued, because another recipient may still be reading it from the inbox.
         if isinstance(agent, dict) and msg.get("to") == agent.get("id"):
@@ -836,12 +836,27 @@ def default_guidance():
     return text if config.get("feedback") else text.replace(FEEDBACK_RULE, "")
 
 
+def delivery_mark(sid):
+    """What this daemon puts first in a message it writes to the session's socket. A managed session takes a native
+    cross-session message only when it starts with this, so no other session reaches it around send_message. Derived
+    from the daemon's key, so it holds across restarts and is no use for another session."""
+    return "pl-" + hmac.new(key[0].encode(), f"delivery:{sid}".encode(), hashlib.sha256).hexdigest()[:24] if sid and key[0] else ""
+
+
+def marked(agent, msg):
+    """msg with this daemon's delivery mark on its first line, for the agent's socket."""
+    mark = delivery_mark((agent or {}).get("id") or "")
+    return {**msg, "text": f"[{mark}]\n{msg.get('text') or ''}"} if mark else msg
+
+
 def client_config(sid):
     s = session_cfg(sid)
     rec = sessions.get(sid)
     space, source, where = space_of(rec) if rec else (DEFAULT_SPACE, "default", "")
     lead, children = hierarchy(rec) if rec else ("", [])
     return {
+        # Marks this daemon's socket deliveries, so the session can refuse a native SendMessage from anyone else.
+        "delivery_mark": delivery_mark(sid),
         "space": space,
         "space_source": source,
         "space_from": where,
@@ -966,14 +981,32 @@ ROLE_MAX = 1500
 
 def agent_file(rec):
     """A named agent's file, None for a guest (a session that declared no name)."""
-    return agentfiles.read(HOME, (rec or {}).get("declared") or "")
+    return named_agent((rec or {}).get("declared") or "")
 
 
 def named_agent(name):
-    """The file of the agent of that name, running or not; None when there's none."""
+    """The file of the agent of that name, running or not; None when there's none. With herdr_first on, its Claude
+    Code definition once it has moved there (it then carries `definition`), else its AGENT.md."""
     name = str(name or "").strip().lstrip("@").lower()
     # A folder agents/ holds under your user's name is no agent's: it would speak as you.
-    return None if name in USER_ALIASES else agentfiles.read(HOME, name)
+    if not name or name in USER_ALIASES:
+        return None
+    own = agentfiles.read_claude(HOME, name) if config.get("herdr_first") else None
+    return own or agentfiles.read(HOME, name)
+
+
+def migrate_named():
+    """With herdr_first on, move each named agent's AGENT.md to a Claude Code definition, once. The names moved."""
+    if not config.get("herdr_first"):
+        return []
+    try:
+        moved = agentfiles.migrate(HOME)
+    except OSError as err:
+        log("named agents: couldn't move them to Claude Code definitions:", err)
+        return []
+    if moved:
+        log("named agents moved to Claude Code definitions:", ", ".join(moved))
+    return moved
 
 
 def named_lead(space):
@@ -1046,7 +1079,7 @@ def space_of(rec):
     mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
     own = agent_file(rec)
     if own and not mine:
-        found = (clean_space(own["space"]) or DEFAULT_SPACE, "agent", agentfiles.path(HOME, own["name"]))
+        found = (clean_space(own["space"]) or DEFAULT_SPACE, "agent", own.get("definition") or agentfiles.path(HOME, own["name"]))
         rec["_space"] = (now, found, "")
         return found
     found = (DEFAULT_SPACE, "default", "")
@@ -6641,9 +6674,11 @@ def launch_args(sp):
     resumed after a reboot gets --resume and its session id, nothing else: it starts as your own claude would."""
     own = named_agent(sp.get("declares")) if sp.get("declares") else None
     memory = ["--settings", json.dumps({"autoMemoryDirectory": own["memory"]})] if own and own.get("memory") else []
+    # A named agent moved to a Claude Code definition (herdr_first) starts as that agent: its prompt, model and tools.
+    agent = ["--agent", own["name"]] if own and own.get("definition") else []
     if sp.get("resume"):
-        return ["--resume", sp["resume"], *memory]
-    return [a for k in ("model", "effort") if sp.get(k) for a in (f"--{k}", sp[k])] + memory
+        return ["--resume", sp["resume"], *agent, *memory]
+    return agent + [a for k in ("model", "effort") if sp.get(k) for a in (f"--{k}", sp[k])] + memory
 
 
 def declared_argv(sp, argv):
@@ -9438,6 +9473,7 @@ class Handler(BaseHTTPRequestHandler):
                     save_config()
                 forget_spaces()
                 if config.get("herdr_first"):
+                    migrate_named()
                     start_herdr()
                 why = sync_autostart() if "start_at_login" in checked else ""
                 return self.reply(200, {**config, **({"start_at_login_error": why} if why else {})})
@@ -10226,23 +10262,70 @@ def cli_start(args):
 
 
 def run_agent(name, extra):
-    """`peerlink start <name>`: Claude Code here in this terminal, as that agent."""
+    """`peerlink start <name>`: Claude Code here in this terminal, as that agent. With herdr_first on, as its Claude
+    Code definition (`claude --agent <name>`), in a new herdr tab when hc is installed."""
+    load_config(save=False)
+    migrate_named()
     own = named_agent(name)
     if not own:
         sys.exit(f"peerlink: no agent is called {name} (peerlink agent new {name} makes one; peerlink agent lists them)")
     cwd = own["cwd"] or os.getcwd()
     if not os.path.isdir(cwd):
-        sys.exit(f"peerlink: {name} works in {cwd}, which isn't there: fix cwd in {tilde_path(agentfiles.path(HOME, name))}")
+        sys.exit(f"peerlink: {name} works in {cwd}, which isn't there: fix cwd in {tilde_path(agentfiles.registry_path(HOME) if own.get('definition') else agentfiles.path(HOME, name))}")
     claude = find_claude()
     if not claude:
         sys.exit("peerlink: Claude Code (claude) isn't on PATH")
     settings = ["--settings", json.dumps({"autoMemoryDirectory": own["memory"]})] if own["memory"] else []
+    if own.get("definition"):
+        return run_defined(own, claude, cwd, ["--agent", name, *settings, *extra])
     argv = claude_argv(claude, [*launch_args(own), *settings, *extra])
     os.environ["PEERLINK_AGENT"] = name
     os.chdir(cwd)
     if IS_WINDOWS:
         return subprocess.call(argv)
     os.execvp(argv[0], argv)
+
+
+def run_defined(own, claude, cwd, args):
+    """Start a named agent as its Claude Code definition: a herdr tab through hc run when hc is installed (in this
+    terminal's herdr space, marked for the herdr adapter), else Claude Code in this terminal."""
+    name = own["name"]
+    # The trust question stops `claude --agent` before its first message, with nobody watching a new tab. Marked
+    # trusted only as a spawn's folder would be: one with no Claude Code settings, hooks or MCP servers of its own.
+    if claude_config_in(cwd):
+        if not claude_trusts(cwd):
+            print(f"peerlink: {tilde_path(cwd)} has Claude Code settings of its own, so it isn't trusted for you: answer the trust question in {name}'s tab first")
+    else:
+        trust_folder(cwd)
+    hc = find_hc() if config.get("use_herdr", True) else ""
+    if not hc:
+        argv = claude_argv(claude, args)
+        os.environ["PEERLINK_AGENT"] = name
+        os.chdir(cwd)
+        if IS_WINDOWS:
+            return subprocess.call(argv)
+        os.execvp(argv[0], argv)
+    argv = [hc, "run", "--bg", "--json", "--no-parent", "--outlive-parent", "--rm", "--cwd", cwd, "--name", name[:32],
+            "--label", "peerlink=1", "--label", f"peerlink.agent={name}"]
+    here = os.environ.get("HC_TERMINAL_ID") or ""
+    space = ((hc_terminal(here).get("labels") or {}).get("herdr.space") or "") if here else ""
+    space = space or hc_app_space(hc, os.getcwd())
+    tab = "tb" + secrets.token_hex(16) if space else ""
+    if space:
+        argv += ["--label", f"herdr.space={space}", "--label", f"herdr.tab={tab}"]
+    argv += declared_argv({"declares": name}, claude_argv(claude, args))
+    r = subprocess.run(argv, timeout=20, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"peerlink: hc couldn't start {name}: {(r.stderr or r.stdout).strip()[:300] or r.returncode}")
+    try:
+        out = json.loads(r.stdout)
+        address = out.get("address") or (out.get("terminal") or {}).get("address") or ""
+    except ValueError:
+        address = ""
+    print(f"Started {name} in the herdr app" + (f" (hc attach {address})" if address else ""))
+    if tab:
+        name_herdr_tab(tab, name)
+    return 0
 
 
 def cli_agent(args):
@@ -10309,6 +10392,7 @@ def serve():
     start_slack()
     start_teams()
     start_agents()
+    migrate_named()
     start_herdr()
     try:
         write_launcher()
