@@ -60,11 +60,12 @@ class ArgvTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             old = exe(home, "2026.01.01-old")
             new = exe(home, "2026.11.13-new")
-            skipped = os.path.join(home, ".local", "share", "cursor-agent", "versions", "2026.12.01-skip", "cursor-agent")
-            os.makedirs(os.path.dirname(skipped))
-            with open(skipped, "w") as f:
-                f.write("nope")
-            os.chmod(skipped, 0o644)
+            if os.name != "nt":  # Windows has no exec bit: os.access(X_OK) is true for any file
+                skipped = os.path.join(home, ".local", "share", "cursor-agent", "versions", "2026.12.01-skip", "cursor-agent")
+                os.makedirs(os.path.dirname(skipped))
+                with open(skipped, "w") as f:
+                    f.write("nope")
+                os.chmod(skipped, 0o644)
             decoy = os.path.join(home, "cursor-agent")
             with open(decoy, "w") as f:
                 f.write("#!/bin/sh\n")
