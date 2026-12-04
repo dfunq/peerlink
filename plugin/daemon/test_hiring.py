@@ -172,7 +172,7 @@ class HiringTest(unittest.TestCase):
                 self.assertEqual(d.spawns[self.hire(0, space="kid")]["status"], "pending")
             d.spawns.clear()
             # The night guard refuses it in its hours.
-            with unittest.mock.patch.object(d, "night_guard_on", lambda now=None: True):
+            with patched("night_guard_on", lambda now=None: True):
                 status, out = d.request_spawn({"by": "s-lead", "dir": self.dirs[0], "purpose": "one ticket",
                                                "first_prompt": "Do the ticket", "worker": True, "space": "kid"})
                 self.assertEqual(status, 409)
@@ -768,7 +768,7 @@ class HiringTest(unittest.TestCase):
         self.assertEqual([d.night_guard_on(at(h)) for h in (21, 22, 3, 8)], [False, True, True, False])
         d.config["night_guard"] = "1-5"
         self.assertEqual([d.night_guard_on(at(h)) for h in (0, 1, 4, 5)], [False, True, True, False])
-        with unittest.mock.patch.object(d, "night_guard_on", lambda now=None: True):
+        with patched("night_guard_on", lambda now=None: True):
             status, out = d.request_spawn({"by": "s-lead", "dir": self.dirs[0], "purpose": "p", "first_prompt": "f", "worker": True})
         self.assertEqual(status, 409)
         self.assertIn("night guard", out["error"])

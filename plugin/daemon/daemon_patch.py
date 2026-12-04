@@ -6,13 +6,14 @@ Import it after peerlinkd, once PEERLINK_HOME is set.
 """
 import unittest.mock
 
+import approvals
 import chatbridge
 import peerlinkd
 import schedules
 import spawns
 import tasks
 
-MODULES = (peerlinkd, tasks, schedules, chatbridge, spawns)
+MODULES = (peerlinkd, tasks, schedules, chatbridge, spawns, approvals)
 
 
 class patched:
