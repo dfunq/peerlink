@@ -197,9 +197,11 @@ def sync_spaces(doc, cause=""):
         gone = [r for r in refs if r.get("source") == HERDR and r.get("machine") == pl.HOSTNAME and (r["machine"], r["id"]) not in seen]
         if gone:
             pl.set_space_refs(space, [r for r in refs if r not in gone])
-            if has_lead(space):
-                # Closing a herdr space only unlinks a space with a lead: anyone can close a herdr space.
-                pl.log("herdr", "space", space, "unlinked, kept (it has a lead): its herdr space closed - herdr event:", cause)
+            if has_lead(space) or space not in (pl.config.get("herdr_made") or {}):
+                # Closing a herdr space archives only a space herdr made, with no lead: anyone can close a herdr space,
+                # so one peerlink had before, or one with a lead, is only unlinked.
+                pl.log("herdr", "space", space, "unlinked, kept (herdr didn't make it, or it has a lead): its herdr space"
+                       " closed - herdr event:", cause)
             else:
                 archived[space] = now  # its messages, tasks and rules stay
                 pl.log("herdr", "space", space, "archived: its herdr space closed - herdr event:", cause)

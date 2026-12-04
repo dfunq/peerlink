@@ -110,6 +110,9 @@ class HerdrSyncTest(unittest.TestCase):
         self.sync(doc(hspace("sp1", "web")))
         self.assertEqual(d.config["space_refs"]["web"], [self.ref("sp1")])
         self.assertNotIn("web", d.config["herdr_made"])
+        self.sync(doc())  # closing it only unlinks a space herdr didn't make
+        self.assertNotIn("web", d.config["archived_spaces"])
+        self.assertNotIn("web", d.config.get("space_refs") or {})
 
     def test_a_space_with_a_lead_is_never_taken_over_or_archived_from_herdr(self):
         """Anyone can make and close herdr spaces: one named like a lead's space gets its own name, never the lead's."""
@@ -147,8 +150,8 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertIn("beta", d.config["herdr_made"])
 
     def test_closed_space_is_archived(self):
+        self.sync(doc(hspace("sp1", "alpha"), hspace("sp2", "beta")))  # herdr makes alpha
         d.rules["r1"] = {"id": "r1", "text": "be brief", "space": "alpha", "status": "active", "created": 1}
-        self.sync(doc(hspace("sp1", "alpha"), hspace("sp2", "beta")))
         self.sync(doc(hspace("sp2", "beta")))
         self.assertNotIn("alpha", d.config["space_refs"])
         self.assertIn("alpha", d.config["archived_spaces"])
