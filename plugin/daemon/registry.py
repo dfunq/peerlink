@@ -23,6 +23,8 @@ import peerlinkd as pl
 def display_name(rec):
     if rec.get("declared"):
         return rec["declared"]
+    if rec.get("herdr_name") and pl.config.get("herdr_first"):
+        return rec["herdr_name"]  # its herdr tab's or terminal's name (herdr_wiring.name_for)
     nick = pl.session_cfg(rec["id"])["nickname"]
     return safe_name(nick or rec.get("name") or rec["id"])
 

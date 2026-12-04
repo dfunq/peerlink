@@ -166,3 +166,28 @@ class HerdrAdapterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DocAndTabsTest(unittest.TestCase):
+    def test_on_doc_gets_each_document(self):
+        first = {"spaces": [space("sp1", "alpha")]}
+        hc = FakeHc([{"name": "herdr-app", "version": 1, "doc": first}, {"name": "herdr-app", "version": 2, "doc": {"spaces": []}}],
+                    [{"type": "doc", "data": {"name": "herdr-app", "version": 2}}])
+        docs, causes = [], []
+        herdr_adapter.HerdrAdapter(hc, on_doc=lambda doc, cause: (docs.append(doc), causes.append(cause))).run()
+        self.assertEqual(docs, [first, {"spaces": []}])
+        self.assertEqual(causes[0], "snapshot")
+        self.assertIn('"type": "doc"', causes[1])  # the event that made it read again, for the log
+
+    def test_tabs_in_layout_order(self):
+        split = {"id": "tb1", "name": " fix ", "root": {"type": "row", "children": [
+            {"type": "column", "children": [{"type": "block", "id": "p1", "name": "planner", "content": {"terminal": "t1"}},
+                                            {"type": "block", "id": "p2", "content": {"terminal": "t2"}}]},
+            {"type": "block", "id": "p3", "content": {"mod": "files"}},
+            {"type": "block", "id": "p4", "content": {"terminal": "t4"}}]}}
+        got = herdr_adapter.tabs_of({"spaces": [{"id": "sp1", "tabs": [split, {"id": "tb2", "root": {}}]}]})
+        self.assertEqual(got, [
+            {"space": "sp1", "tab": "tb1", "name": "fix", "panes": [
+                {"pane": "p1", "name": "planner", "terminal": "t1"}, {"pane": "p2", "name": "", "terminal": "t2"},
+                {"pane": "p4", "name": "", "terminal": "t4"}]},
+            {"space": "sp1", "tab": "tb2", "name": "", "panes": []}])

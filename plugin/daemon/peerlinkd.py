@@ -251,7 +251,7 @@ DEFAULT_CONFIG = {
     "lead_only_spaces": "ops",  # spaces whose hires only their own lead's auto-approve covers, never a lead above, comma separated; set only from the web UI
     "worktree_root": "~/Repos/worktrees",  # request_spawn's worktrees go in <this>/<repo>/<branch> unless dir names a folder; set only from the web UI
     "use_herdr": True,  # start agents in herdr's terminals when herdr (hc) is installed; off, or without herdr, tmux or Terminal as before
-    "herdr_first": False,  # follow hc's event stream and record herdr spaces and which agents are present (herdr_spaces, herdr_agents); lookups by hc get/ls are unchanged; agents it starts in herdr carry the peerlink=1 marker
+    "herdr_first": False,  # follow hc's event stream: herdr spaces become peerlink spaces, and a Claude in a herdr tab joins its space under the tab's name (herdr_wiring); agents it starts in herdr carry the peerlink=1 marker
     "cursor_agents": False,  # launch Cursor agents (harness cursor) as visible herdr tabs and wake them through the MCP inbox; off, every agent is Claude Code as before
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
@@ -1120,6 +1120,12 @@ def space_of(rec):
     cwd = rec.get("cwd", "")
     # The space you put the agent in from the web UI wins over the one its own file names.
     mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
+    herdr = clean_space((rec.get("herdr") or {}).get("space")) if config.get("herdr_first") else ""
+    if herdr and not mine:
+        # With herdr_first on, an agent in a herdr tab is in the peerlink space of that tab's herdr space.
+        found = (herdr, "herdr", (rec.get("herdr") or {}).get("tab") or "")
+        rec["_space"] = (now, found, "")
+        return found
     own = agent_file(rec)
     if own and not mine:
         found = (clean_space(own["space"]) or DEFAULT_SPACE, "agent", own.get("definition") or agentfiles.path(HOME, own["name"]))
@@ -1251,6 +1257,9 @@ def note_lone_leads():
     for space, cwds in folders.items():
         if space == DEFAULT_SPACE or len(cwds) != 1 or "" in cwds or named_lead(space):
             continue
+        # A space a herdr space made has no lead until you pick one: making a space is no privilege.
+        if space in (config.get("herdr_made") or {}):
+            continue
         cwd = next(iter(cwds))
         # A lead you set always wins. An implicit lead elsewhere gives way once its folder has been quiet a while, or
         # at once when its agent has moved to another space.
@@ -1341,7 +1350,7 @@ def delete_space(space):
     if not space or space == DEFAULT_SPACE:
         return 400, {"error": "pick a named space; the default space can't be deleted"}
     with lock:
-        for k in ("space_leads", "space_parents", "space_refs"):
+        for k in ("space_leads", "space_parents", "space_refs", "herdr_made", "archived_spaces"):
             (config.get(k) or {}).pop(space, None)
         for k in ("space_parents", "folder_spaces", "agent_spaces"):
             d = config.get(k) or {}
@@ -1359,6 +1368,49 @@ def delete_space(space):
         files = sorted({r.get("cwd", "") for r in sessions.values() if is_live(r) and space_of(r)[0] == space})
     log("space", space, "deleted in the web UI" + (f"; still named by the .peerlink in {', '.join(files)}" if files else ""))
     return 200, {"space": space, "still_in_files": [tilde_path(f) for f in files]}
+
+
+def rename_space(old, new):
+    """Rename a space everywhere a setting names it: its folders, agents, members, lead, parent, refs, rules and the
+    hires still starting for it. Messages and tasks keep the name they were sent under. Called with the lock held;
+    saves the config and rules."""
+    old, new = clean_space(old), clean_space(new)
+    if not old or not new or old == new or DEFAULT_SPACE in (old, new):
+        return False
+    swap = lambda v: new if v == old else v
+    for k in ("space_leads", "space_parents", "space_refs", "herdr_made", "archived_spaces"):
+        d = config.get(k)
+        if isinstance(d, dict) and old in d:
+            d[new] = d.pop(old)
+    for k in ("space_parents", "folder_spaces", "agent_spaces"):
+        d = config.get(k) or {}
+        for key in list(d):
+            d[key] = swap(d[key])
+    for k in ("space_members", "agent_members"):
+        d = config.get(k) or {}
+        for key in list(d):
+            d[key] = sorted({swap(v) for v in d[key]})
+    for s in config["sessions"].values():
+        if s.get("started_in") == old:
+            s["started_in"] = new
+    if config.get("lead_only_spaces"):
+        config["lead_only_spaces"] = ",".join(swap(clean_space(x)) for x in str(config["lead_only_spaces"]).split(","))
+    changed_rules = False
+    for r in rules.values():
+        if r.get("space") == old:
+            r["space"], changed_rules = new, True
+    moved = [sp for sp in spawns.values() if sp.get("space") == old and sp.get("status") in ("pending", "started")]
+    for sp in moved:
+        sp["space"] = new
+    for rec in sessions.values():
+        rec.pop("_space", None)
+    save_config()
+    if moved:
+        save_spawns()
+    if changed_rules:
+        save_rules()
+    log("space", old, "renamed", new)
+    return True
 
 
 def offline_agents(limit=300):
@@ -4501,11 +4553,12 @@ IS_WINDOWS = os.name == "nt"
 
 
 from herdr_wiring import (hc_address, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
-    lead_terminal, name_herdr_tab, note_herdr_agent, note_herdr_space, start_herdr)  # noqa: E402,F401
+    lead_terminal, name_herdr_tab, note_herdr_agent, note_herdr_space, start_herdr, sync_doc, sync_soon)  # noqa: E402,F401
 
 
 herdr_spaces = {}  # herdr space id -> the last {id, name, folder, machine} from the adapter
 herdr_agents = {}  # herdr terminal address -> the last {id, name, space, labels}
+herdr_doc = [None]  # the last herdr-app document the adapter read (herdr_first)
 herdr_started = [False]  # the adapter thread has been started
 herdr_warned = [False]
 
@@ -5386,7 +5439,7 @@ def ended_and_old(items, live, now):
 
 
 CLEAN_PARTS = ("spaces", "agents", "history", "tasks", "schedules")
-SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links", "space_refs")
+SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links", "space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners")
 
 
 def start_clean(parts):
