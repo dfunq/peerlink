@@ -145,6 +145,7 @@ def start_discord():
         discord_bot[0].trusted_bots = set(discord.get("trusted_bots") or [])
         discord_bot[0].allowed_users = set(discord.get("allowed_users") or [])
         discord_bot[0].on_command, discord_bot[0].on_autocomplete = on_slash, on_slash_typing
+        discord_bot[0].on_unpair = on_discord_unpair
 
 
 def start_telegram():
@@ -731,9 +732,30 @@ def on_slash(cmd):
     return f"Unknown: {sub}", None
 
 
+def on_discord_unpair(cmd):
+    """/peerlink unpair on Discord: the paired devices, or unpair one (pairing:p3) or every one (pairing:all).
+    Only the bot's owner and allowed users get here (discordlink checks), and the answer shows to them alone.
+    Unpairing only takes access away, so it asks nothing more. The list never carries a token or its hash."""
+    which = str(cmd["options"].get("pairing") or "").strip().lower()
+    if which == "all":
+        n = pl.owner_pairs.revoke_all("discord")
+        return (f"Unpaired {n} device{'' if n == 1 else 's'}: their tokens stop working now." if n else "No device is paired."), None
+    if which:
+        code, out = pl.owner_pairs.revoke(which, "discord")
+        return (f"Unpaired {which}: its token stops working now." if code == 200 else out["error"]), None
+    now = time.time()
+    rows = [f"• **{p['id']}** · {p['device']} · "
+            + ("waiting for your yes" if p["status"] == "pending" else f"last used {pl.ago_text(now - p['last_used'])} ago")
+            for p in pl.owner_pairs.devices()]
+    return ("\n".join(rows) + "\nUnpair one with /peerlink unpair pairing:<id>, or every one with pairing:all.") if rows else "No device is paired.", None
+
+
 def on_slash_typing(cmd):
     """Choices for the option being typed in a /peerlink subcommand."""
     typed = str(cmd["options"].get(cmd["focused"]) or "").lower()
+    if cmd["focused"] == "pairing":
+        names = [(f"{p['id']} · {p['device']}", p["id"]) for p in pl.owner_pairs.devices()] + [("all (every paired device)", "all")]
+        return [{"name": n, "value": v} for n, v in names if typed in n.lower()]
     if cmd["focused"] == "id":
         with pl.lock:
             names = [(f"{c['id']} · {pl.when_text(c)}: {pl.oneline(c['prompt'])}"[:100], c["id"]) for c in pl.schedules.values() if c["status"] in ("active", "pending")]

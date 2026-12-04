@@ -11,6 +11,7 @@ os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-chat-test-")
 
 import chatlink  # noqa: E402
 import discordlink  # noqa: E402
+import owner_pairing  # noqa: E402
 import peerlinkd  # noqa: E402
 
 
@@ -273,6 +274,85 @@ class ChatTest(unittest.TestCase):
         self.assertIn("couldn't be read", sent[-1]["text"])
         status, out = peerlinkd.create_schedule({"folder": os.path.dirname(book), "prompt_file": "/nope/PLAYBOOK.md", "cron": "0 * * * *"})
         self.assertIn("no such file", out["error"])
+
+
+class DiscordUnpairTest(unittest.TestCase):
+    """/peerlink unpair: the owner lists paired devices and takes them away from Discord; nobody else can."""
+
+    def setUp(self):
+        self.pairs = owner_pairing.Pairings(ask=lambda reason, code, done: done(True, "test"))
+        self.real_pairs, peerlinkd.owner_pairs = peerlinkd.owner_pairs, self.pairs
+        self.answers = []
+        self.real_answer = discordlink.answer_interaction
+        discordlink.answer_interaction = lambda iid, itoken, kind, data=None: self.answers.append((kind, data))
+        self.bot = discordlink.Bot.__new__(discordlink.Bot)
+        self.bot.owner_ids, self.bot.allowed_users, self.bot.log = {"1"}, {"7"}, lambda *a: None
+        self.bot.on_command = lambda cmd: self.fail("unpair must not reach the shared command handler")
+        self.bot.on_unpair = peerlinkd.on_discord_unpair
+
+    def tearDown(self):
+        peerlinkd.owner_pairs = self.real_pairs
+        discordlink.answer_interaction = self.real_answer
+
+    def pair(self, device):
+        code, out = self.pairs.start(device)
+        self.assertEqual(code, 200, out)
+        got = self.pairs.poll(out["pair"], out["poll"])[1]
+        return out["pair"], {"Authorization": f"Owner {got['token']}"}, got["token"]
+
+    def unpair(self, user="1", pairing=None):
+        opts = [{"type": 3, "name": "pairing", "value": pairing}] if pairing is not None else []
+        self.bot._command({"type": 2, "id": "i", "token": "t", "channel_id": "50", "guild_id": "9",
+                           "member": {"user": {"id": user, "username": "alex"}},
+                           "data": {"name": "peerlink", "options": [{"type": 1, "name": "unpair", "options": opts}]}})
+        kind, data = self.answers.pop()
+        self.assertEqual((kind, data.get("flags")), (4, 64), "only whoever ran it sees the answer")
+        return data["content"]
+
+    def test_it_is_registered(self):
+        sub = next(o for o in discordlink.SLASH["options"] if o["name"] == "unpair")
+        self.assertFalse(sub["options"][0]["required"])
+
+    def test_the_owner_unpairs_and_the_token_stops_working(self):
+        pid, h, _ = self.pair("herdr")
+        self.assertIsNotNone(self.pairs.check(h))
+        self.assertIn(f"Unpaired {pid}", self.unpair(pairing=pid.upper()))
+        self.assertIsNone(self.pairs.check(h))  # what the daemon answers 401 to
+        self.assertIn("no paired device", self.unpair(pairing=pid))
+
+    def test_an_allowed_user_may_too(self):
+        pid, h, _ = self.pair("herdr")
+        self.unpair(user="7", pairing=pid)
+        self.assertIsNone(self.pairs.check(h))
+
+    def test_anyone_else_is_refused(self):
+        pid, h, _ = self.pair("herdr")
+        for pairing in (pid, "all", None):
+            self.assertIn("Only the bot's owner", self.unpair(user="2", pairing=pairing))
+        self.assertIsNotNone(self.pairs.check(h))
+
+    def test_the_list_shows_no_token_or_hash(self):
+        self.assertEqual(self.unpair(), "No device is paired.")
+        pid, _, token = self.pair("herdr")
+        text = self.unpair()
+        self.assertIn(pid, text)
+        self.assertIn("herdr", text)
+        self.assertIn("last used", text)
+        for secret in (token, owner_pairing.digest(token)):
+            self.assertNotIn(secret, text)
+
+    def test_all_empties_it(self):
+        held = [self.pair(name)[1] for name in ("herdr", "laptop")]
+        self.assertIn("Unpaired 2 devices", self.unpair(pairing="all"))
+        self.assertEqual(self.pairs.devices(), [])
+        for h in held:
+            self.assertIsNone(self.pairs.check(h))
+        self.assertEqual(self.unpair(), "No device is paired.")
+
+    def test_its_pairing_option_offers_the_devices(self):
+        self.pair("herdr")
+        got = peerlinkd.on_slash_typing({"sub": "unpair", "focused": "pairing", "options": {"pairing": ""}})
+        self.assertEqual([c["value"] for c in got], ["p1", "all"])
 
 
 if __name__ == "__main__":

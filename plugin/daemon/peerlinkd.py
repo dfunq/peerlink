@@ -2272,7 +2272,7 @@ from chatbridge import (ACTIVITY_EMOJI, ACTIVITY_MAX_AGE_S, AGENTS, CHAT_LINKS, 
     chat_download, chat_link, chat_post, chat_react, chat_ready, chat_seen, chat_stranger, chat_target, chat_token,  # noqa: E402,F401
     chat_via, chats_matching, choices, clean_route, clean_stale_reactions, deliver_from_chat, discord,  # noqa: E402,F401
     discord_activity, discord_bot, discord_channel_label, discord_pending, discord_turn_done, entry_agent, entry_is,  # noqa: E402,F401
-    entry_label, external, folder_name, live_pending, load_discord, on_clear_all_press, on_discord, on_slash,  # noqa: E402,F401
+    entry_label, external, folder_name, live_pending, load_discord, on_clear_all_press, on_discord, on_discord_unpair, on_slash,  # noqa: E402,F401
     on_slash_typing, post_to_discord, reaction_jobs, reaction_posts, reaction_wake, reaction_worker, reactions,  # noqa: E402,F401
     receivers, routes_for, save_discord, save_discord_files, send_discord, set_reaction, slack_bot, start_agents,  # noqa: E402,F401
     start_discord, start_slack, start_teams, start_telegram, teams_bot, teams_browser_sign_in, teams_refreshed,  # noqa: E402,F401
