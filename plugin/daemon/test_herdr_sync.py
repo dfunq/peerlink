@@ -106,10 +106,25 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertNotIn("alpha", d.config.get("space_leads") or {})  # alone in it, and still no lead
 
     def test_unlinked_space_of_that_name_is_taken_over(self):
+        d.config["space_parents"]["web"] = "eng"  # a space peerlink knows, with no lead
+        self.sync(doc(hspace("sp1", "web")))
+        self.assertEqual(d.config["space_refs"]["web"], [self.ref("sp1")])
+        self.assertNotIn("web", d.config["herdr_made"])
+
+    def test_a_space_with_a_lead_is_never_taken_over_or_archived_from_herdr(self):
+        """Anyone can make and close herdr spaces: one named like a lead's space gets its own name, never the lead's."""
         d.config["space_leads"]["tools"] = {"cwd": "/work", "how": "set", "ts": 1}
         self.sync(doc(hspace("sp1", "tools")))
-        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])
-        self.assertNotIn("tools", d.config["herdr_made"])
+        self.assertNotIn("tools", d.config.get("space_refs") or {})
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+        self.sync(doc())  # closing it archives its own space, never the lead's
+        self.assertNotIn("tools", d.config["archived_spaces"])
+        # A lead's space that was linked before keeps going when its herdr space closes: only the link goes.
+        self.sync(doc(hspace("sp2", "alpha")))
+        d.config["space_leads"]["alpha"] = {"cwd": "/work", "how": "set", "ts": 1}
+        self.sync(doc())
+        self.assertNotIn("alpha", d.config["archived_spaces"])
+        self.assertNotIn("alpha", d.config.get("space_refs") or {})
 
     def test_two_herdr_spaces_one_name(self):
         self.sync(doc(hspace("sp1", "web"), hspace("sp2", "web")))

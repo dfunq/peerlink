@@ -143,13 +143,19 @@ def space_name(hspace):
             or "herdr")
 
 
+def has_lead(space):
+    """A lead peerlink knows for this space, set or named: such a space is never taken over or archived from herdr."""
+    return bool(pl.named_lead(space) or (pl.config.get("space_leads") or {}).get(space))
+
+
 def free_name(want, mine="", take_unlinked=False):
     """want, else want-2, want-3...: the first that is mine already, or no space's (or, with take_unlinked, a space
     no herdr space is linked to, which is then taken over)."""
     known = known_spaces()
     for n in range(1, 1000):
         cand = want if n == 1 else f"{want[:36]}-{n}"
-        if cand == mine or cand not in known or (take_unlinked and cand != pl.DEFAULT_SPACE and not herdr_linked(cand)):
+        if cand == mine or cand not in known or (take_unlinked and cand != pl.DEFAULT_SPACE and not herdr_linked(cand)
+                                                               and not has_lead(cand)):
             return cand
     return ""
 
@@ -191,8 +197,12 @@ def sync_spaces(doc, cause=""):
         gone = [r for r in refs if r.get("source") == HERDR and r.get("machine") == pl.HOSTNAME and (r["machine"], r["id"]) not in seen]
         if gone:
             pl.set_space_refs(space, [r for r in refs if r not in gone])
-            archived[space] = now  # its messages, tasks and rules stay
-            pl.log("herdr", "space", space, "archived: its herdr space closed - herdr event:", cause)
+            if has_lead(space):
+                # Closing a herdr space only unlinks a space with a lead: anyone can close a herdr space.
+                pl.log("herdr", "space", space, "unlinked, kept (it has a lead): its herdr space closed - herdr event:", cause)
+            else:
+                archived[space] = now  # its messages, tasks and rules stay
+                pl.log("herdr", "space", space, "archived: its herdr space closed - herdr event:", cause)
             changed = True
     if changed:
         pl.save_config()
