@@ -37,9 +37,9 @@ PEERLINK_HOME=/tmp/peerlink-dev PEERLINK_PORT=7998 python3 plugin/daemon/peerlin
 - `plugin/hooks/register.tsx`: the Claude Code side. Tools, `/peerlink`, polling, delivery, summaries and the guidance agents get.
 - `plugin/daemon/peerlinkd.py`: the daemon, CLI and web UI. Standard-library Python only. Parts of it are moving into
   modules beside it (`tasks.py`, `schedules.py`, `chatbridge.py`, `spawns.py`, `approvals.py`, `herdr_wiring.py`,
-  `auth.py`, `registry.py`), which
-  reach its state as `import peerlinkd as pl`; peerlinkd imports their names back. A test that patches one of those
-  names uses `daemon_patch.patched`, which patches it in every module that binds it.
+  `auth.py`, `registry.py`, `router.py`), which reach its state as `import peerlinkd as pl`; peerlinkd imports their
+  names back, and `Handler` takes its auth checks and `route` from `auth.py` and `router.py` as methods. A test that
+  patches one of those names uses `daemon_patch.patched`, which patches it in every module that binds it.
 - `plugin/daemon/discordlink.py`: the Discord bot.
 - `plugin/daemon/peerlink_mcp.py`: the MCP endpoint for clients outside Claude Code.
 
