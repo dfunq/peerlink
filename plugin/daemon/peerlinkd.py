@@ -242,7 +242,7 @@ DEFAULT_CONFIG = {
     "lead_only_spaces": "ops",  # spaces whose hires only their own lead's auto-approve covers, never a lead above, comma separated; set only from the web UI
     "worktree_root": "~/Repos/worktrees",  # request_spawn's worktrees go in <this>/<repo>/<branch> unless dir names a folder; set only from the web UI
     "use_herdr": True,  # start agents in herdr's terminals when herdr (hc) is installed; off, or without herdr, tmux or Terminal as before
-    "herdr_first": False,  # follow hc's event stream and record herdr spaces and which agents are present (herdr_spaces, herdr_agents); lookups by hc get/ls are unchanged
+    "herdr_first": False,  # follow hc's event stream and record herdr spaces and which agents are present (herdr_spaces, herdr_agents); lookups by hc get/ls are unchanged; agents it starts in herdr carry the peerlink=1 marker
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
@@ -6934,6 +6934,9 @@ def launch_hc(hc, claude, sp):
     argv = [hc, "run", "--bg", "--json", *(["--parent", parent, "--no-notify"] if parent else ["--no-parent"]), "--outlive-parent",
             "--rm", "--cwd", sp["dir"], "--name", name[:32],
             "--label", f"peerlink.spawn={sp['id']}", "--label", f"peerlink.space={sp.get('space') or ''}"]
+    if config.get("herdr_first"):
+        # The herdr adapter follows terminals by this exact-match marker; peerlink.agent names the agent in it.
+        argv += ["--label", "peerlink=1", "--label", f"peerlink.agent={sp.get('name') or os.path.basename(sp['dir'])}"]
     # The herdr app shows a terminal only once it's in one of its spaces: a hire goes in its lead's, as a new tab.
     space = hc_app_space(hc, asker.get("cwd") or "", pid) if asker.get("cwd") else ""
     tab = ""
