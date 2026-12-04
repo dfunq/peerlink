@@ -2195,6 +2195,19 @@ test('an agent peerlink started refuses Claude Code native messaging, both ways;
   expect((await $.session.receive({ origin: { kind: 'task-notification' }, text: 'build done' } as any) as any).text).toBe('build done')
 })
 
+test('a session echoes its delivery mark only once it holds it, so the daemon uses the inbox until then', async ($, on) => {
+  const { clock } = engine(on, { env: { PEERLINK_AGENT: '' } })
+  const daemon = fakeDaemon(on, 1, null, [], { delivery_mark: 'pl-abc' })
+  await $.session.start(START)
+  await settle()
+  // Registering, it has no config yet: a socket delivery now would be refused for want of the mark.
+  const register = daemon.posted.find(p => p.path === '/api/sessions')!
+  expect(register.body.marked).toBeUndefined()
+  await clock.advance(600000)
+  const beat = daemon.posted.filter(p => p.path.endsWith('/heartbeat') && 'busy' in p.body).at(-1)!
+  expect(beat.body.marked).toBe('pl-abc')
+})
+
 test('a session you opened yourself keeps Claude Code native messaging', async ($, on) => {
   engine(on)
   fakeDaemon(on, 1, null, [], { delivery_mark: 'pl-abc' })
