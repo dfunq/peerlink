@@ -286,6 +286,13 @@ class PairingScenarioYes(PairingScenario):
         # A setting that loosens nothing needs no second yes.
         self.assertEqual(self.bare("PUT", "/api/config", {"auto_approve_all": True}, headers=h)[0], 200)
 
+    def test_choosing_who_gets_socket_delivery_asks_again(self):
+        _, got = self.pair()
+        h = owner(got["token"])
+        code, out = self.bare("PUT", "/api/config", {"socket_delivery_agents": ["worker"]}, headers=h)
+        self.assertEqual(code, 428, out)
+        self.assertIn("socket_delivery_agents", out["step_up"])
+
     def test_a_yes_for_one_action_never_covers_another(self):
         """A leaked token can't get a yes for something harmless and spend it loosening a guard."""
         _, got = self.pair()
