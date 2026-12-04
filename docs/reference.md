@@ -467,7 +467,7 @@ peerlink rotate-key | logout
 
 - **One daemon per machine.** `plugin/daemon/peerlinkd.py` is Python stdlib only. Holding the TCP port is the lock, so a second copy exits. The first agent that starts launches the daemon. Every agent restarts it if it goes away, and replaces it if it's an older version. When an agent loads or reloads the plugin (`/reload-plugins`), it also replaces a daemon of the same version that's running different code, going by a fingerprint of `peerlinkd.py` and the modules beside it. A session that's already running doesn't compare code, only versions, so it leaves such a daemon alone until it reloads. A newer daemon is never replaced.
 - **Agents** register on start and send a heartbeat every `poll_interval_ms`. The heartbeat reply carries the agent's inbox and its current config, so changes made in the UI apply within a few seconds without a restart.
-- **Delivery.** If an agent is mid-turn, the message is appended to the running turn. If the agent is idle, the message starts a new turn (set by `auto_wake_idle`). Messages are logged to `~/.peerlink/messages.jsonl`, and undelivered ones survive a daemon restart.
+- **Delivery.** If an agent is mid-turn, the message is appended to the running turn. If the agent is idle, the message starts a new turn (set by `auto_wake_idle`). Messages are logged to `~/.peerlink/messages.jsonl`, and undelivered ones survive a daemon restart. With `socket_delivery` on, a session that has reported its messaging socket is written there first; no socket or a refused connect, and this inbox is used. Off, delivery is only the inbox.
 - **An agent that can't start turns.** Claude Code sometimes refuses to start a session's turns: a wake's prompt or its own `/reload-plugins` is turned down. The messages then wait unread in its transcript, show as *waiting* rather than delivered, and the agent shows as "can't start turns: needs a prompt typed in its terminal" in `list_peers` and the web UI. Its space's lead (or the lead above, when it is the lead) is told once, and so is each agent waiting on a reply from it. Typing any prompt in its terminal fixes it. A refused self-reload is tried again after 30 seconds, then 5 minutes, then every 30 minutes.
 - **Loop safety.** Replies carry a hop count (`max_hops`; the answer to a question asked at the limit still gets through, as the last reply), each agent has a rate limit, and you can mute an agent.
 - **Several machines (optional).** List other daemons under `remotes`, set `listen_host` to `0.0.0.0` (or reach each other through a tunnel, which arrives as localhost), and set a shared `token`. Agents on those machines then show up as `name@host`. A reply to one of them needs only `reply_to`, and threads onto the message it answers on both sides; a send that fails to connect is tried up to 3 times, and the other daemon keeps one copy.
@@ -514,6 +514,7 @@ You can change these in the web UI, with `peerlink config <name> <value>`, or in
 | `peer_ttl_s` | 30 | An agent is shown as gone after this long without a heartbeat |
 | `auto_wake_idle` | true | Start a turn in an idle agent when a message arrives |
 | `inject_while_busy` | true | Deliver into a running turn |
+| `socket_delivery` | false | Write a message to the agent's Claude Code session socket when it has reported one; otherwise the inbox. Off, delivery is only the inbox |
 | `max_hops` | 6 | Maximum length of a reply chain |
 | `rate_limit_per_min` | 12 | Messages per agent per minute |
 | `roster_in_prompt` | true | Add the live agent list beside the prompt when it changes |
@@ -567,6 +568,7 @@ plugin/hooks/hooks.json           points at the hooks module
 plugin/hooks/register.tsx         tools, /peerlink, polling, delivery, summaries, guidance, chat rows
 plugin/hooks/register.test.tsx    tests (claude plugin test plugin)
 plugin/daemon/peerlinkd.py        daemon, CLI and web UI
+plugin/daemon/delivery.py         session socket delivery, with the MCP inbox as the fallback
 plugin/daemon/chatlink.py         what the chat platforms share: errors, which platform a channel id is on
 plugin/daemon/discordlink.py      the Discord bot: gateway, REST, buttons, /peerlink
 plugin/daemon/telegramlink.py     the Telegram bot: long polling, buttons, commands, reactions
