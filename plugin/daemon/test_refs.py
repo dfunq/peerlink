@@ -3,15 +3,36 @@ Run: python3 -m unittest discover -s plugin/daemon -k test_refs"""
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-refs-test-"))
+# Never an inherited home: these tests write state files and delete a space. When another test module has
+# already imported the daemon, its paths are what they are, and scratch_home() below refuses anything that
+# isn't a fresh temporary folder.
+if "peerlinkd" not in sys.modules:
+    os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-refs-test-")
 
 import peerlinkd as d  # noqa: E402
+
+
+def scratch_home():
+    """Stop before any write unless every state path the tests touch is in a temporary folder that isn't the
+    real ~/.peerlink."""
+    tmp = os.path.realpath(tempfile.gettempdir())
+    home = os.path.realpath(d.HOME)
+    real = os.path.realpath(os.path.expanduser("~/.peerlink"))
+    paths = [os.path.realpath(p) for p in (d.CONFIG_PATH, d.AGENTS_PATH)]
+    ok = home != real and home.startswith(tmp + os.sep) and all(os.path.dirname(p) == home for p in paths)
+    if not ok:
+        raise RuntimeError(f"refusing to run state tests against {home}: not a scratch home")
+
+
+def setUpModule():
+    scratch_home()
 
 def read(path):
     if not os.path.exists(path):
@@ -69,6 +90,7 @@ class LoadMigrationTest(unittest.TestCase):
     """State written by a daemon from before refs loads with empty refs, and nothing else about it changes."""
 
     def setUp(self):
+        scratch_home()
         self.kept = (copy.deepcopy(d.config), copy.deepcopy(d.agents), dict(d.agent_of), d.agent_seq[0])
         self.addCleanup(self.restore)
         self.saved = {p: read(p) for p in (d.CONFIG_PATH, d.AGENTS_PATH)}
@@ -166,6 +188,7 @@ class LoadMigrationTest(unittest.TestCase):
 
 class DeleteAndCleanTest(unittest.TestCase):
     def setUp(self):
+        scratch_home()
         d.load_config(save=False)
         self.kept = copy.deepcopy(d.config)
         self.addCleanup(lambda: (d.config.clear(), d.config.update(self.kept), d.save_config(), d.forget_spaces()))
@@ -181,6 +204,34 @@ class DeleteAndCleanTest(unittest.TestCase):
 
     def test_starting_spaces_clean_drops_refs(self):
         self.assertIn("space_refs", d.SPACE_KEYS)
+
+
+class InheritedHomeTest(unittest.TestCase):
+    """A PEERLINK_HOME inherited from the environment is never written: the state tests run in a fresh one."""
+
+    def test_inherited_home_is_untouched(self):
+        if os.environ.get("PEERLINK_REFS_CHILD"):
+            self.skipTest("inside the child run")
+        home = tempfile.mkdtemp(prefix="peerlink-refs-inherited-")
+        files = {
+            "config.json": json.dumps({"folder_spaces": {"/x/a": "team"}, "space_refs": {"team": [HERDR]}}),
+            "agents.json": json.dumps({"agents": [{"id": "a1", "name": "keep"}], "seq": 1}),
+            "config.json.bak": "{}",
+            "agents.json.bak": "{}",
+        }
+        for name, text in files.items():
+            with open(os.path.join(home, name), "w") as f:
+                f.write(text)
+        before = {n: os.stat(os.path.join(home, n)).st_mtime_ns for n in files}
+        env = {**os.environ, "PEERLINK_HOME": home, "PEERLINK_REFS_CHILD": "1"}
+        r = subprocess.run([sys.executable, "-m", "unittest", "test_refs"], cwd=HERE, env=env,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertEqual(sorted(os.listdir(home)), sorted(files))
+        for name, text in files.items():
+            with open(os.path.join(home, name)) as f:
+                self.assertEqual(f.read(), text, name)
+            self.assertEqual(os.stat(os.path.join(home, name)).st_mtime_ns, before[name], name)
 
 
 if __name__ == "__main__":
