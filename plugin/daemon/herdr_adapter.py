@@ -52,6 +52,35 @@ def spaces_of(result):
     return out
 
 
+def node_terminals(node):
+    """(pane id, pane name, terminal address) for each terminal pane under a layout node, in layout order."""
+    out = []
+    if not isinstance(node, dict):
+        return out
+    content = node.get("content") if isinstance(node.get("content"), dict) else {}
+    addr = content.get("terminal")
+    if isinstance(addr, str) and addr:
+        out.append((str(node.get("id") or ""), str(node.get("name") or "").strip(), addr))
+    for child in node.get("children") or []:
+        out.extend(node_terminals(child))
+    return out
+
+
+def tabs_of(doc):
+    """Every tab in a herdr-app document: {space, tab, name, panes}, panes [{pane, name, terminal}] in layout order
+    (left to right, top to bottom). name is '' for a tab nobody named (herdr calls it by its number)."""
+    out = []
+    for raw in (doc or {}).get("spaces") or []:
+        if not isinstance(raw, dict) or not raw.get("id"):
+            continue
+        for tab in raw.get("tabs") or []:
+            if not isinstance(tab, dict) or not tab.get("id"):
+                continue
+            panes = [{"pane": pid, "name": name, "terminal": addr} for pid, name, addr in node_terminals(tab.get("root"))]
+            out.append({"space": str(raw["id"]), "tab": str(tab["id"]), "name": str(tab.get("name") or "").strip(), "panes": panes})
+    return out
+
+
 def record_of(event):
     """The terminal record an event carries, {} when it doesn't."""
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
@@ -111,13 +140,15 @@ def terminals_of(result):
 class HerdrAdapter:
     """One hc stream, as callbacks. on_space(change, space) change is added, renamed or removed; space is
     {id, name, folder, machine}. renamed is the same id with a new name, folder or machine. on_agent(change, agent)
-    change is joined or left; agent is {id, name, space, labels} and id is the herdr terminal address.
+    change is joined or left; agent is {id, name, space, labels} and id is the herdr terminal address. on_doc(doc) gets
+    the whole herdr-app document after each read, its spaces, tabs and panes, once the space changes are told.
     """
 
-    def __init__(self, transport, on_space=None, on_agent=None):
+    def __init__(self, transport, on_space=None, on_agent=None, on_doc=None):
         self.transport = transport
         self.on_space = on_space or (lambda change, space: None)
         self.on_agent = on_agent or (lambda change, agent: None)
+        self.on_doc = on_doc or (lambda doc: None)
         self.spaces = {}
         self.agents = {}
 
@@ -164,6 +195,7 @@ class HerdrAdapter:
             if sid not in after:
                 self.on_space("removed", dict(space))
         self.spaces = after
+        self.on_doc(document_of(result))
 
     def _see(self, record):
         if not isinstance(record, dict) or not marked(record.get("labels")):

@@ -88,6 +88,301 @@ def note_herdr_agent(change, agent):
     pl.log("herdr", "agent", change, tid, (agent or {}).get("name") or "")
 
 
+# -- herdr_first: herdr spaces become peerlink spaces, a Claude in a herdr tab joins and is named by it -----------------
+#
+# The herdr-app document (doc.get, read again on every doc event) holds each space, its tabs and the terminals in each
+# tab's panes. From it, on every change and when a session registers:
+#   - each herdr space is a peerlink space, linked by its space_refs {source: herdr, machine, id}: made (or an unlinked
+#     one of the same name taken over), renamed when herdr's name changes, archived when the herdr space closes;
+#   - each live session whose terminal is in a tab is in that tab's space (space_of), found by its terminal key
+#     (HC_TERMINAL_ID) or else by its process, never by its folder;
+#   - its name is its terminal's own name (a pane name, or the name it was started with, hc run --name), else the
+#     tab's name for the tab's first unnamed Claude terminal, then tab-2, tab-3... fixed per terminal. A name the
+#     rules refuse, or another live agent's, isn't taken: the agent keeps its name and herdr shows why.
+
+HERDR = "herdr"
+TERM_TTL_S = 60  # how long what hc said about a terminal (its name, labels) is used before asking again
+PROBE_S = 60  # how often a session not found in any terminal is looked for again by its process
+_sync_lock = threading.Lock()  # one sync at a time: the adapter's thread and registrations both run it
+_terms = {}  # hc address -> (when, hc get answer)
+_told = set()  # (terminal, name, why) already shown in herdr
+
+
+def herdr_ref(hspace):
+    return {"source": HERDR, "machine": str(hspace.get("machine") or "") or pl.HOSTNAME, "id": str(hspace["id"])}
+
+
+def linked_space(ref):
+    """The peerlink space linked to this herdr space, '' when none is."""
+    for space, refs in (pl.config.get("space_refs") or {}).items():
+        if ref in refs:
+            return space
+    return ""
+
+
+def known_spaces():
+    """Every space a setting, a rule or a live agent names."""
+    c = pl.config
+    names = set(c.get("space_leads") or {}) | set(c.get("space_parents") or {}) | set((c.get("space_parents") or {}).values())
+    names |= set(c.get("space_refs") or {}) | set((c.get("folder_spaces") or {}).values()) | set((c.get("agent_spaces") or {}).values())
+    for k in ("space_members", "agent_members"):
+        for v in (c.get(k) or {}).values():
+            names |= set(v)
+    names |= {r.get("space") for r in pl.rules.values()} - {"*"}
+    names |= {pl.space_of(r)[0] for r in pl.sessions.values() if pl.is_live(r)}
+    return {n for n in names if n} | {pl.DEFAULT_SPACE}
+
+
+def herdr_linked(space):
+    return any(r.get("source") == HERDR for r in pl.space_refs(space))
+
+
+def space_name(hspace):
+    """The peerlink name for a herdr space: its name, else (nobody named it) its folder's last part."""
+    return (pl.clean_space(hspace.get("name")) or pl.clean_space(os.path.basename(str(hspace.get("folder") or "").rstrip("/")))
+            or "herdr")
+
+
+def free_name(want, mine="", take_unlinked=False):
+    """want, else want-2, want-3...: the first that is mine already, or no space's (or, with take_unlinked, a space
+    no herdr space is linked to, which is then taken over)."""
+    known = known_spaces()
+    for n in range(1, 1000):
+        cand = want if n == 1 else f"{want[:36]}-{n}"
+        if cand == mine or cand not in known or (take_unlinked and cand != pl.DEFAULT_SPACE and not herdr_linked(cand)):
+            return cand
+    return ""
+
+
+def sync_spaces(doc):
+    """Make, rename and archive peerlink spaces to match the herdr spaces in doc. Called with the lock held."""
+    now, seen, changed = time.time(), set(), False
+    made = pl.config.setdefault("herdr_made", {})
+    archived = pl.config.setdefault("archived_spaces", {})
+    for raw in (doc or {}).get("spaces") or []:
+        if not isinstance(raw, dict) or not raw.get("id"):
+            continue
+        ref = herdr_ref(raw)
+        seen.add((ref["machine"], ref["id"]))
+        have = linked_space(ref)
+        want = space_name(raw)
+        if not have:
+            name = free_name(want, take_unlinked=True)
+            if not name:
+                continue
+            if name not in known_spaces():
+                made[name] = now  # made by herdr: no lead until you pick one
+            pl.set_space_refs(name, pl.space_refs(name) + [ref])
+            archived.pop(name, None)
+            pl.log("herdr", "space", name, "follows herdr space", ref["id"])
+            changed = True
+        elif have != want:
+            name = free_name(want, mine=have)
+            if name and name != have:
+                pl.rename_space(have, name)
+                changed = True
+    for space, refs in list((pl.config.get("space_refs") or {}).items()):
+        gone = [r for r in refs if r.get("source") == HERDR and r.get("machine") == pl.HOSTNAME and (r["machine"], r["id"]) not in seen]
+        if gone:
+            pl.set_space_refs(space, [r for r in refs if r not in gone])
+            archived[space] = now  # its messages, tasks and rules stay
+            pl.log("herdr", "space", space, "archived: its herdr space closed")
+            changed = True
+    if changed:
+        pl.save_config()
+        for rec in pl.sessions.values():
+            rec.pop("_space", None)
+
+
+def terminal_info(addr):
+    """What hc says about a terminal, asked at most every TERM_TTL_S. Called without the lock."""
+    when, info = _terms.get(addr, (0, None))
+    if info is None or time.time() - when > TERM_TTL_S:
+        info = hc_terminal(addr)
+        _terms[addr] = (time.time(), info)
+    return info
+
+
+def find_terminal(rec, where):
+    """The herdr terminal a session runs in, among those in herdr tabs (`where`: address -> its tab): by its terminal
+    key, else by its process under a terminal's. '' when it's in none. Called without the lock."""
+    addr = hc_address(rec.get("terminal") or "")
+    if addr in where:
+        return addr
+    pid = int(rec.get("pid") or 0)
+    if not pid or time.time() - rec.get("_herdr_probe", 0) < PROBE_S:
+        return ""
+    rec["_herdr_probe"] = time.time()
+    for cand in where:
+        top = int(terminal_info(cand).get("pid") or 0)
+        if top and pl.descends_from(pid, top):
+            return cand
+    return ""
+
+
+def own_name(pane, info):
+    """A terminal's own name: its pane's, else the one it was started with. A name peerlink gave a terminal it
+    started (name-s12) is a handle, not a name, so a hire's comes from its tab."""
+    if pane.get("name"):
+        return pane["name"]
+    labels = info.get("labels") or {}
+    if labels.get("peerlink.spawn") or labels.get("peerlink.agent") or labels.get("peerlink"):
+        return ""
+    return str(info.get("name") or "").strip()
+
+
+def herdr_notify(title, body):
+    """Show a notice in the herdr app: written to ~/.peerlink/herdr-notice.json, which a herdr mod shows with notify().
+    Best effort."""
+    path = os.path.join(pl.HOME, "herdr-notice.json")
+    try:
+        with open(path) as f:
+            seq = int((json.load(f) or {}).get("seq") or 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        seq = 0
+    note = {"seq": seq + 1, "ts": time.time(), "title": title, "body": body, "level": "warning"}
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(note, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    pl.log("herdr", "notice:", title, "-", body)
+
+
+def why_not(rec, name):
+    """Why this agent can't go by `name`, '' when it can. Called with the lock held."""
+    why = pl.name_refused(name)
+    if why:
+        return why
+    low = name.lower()
+    if pl.named_agent(low) and rec.get("declared") != low:
+        return f"'{name}' is a named agent's name"
+    for r in pl.sessions.values():
+        if r["id"] != rec["id"] and pl.is_live(r) and pl.display_name(r).lower() == low:
+            return f"'{name}' is already {pl.display_name(r)}'s name, a live agent's"
+    return ""
+
+
+def apply_name(rec, addr, want):
+    """Name rec as herdr says, or keep its name and say why not. want '' gives it back its own name. Called with the
+    lock held."""
+    have = rec.get("herdr_name") or ""
+    if want == have:
+        return
+    if rec.get("declared"):
+        if want and (addr, want, "declared") not in _told:
+            _told.add((addr, want, "declared"))
+            pl.log("herdr", "agent", rec["declared"], "is a named agent and keeps its name, not", want)
+        return
+    why = why_not(rec, want) if want else ""
+    if why:
+        if (addr, want, why) not in _told:
+            _told.add((addr, want, why))
+            herdr_notify(f"peerlink kept the name {pl.display_name(rec)}", f"Not {want}: {why}.")
+        return
+    if want:
+        rec["herdr_name"] = want
+    else:
+        rec.pop("herdr_name", None)
+    pl.log("herdr", "agent", rec["id"], "named", pl.display_name(rec), "from herdr")
+    pl.agent_seen(rec)
+
+
+def place(doc):
+    """Put every live session that runs in a herdr tab in that tab's space and give it the tab's name (see above)."""
+    tabs = herdr_adapter.tabs_of(doc)
+    spaces = {str(raw.get("id")): raw for raw in (doc or {}).get("spaces") or [] if isinstance(raw, dict)}
+    where = {}  # address -> (tab, pane)
+    for tab in tabs:
+        for pane in tab["panes"]:
+            where.setdefault(pane["terminal"], (tab, pane))
+    with pl.lock:
+        live = [r for r in pl.sessions.values() if pl.is_live(r)]
+    found = {}
+    for rec in live:
+        addr = find_terminal(rec, where)
+        if addr:
+            found[rec["id"]] = (addr, terminal_info(addr))
+    with pl.lock:
+        slots = pl.config.setdefault("herdr_slots", {})
+        before = json.dumps(slots, sort_keys=True)
+        for gone in [a for a in slots if a not in where]:
+            slots.pop(gone)
+        by_tab = {}
+        for rec in live:
+            if rec["id"] not in pl.sessions:
+                continue
+            addr, info = found.get(rec["id"], ("", {}))
+            if not addr:
+                if rec.pop("herdr", None) is not None:
+                    rec.pop("_space", None)
+                    apply_name(rec, "", "")
+                continue
+            tab, pane = where[addr]
+            space = linked_space(herdr_ref(spaces.get(tab["space"]) or {"id": tab["space"]}))
+            spot = {"terminal": addr, "tab": tab["tab"], "space": space}
+            if rec.get("herdr") != spot:
+                rec["herdr"] = spot
+                rec.pop("_space", None)
+            own = own_name(pane, info)
+            if own:
+                apply_name(rec, addr, own)
+            else:
+                by_tab.setdefault(tab["tab"], []).append((rec, addr, tab, info))
+        for tab_id, members in by_tab.items():
+            # The first unnamed Claude terminal in a tab goes by the tab's name, the next by name-2 and so on. A number
+            # stays with its terminal: closing one renumbers none of the others.
+            mine = {a: s["n"] for a, s in slots.items() if s.get("tab") == tab_id}
+            order = [p["terminal"] for p in members[0][2]["panes"]]
+            for rec, addr, tab, info in sorted(members, key=lambda m: order.index(m[1])):
+                if addr not in mine:
+                    n = next(i for i in range(1, 1000) if i not in mine.values())
+                    mine[addr] = n
+                    slots[addr] = {"tab": tab_id, "n": n}
+                n = mine[addr]
+                label = str((info.get("labels") or {}).get("peerlink.agent") or "")
+                want = (tab["name"] if n == 1 else f"{tab['name']}-{n}") if tab["name"] else label
+                apply_name(rec, addr, want)
+        if json.dumps(slots, sort_keys=True) != before:
+            pl.save_config()
+        pl.note_lone_leads()
+
+
+def sync_doc(doc):
+    """The herdr-app document changed (or a session registered): bring spaces, placements and names in line."""
+    if not pl.config.get("herdr_first") or doc is None:
+        return
+    with _sync_lock:
+        pl.herdr_doc[0] = doc
+        with pl.lock:
+            sync_spaces(doc)
+        place(doc)
+
+
+def doc_changed(doc):
+    """The adapter read the document: sync, without letting a failure end the adapter's stream."""
+    try:
+        sync_doc(doc)
+    except Exception as err:
+        pl.log("herdr", "sync failed:", repr(err))
+
+
+def sync_soon():
+    """A session registered: place it from the last document, in the background (it may ask hc and ps)."""
+    if not pl.config.get("herdr_first") or pl.herdr_doc[0] is None:
+        return
+
+    def run():
+        try:
+            sync_doc(pl.herdr_doc[0])
+        except Exception as err:  # a sync must never take the daemon down
+            pl.log("herdr", "sync failed:", repr(err))
+
+    threading.Thread(target=run, name="herdr-sync", daemon=True).start()
+
+
 def start_herdr():
     """Follow hc's event stream for spaces and agent presence, when herdr_first is on. Once."""
     if pl.herdr_started[0] or not pl.config.get("herdr_first"):
@@ -100,7 +395,7 @@ def start_herdr():
         return
     pl.herdr_started[0] = True
     adapter = herdr_adapter.HerdrAdapter(
-        herdr_adapter.HcConnect([hc, "connect"]), on_space=note_herdr_space, on_agent=note_herdr_agent)
+        herdr_adapter.HcConnect([hc, "connect"]), on_space=note_herdr_space, on_agent=note_herdr_agent, on_doc=doc_changed)
 
     def run():
         try:
@@ -125,7 +420,9 @@ def lead_terminal(terminal_key):
 
 def name_herdr_tab(tab, name):
     """Name a hire's tab in the herdr app, once the app has taken the terminal in. Best effort: without the app
-    running the tab just keeps its number."""
+    running the tab just keeps its number. Not with herdr_first on: then the tab names the agent, not the other way."""
+    if pl.config.get("herdr_first"):
+        return
     app = shutil.which("herdr-app") or next((p for p in (os.path.expanduser("~/.local/bin/herdr-app"), "/opt/homebrew/bin/herdr-app",
                                                           "/usr/local/bin/herdr-app") if os.access(p, os.X_OK)), "")
     if not app:

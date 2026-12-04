@@ -314,6 +314,7 @@ def route(self, method):
             if previous and previous["ts"] < time.time() - pl.DIR_MEMORY_S:
                 previous = None
         pl.log("agent", sid, rec.get("name"))
+        pl.sync_soon()  # herdr_first: its herdr tab's space and name
         pl.save_running()
         with pl.lock:  # client_config walks the sessions, which every other agent registering now is changing
             out = {"id": sid, "name": pl.display_name(rec), "config": pl.client_config(sid), "previous": previous, "declared": declared, "guest": refused}

@@ -81,9 +81,12 @@ All three are text. A space or agent has a list of up to 16 refs, without duplic
 or starting spaces clean, drops its refs.
 
 **Migration.** Loading state written before refs existed gives every agent `refs: []` and the config an empty
-`space_refs`. Malformed refs are dropped on load. Nothing writes refs yet: the herdr adapter (`herdr_adapter.py`, behind `herdr_first`)
-will be the first writer, through `set_space_refs` and `set_agent_refs` in `peerlinkd.py`. Refs aren't shown or set
-through the HTTP API in protocol version 1.
+`space_refs`. Malformed refs are dropped on load. With `herdr_first` on, the herdr sync (`herdr_wiring.py`) writes
+`{source: "herdr", machine, id}` on the space each herdr space made or took over (`machine` is the daemon's host name for
+this machine's herdr). Beside them in `config.json`: `herdr_made` (spaces a herdr space made, which get no lead until
+you pick one), `archived_spaces` (spaces whose herdr space closed) and `herdr_slots` (terminal address to its tab and
+number, for the second and later unnamed Claude terminals in one tab). Refs aren't shown or set through the HTTP API in
+protocol version 1.
 
 ## Runtime
 
