@@ -582,6 +582,7 @@ plugin/daemon/chatbridge.py      the daemon's side of the chat bridges: bots, ch
 plugin/daemon/spawns.py          starting agents: spawn requests, worktrees, folder trust, the launchers
 plugin/daemon/approvals.py       your answer to a spawn or a rule, Approve/Deny buttons, worker cap, night guard
 plugin/daemon/herdr_wiring.py    the daemon's side of herdr: hc terminals, the adapter's spaces and agents
+plugin/daemon/auth.py            who a caller is: web sessions, the Host check, the key, session secrets, owner checks
 plugin/daemon/daemon_patch.py    for tests: patch a daemon name in every module that binds it
 plugin/daemon/delivery.py         session socket delivery, with the MCP inbox as the fallback
 plugin/daemon/cursor_agents.py    Cursor agents: the launch argv and the nudge that wakes one

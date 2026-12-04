@@ -90,7 +90,7 @@ _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
-              "spawns.py", "approvals.py", "herdr_wiring.py")
+              "spawns.py", "approvals.py", "herdr_wiring.py", "auth.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -505,9 +505,10 @@ SCRATCH_HOME = os.path.realpath(HOME) != os.path.realpath(os.path.expanduser("~/
 TEST_MODE = os.environ.get("PEERLINK_TEST") == "1" and SCRATCH_HOME
 
 
-def cookie_id(cookie):
-    """What's kept of a browser's session cookie: its hash, so the file of sessions signs nobody in."""
-    return hashlib.sha256(cookie.encode()).hexdigest()
+import auth  # noqa: E402  (Handler takes its checks from it)
+from auth import (cookie_id, mail_readable, owner_api, owner_refused, owner_risky, owner_via,  # noqa: E402,F401
+    secret_for, secret_hash, secret_held, secret_ok, secret_proved, secret_shown, unsecured,  # noqa: E402,F401
+    web_hosts)  # noqa: E402,F401
 
 
 def save_web_sessions():
@@ -569,13 +570,6 @@ def local_name():
     """The name this machine's web UI answers to besides 127.0.0.1 and localhost, like peerlink.local."""
     name = str(config.get("local_name") or "").strip().lower().rstrip(".")
     return name if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.(local|localhost)", name) else ""
-
-
-def web_hosts():
-    hosts = {"127.0.0.1", "localhost", "[::1]"}
-    if local_name():
-        hosts |= {local_name(), local_name().rsplit(".", 1)[0] + ".localhost"}
-    return {f"{h}:{PORT}" for h in hosts}
 
 
 NAME_LOOKUP_S = 1.0
@@ -3742,42 +3736,6 @@ AGENT_KEPT_S = 60 * 86400
 session_secrets = {}
 
 
-def secret_hash(secret):
-    return hashlib.sha256(str(secret).encode("utf-8", "replace")).hexdigest() if secret else ""
-
-
-def secret_held(sid):
-    """Whether a session's secret still counts: while its process runs, or, with no pid, while a session with that
-    secret is registered. One that ended lets go, so a resume without it works. Called with the lock held."""
-    s = session_secrets.get(sid)
-    if not s or not s.get("hash") or s.get("new"):
-        return False
-    if s.get("pid"):
-        return pid_alive(s["pid"])
-    return any((session_secrets.get(r) or {}).get("hash") == s["hash"] for r in sessions)
-
-
-def unsecured(sid):
-    """Whether a session was seen running without a secret and that process may still run (no pid: can't be told). A pid
-    it registers with later doesn't count: anyone can say one, and would keep it without a secret. Called with the
-    lock held."""
-    s = session_secrets.get(sid)
-    return bool(s) and not s.get("hash") and pid_alive(s.get("pid"))
-
-
-def secret_ok(sid, secret):
-    """Whether a caller may act as session `sid` or continue it. One with no secret (an older plugin's) asks for none."""
-    return not secret_held(sid) or hmac.compare_digest(session_secrets[sid]["hash"], secret_hash(secret))
-
-
-def secret_proved(sid, secret):
-    """Whether `secret` is session `sid`'s own, for acting as it on its routes. Stricter than secret_ok: a session
-    running with no secret (an older plugin's, or an MCP client's before it asked for one), or one whose secret was let
-    go, proves nothing, so no key holder can move, rename or read the settings of it. Called with the lock held."""
-    s = session_secrets.get(sid) or {}
-    return bool(s.get("hash") and secret) and hmac.compare_digest(s["hash"], secret_hash(secret))
-
-
 NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
 
 
@@ -3899,17 +3857,6 @@ def safe_name(name):
     return f"{plain}-agent" if plain else "agent"
 
 
-def mail_readable(sid, secret):
-    """Whether a key caller may read session `sid`'s mail. Only a session this daemon knows has mail of its own: the
-    user, a space, a chat channel or a named agent's queue ("user", "space:*", "discord:*", "agent:*") is none, and
-    is read only in the browser. A session's mail is read only with its secret, also before it was shown back and
-    after its process ended, since reading takes nothing away from anyone. One running with no secret (an older
-    plugin's) is read by no key caller: the key is every agent's. Called with the lock held."""
-    if reserved_id(sid) or (sid not in sessions and sid not in session_secrets):
-        return False  # one kept from before ids were checked is no session either
-    return secret_proved(sid, secret)
-
-
 # One answer for every refused read, so a caller can't tell an id that exists from one that doesn't.
 NOT_YOUR_MAIL = {"error": "no session here with that id and secret: a session reads only its own mail, with its own "
                           "secret; the whole log is read in the web UI, in your browser"}
@@ -3962,39 +3909,6 @@ def session_tasks(sid):
 def session_mail(sid, limit):
     """The messages a session sent or was sent, newest last. Called with the lock held."""
     return [m for m in messages if sid in (m.get("from"), m.get("to"))][-limit:]
-
-
-def secret_shown(sid, secret):
-    """A session showed the secret it was given: from now on it counts. Called with the lock held."""
-    s = session_secrets.get(sid)
-    if s and s.get("new") and hmac.compare_digest(s["hash"], secret_hash(secret)):
-        s.pop("new")
-        save_agents()
-
-
-def secret_for(sid, b, old):
-    """The secret a session registering now uses: the one it already has, or that of the session it continues, else a
-    new one. '' for one that gets none. Called once secret_ok, with the lock held."""
-    given, s = str(b.get("secret") or ""), session_secrets.get(sid) or {}
-    matches = lambda kept: bool(given and kept and hmac.compare_digest(kept.get("hash") or "", secret_hash(given)))
-    if unsecured(sid):
-        return ""
-    pid = known_pid(b) or s.get("pid")
-    if not matches(s) and s.get("new") and pid_alive(s.get("pid")):  # another process neither gets it nor replaces it
-        return s["new"] if "secret" in b and str(b.get("pid")) == str(s.get("pid")) else ""
-    if matches(s) or matches(session_secrets.get(old or "")):
-        session_secrets[sid] = {"hash": secret_hash(given), "pid": pid}
-        return given
-    # With no pid nothing says when it ends, so an id from before gets no mark and no secret that way: either would keep
-    # the real session, resumed later, from getting its own.
-    if not known_pid(b) and sid in agent_of:
-        return ""
-    if "secret" not in b:
-        session_secrets[sid] = {"pid": known_pid(b)}
-        return ""
-    new = secrets.token_hex(32)  # never made from anything: one given out earlier under this id is no use later
-    session_secrets[sid] = {"hash": secret_hash(new), "pid": known_pid(b), "new": new}
-    return new
 
 
 def known_pid(b):
@@ -6611,70 +6525,16 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         return out if isinstance(out, dict) else {}
 
-    def is_local(self):
-        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
-
-    def host_ok(self):
-        # A page on another site that rebinds its DNS to 127.0.0.1 still sends its own Host.
-        return self.headers.get("Host", "").lower() in web_hosts()
-
-    def web_session(self):
-        for part in self.headers.get("Cookie", "").split(";"):
-            name, _, value = part.strip().partition("=")
-            if name == COOKIE:
-                sid = cookie_id(value)
-                with lock:
-                    exp = web_sessions.get(sid)
-                    if exp and exp > time.time():
-                        return sid
-        return None
-
-    def key_ok(self):
-        given = self.headers.get("X-Peerlink-Key", "")
-        return bool(given) and hmac.compare_digest(given, key[0])
-
-    def own_share(self, q):
-        """The session whose own share a caller reads: ?session=<id> (or by=<id>), shown with that session's secret
-        (X-Peerlink-Secret, or secret= in the query), or by you. None when it may read none."""
-        sid = (q.get("session") or q.get("by") or [""])[0]
-        given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
-        with lock:
-            if self.is_you() and not reserved_id(sid) and (sid in sessions or sid in session_secrets):
-                return sid
-            return sid if mail_readable(sid, given) else None
-
-    def is_you(self):
-        """Your browser, or a device you paired, without the key beside it."""
-        return self.is_local() and not self.key_ok() and bool(self.web_session() or getattr(self, "owner", None))
-
-    def remote_ok(self):
-        token = config.get("token", "")
-        return bool(token) and hmac.compare_digest(self.headers.get("X-Peerlink-Token", ""), token)
-
-    def same_origin(self):
-        """A browser's write says where it comes from; one that doesn't isn't taken as yours."""
-        origin = self.headers.get("Origin")
-        return bool(origin) and origin == f"http://{self.headers.get('Host', '')}"
-
-    def acts_as(self, sid):
-        """Whether this caller may act as session `sid`: you (your browser, or a device you paired), or a key caller
-        showing that session's secret (X-Peerlink-Secret, or secret in the body). The daemon key alone is any agent's."""
-        if self.is_you():
-            return True
-        given = self.headers.get("X-Peerlink-Secret") or self.body().get("secret") or ""
-        with lock:
-            return secret_proved(sid, str(given))
-
-    def not_actor(self, b):
-        """Why this caller may not act as the session a route names in its body (`by`), or None if it may. It takes
-        that session's secret, as sending as it does: the key alone would let any agent update another's tasks, post
-        notes in its name, or ask for starts, schedules and rules that run or count as that agent."""
-        sid = str(b.get("by") or "")
-        with lock:
-            known = sid in sessions
-        if not known:
-            return 403, {"error": "unknown agent; register again"}
-        return None if self.acts_as(sid) else (403, NOT_THAT_SESSION)
+    is_local = auth.is_local
+    host_ok = auth.host_ok
+    web_session = auth.web_session
+    key_ok = auth.key_ok
+    own_share = auth.own_share
+    is_you = auth.is_you
+    remote_ok = auth.remote_ok
+    same_origin = auth.same_origin
+    acts_as = auth.acts_as
+    not_actor = auth.not_actor
 
     def route(self, method):
         self._body = None  # a kept-alive connection reuses this handler: never the last request's body
@@ -7917,10 +7777,6 @@ owner_touch = owner_pairing.TouchID(log=log)
 owner_chat_asks = {}  # key -> {"done", "channel_id", "message_id"}
 
 
-def owner_via(owner):
-    return f"via {owner['device']} (pairing {owner['id']})"
-
-
 def owner_chat_channel():
     """Your first chat channel with its bot running (never an outside agent's), or ''."""
     for r in discord.get("routes", []):
@@ -7986,64 +7842,6 @@ owner_pairs = owner_pairing.Pairings(ask=owner_ask, log=log)
 # What a paired device never does, even with a fresh yes: these stay in your browser.
 OWNER_NEVER = (["web"], ["key"], ["herdr", "install-mods"], ["clean"], ["stream"])
 OWNER_NEVER_WRITE = ("discord", "telegram", "slack", "teams", "agentchannel")
-
-
-def owner_risky(rest, method, body):
-    """What a paired device asks that loosens a guard, said for the prompt; '' when nothing does."""
-    if rest == ["config"] and method in ("PUT", "POST"):
-        changed = [k for k in body if k in BROWSER_ONLY_SETTINGS and body[k] != config.get(k)]
-        if changed:
-            return "change " + ", ".join(changed)
-    if rest in (["inbox"], ["decide"]) and method == "POST" and str(body.get("id") or "") in rules:
-        if body.get("action") == "approve" or (rest == ["decide"] and body.get("approve")):
-            return f"approve rule {body.get('id')}"
-    if len(rest) == 2 and rest[0] == "rules" and method == "POST":
-        return f"change or remove rule {rest[1]}"
-    return ""
-
-
-def owner_refused(rest, method, body, owner):
-    """(code, body) when a paired device may not make this call now, else None."""
-    rest = rest or []
-    if any(rest[:len(r)] == r for r in OWNER_NEVER) or (method != "GET" and rest[:1] and rest[0] in OWNER_NEVER_WRITE):
-        return 403, {"error": "a paired device can't do this: it's done in the web UI, in your browser"}
-    what = owner_risky(rest, method, body)
-    if what and not owner_pairs.fresh(owner, what):
-        owner_pairs.want(owner, what)
-        return 428, {"error": f"{what} needs a fresh confirmation: POST /api/owner/step-up first", "step_up": what}
-    return None
-
-
-def owner_api(rest, method, h):
-    """/api/owner/*: start and poll a pairing (anyone local; only the starter gets the token), the token's own
-    checks, step-up, and paired devices (your browser, or a device about itself)."""
-    body = h.body() if method != "GET" else {}
-    web = h.web_session() and not h.key_ok()
-    if web and method != "GET" and not h.same_origin():
-        return 403, {"error": "cross-origin request refused"}
-    me = owner_pairs.check(h.headers)
-    if rest == ["pair"] and method == "POST":
-        return owner_pairs.start(body.get("device"))
-    if len(rest) == 2 and rest[0] == "pair" and method == "GET":
-        return owner_pairs.poll(rest[1], h.headers.get("X-Pair-Poll", ""))
-    if rest == ["devices"] and method == "GET":
-        if not (web or me):
-            return 403, {"error": "paired devices are listed in the web UI"}
-        return 200, {"devices": owner_pairs.devices(), "you": me and me["id"]}
-    if len(rest) == 2 and rest[0] == "devices" and method == "DELETE":
-        # Your browser drops any; a device drops itself. An agent can't unpair you.
-        if not (web or (me and me["id"] == rest[1])):
-            return 403, {"error": "a paired device is removed in the web UI, or by itself"}
-        return owner_pairs.revoke(rest[1], "the web UI" if web else owner_via(me))
-    if not me:
-        return 401, {"error": "pair first: POST /api/owner/pair"}
-    if rest == ["me"] and method == "GET":
-        return 200, {"pair": me["id"], "device": me["device"]}
-    if rest == ["step-up"] and method == "POST":
-        return owner_pairs.step_up(me)  # the action it was refused, as the daemon named it; a "what" sent is ignored
-    if len(rest) == 2 and rest[0] == "step-up" and method == "GET":
-        return owner_pairs.step_status(me, rest[1])
-    return 404, {"error": "not found"}
 
 
 def open_url(url):
