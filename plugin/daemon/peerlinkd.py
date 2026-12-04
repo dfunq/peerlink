@@ -6667,6 +6667,17 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             return secret_proved(sid, str(given))
 
+    def not_actor(self, b):
+        """Why this caller may not act as the session a route names in its body (`by`), or None if it may. It takes
+        that session's secret, as sending as it does: the key alone would let any agent update another's tasks, post
+        notes in its name, or ask for starts, schedules and rules that run or count as that agent."""
+        sid = str(b.get("by") or "")
+        with lock:
+            known = sid in sessions
+        if not known:
+            return 403, {"error": "unknown agent; register again"}
+        return None if self.acts_as(sid) else (403, NOT_THAT_SESSION)
+
     def route(self, method):
         self._body = None  # a kept-alive connection reuses this handler: never the last request's body
         url = urlparse(self.path)
@@ -7163,6 +7174,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, open_threads(rec))
 
         if rest == ["spawns"] and method == "POST":
+            refused = self.not_actor(self.body())
+            if refused:
+                return self.reply(*refused)
             code, out = request_spawn(self.body())
             return self.reply(code, out)
         if rest == ["schedules"] and method == "GET":
@@ -7180,6 +7194,9 @@ class Handler(BaseHTTPRequestHandler):
             if browser and not self.key_ok():
                 code, out = create_schedule(b)
             else:
+                refused = self.not_actor(b)
+                if refused:
+                    return self.reply(*refused)
                 with lock:
                     by = sessions.get(str(b.get("by") or ""))
                 if by is None:
@@ -7201,6 +7218,9 @@ class Handler(BaseHTTPRequestHandler):
                 code, out = cancel_schedule(rest[1])
             else:
                 asker = str(self.body().get("by") or "")
+                refused = self.not_actor(self.body())
+                if refused:
+                    return self.reply(*refused)
                 with lock:
                     by = sessions.get(asker)
                 if by is None:
@@ -7366,6 +7386,9 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             if browser and not self.key_ok():
                 return self.reply(*add_rule(b))
+            refused = self.not_actor(b)
+            if refused:
+                return self.reply(*refused)
             with lock:
                 by = sessions.get(str(b.get("by") or ""))
             if by is None:
@@ -7378,6 +7401,9 @@ class Handler(BaseHTTPRequestHandler):
                 by = sessions.get(str(b.get("by") or ""))
             if by is None:
                 return self.reply(403, {"error": "unknown agent; register again"})
+            refused = self.not_actor(b)
+            if refused:
+                return self.reply(*refused)
             return self.reply(*(confirm_lead_change(by, b) if rest[2:] else propose_lead_change(by, b)))
         # Only you change or drop a rule (or the rules lead, above, on your Yes in its terminal): an agent proposes one.
         if len(rest) == 2 and rest[0] == "rules" and method == "POST":
@@ -7395,6 +7421,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, NOT_YOUR_SHARE)
             return self.reply(*task_view(rest[1], by))
         if len(rest) == 3 and rest[0] == "tasks" and rest[2] == "note" and method == "POST":
+            # A note reaches every owner under the task, in the name it gives: only that session (its secret) or you.
+            refused = self.not_actor(self.body())
+            if refused:
+                return self.reply(*refused)
             return self.reply(*task_note(rest[1], self.body()))
         if rest == ["tasks"] and method == "GET":
             # Every task, yours among them, in your browser; a key caller the ones its own session asked for or owns.
@@ -7407,7 +7437,11 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 return self.reply(200, {"tasks": session_tasks(sid)[:500]})
         if len(rest) == 2 and rest[0] == "tasks" and method == "POST":
-            code, out = update_task(rest[1], self.body(), web=bool(browser) and not self.key_ok())
+            web = bool(browser) and not self.key_ok()
+            refused = None if web else self.not_actor(self.body())
+            if refused:
+                return self.reply(*refused)
+            code, out = update_task(rest[1], self.body(), web=web)
             return self.reply(code, out)
 
         if rest == ["conversation"] and method == "GET":

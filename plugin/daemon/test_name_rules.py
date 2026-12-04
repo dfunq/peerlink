@@ -135,13 +135,13 @@ class NameRules(unittest.TestCase):
                 self.assertEqual(code, 400, out)
 
     def test_a_spawn_never_asks_for_a_posing_or_routed_name(self):
-        sid, _, _ = self.session("shop")
+        sid, secret, _ = self.session("shop")
         for name in self.POSING + self.ROUTED:
             with self.subTest(name=name):
-                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "dir": self.folder, "purpose": "p",
+                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "secret": secret, "dir": self.folder, "purpose": "p",
                                                                  "first_prompt": "go", "name": name})
                 self.assertEqual(code, 400, out)
-        code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "dir": self.folder, "purpose": "p",
+        code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "secret": secret, "dir": self.folder, "purpose": "p",
                                                          "first_prompt": "go", "name": "helper"})
         self.assertEqual(code, 200, out)
 
@@ -183,7 +183,7 @@ class NameRules(unittest.TestCase):
                 self.assertIn("control", out["error"])
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
                 self.assertEqual(code, 400, out)
-                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "dir": self.folder, "purpose": "p",
+                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "secret": secret, "dir": self.folder, "purpose": "p",
                                                                  "first_prompt": "go", "name": name})
                 self.assertEqual(code, 400, out)
         # Registered with one: made plainly an agent's, with no control character left.
@@ -209,7 +209,7 @@ class NameRules(unittest.TestCase):
                 self.assertIn("invisible", out["error"])
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
                 self.assertEqual(code, 400, out)
-                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "dir": self.folder, "purpose": "p",
+                code, out = self.rig.call("POST", "/api/spawns", {"by": sid, "secret": secret, "dir": self.folder, "purpose": "p",
                                                                  "first_prompt": "go", "name": name})
                 self.assertEqual(code, 400, out)
         # Control: the same name without them is taken.

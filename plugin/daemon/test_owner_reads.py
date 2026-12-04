@@ -111,8 +111,9 @@ class OwnerReads(unittest.TestCase):
         code, out = self.rig.call("POST", "/api/sessions", {"id": "v-1", "name": "older", "cwd": self.rig.folder("older"), "plugin": "rig"})
         self.assertEqual(code, 200, out)
         self.assertNotIn("secret", out)
+        # It can't ask for a rule by key either: with no secret to show, it proves nothing.
         code, out = self.rig.call("POST", "/api/rules", {"by": "v-1", "text": "v-1 rule: tests first"})
-        self.assertEqual(code, 200, out)
+        self.assertEqual(code, 403, out)
         for path in ("/api/decide", "/api/rules"):
             code, out = self.get(path, "v-1")
             self.assertEqual(code, 403, out)
