@@ -12,29 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-schedule-runs-test-")
 
 import peerlinkd as d  # noqa: E402
-import schedules  # noqa: E402
-
-
-class patched:
-    """Patch a daemon name where schedule code reads it: what schedules.py defines is imported back into peerlinkd,
-    so it is patched in both."""
-
-    def __init__(self, name, new):
-        self.ps = [unittest.mock.patch.object(m, name, new) for m in (d, schedules) if hasattr(m, name)]
-
-    def start(self):
-        for p in self.ps:
-            p.start()
-
-    def stop(self):
-        for p in reversed(self.ps):
-            p.stop()
-
-    def __enter__(self):
-        self.start()
-
-    def __exit__(self, *exc):
-        self.stop()
+from daemon_patch import patched  # noqa: E402
 
 
 class ScheduleRuns(unittest.TestCase):
