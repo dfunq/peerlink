@@ -221,6 +221,16 @@ class DeliveryTest(unittest.TestCase):
             self.assertTrue(delivery.own_socket(path))
 
 
+class RotateTest(unittest.TestCase):
+    def test_rotating_the_key_drops_every_held_mark(self):
+        """After a rotation each session still holds its old mark: the socket waits until it echoes the new one."""
+        with mock.patch.object(d, "write_key", return_value="k2"), mock.patch.object(d, "save_web_sessions"), \
+                mock.patch.object(d, "key", ["k1"]), mock.patch.dict(d.mark_held, {"s1": True, "s2": True}, clear=True):
+            d.rotate_key()
+            self.assertEqual(d.mark_held, {})
+            self.assertEqual(d.key[0], "k2")
+
+
 class WrapperTest(unittest.TestCase):
     """The text can't end the wrapper or open another: what follows a tag in it is still the sender's."""
 
