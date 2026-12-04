@@ -71,6 +71,26 @@ class ScenarioTest(unittest.TestCase):
             self.assertEqual((code, out.get("inbox", [])), (200, []))
         self.assertEqual([m["text"] for m in core.poll()], ["Your first prompt."])
 
+    def test_a_test_daemon_never_starts_a_real_agent(self):
+        """A rig's spawn once started a real Claude Code in the person's herdr and tmux, which outlived the test."""
+        rig = self.rig(env={"PEERLINK_TEST_LAUNCH": ""})
+        lead = rig.agent("lead", space="qa")
+        rig.call("POST", "/api/config", {"auto_approve_folders": [lead.cwd], "night_guard": "", "max_live_spawns": 0}, user=True)
+        shared = rig.folder("web", space="qa")
+        code, out = lead.call("POST", "/api/spawns", {"dir": shared, "purpose": "smoke", "first_prompt": "Hi.", "name": "web", "worker": True})
+        self.assertNotEqual(out.get("status"), "started", out)
+        self.assertIn("starts no real agents", json.dumps(out))
+
+    def test_the_rig_records_launches_by_default(self):
+        rig = self.rig()
+        lead = rig.agent("lead", space="qa")
+        rig.call("POST", "/api/config", {"auto_approve_folders": [lead.cwd], "night_guard": "", "max_live_spawns": 0}, user=True)
+        shared = rig.folder("web", space="qa")
+        code, out = lead.call("POST", "/api/spawns", {"dir": shared, "purpose": "smoke", "first_prompt": "Hi.", "name": "web", "worker": True})
+        self.assertEqual((code, out.get("status")), (200, "started"), out)
+        with open(os.path.join(rig.home, "launched.jsonl")) as f:
+            self.assertEqual(json.loads(f.readline())["dir"], shared)
+
     def test_a_same_name_rehire_right_after_a_retire_is_a_new_agent_with_none_of_the_old_ones_mail(self):
         """i78: a worker hired under the name of one that just retired in the same folder took its agent and its mail."""
         folder = tempfile.mkdtemp(prefix="peerlink-launch-")

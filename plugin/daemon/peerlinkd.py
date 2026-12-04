@@ -6901,6 +6901,8 @@ def launch(sp):
         with open(sink, "a") as f:
             f.write(json.dumps({"dir": sp["dir"], "args": launch_args(sp), "agent": sp.get("declares") or ""}) + "\n")
         return "in the test's launch file", ""
+    if TEST_MODE:  # a test's daemon never starts a real Claude Code: it would outlive the test in your herdr or tmux
+        return "", "a test daemon starts no real agents (set PEERLINK_TEST_LAUNCH to record what would start)"
     claude = find_claude()
     if not claude:
         return "", "Claude Code (claude) isn't on this machine's PATH"

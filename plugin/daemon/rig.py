@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import weakref
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DAEMON = os.path.join(HERE, "peerlinkd.py")
@@ -38,12 +39,21 @@ class Rig:
         self.home = tempfile.mkdtemp(prefix="peerlink-rig-")
         self.work = os.path.realpath(tempfile.mkdtemp(prefix="peerlink-rig-work-"))
         self.port = free_port()
+        # What a spawn would start goes to a file, never to a real terminal (the daemon refuses one in test mode too).
         self.env = {**os.environ, "PEERLINK_HOME": self.home, "PEERLINK_PORT": str(self.port), "PEERLINK_REDELIVER_S": "1",
-                    "PYTHONUNBUFFERED": "1", "PEERLINK_TEST": "1", **(env or {})}
+                    "PYTHONUNBUFFERED": "1", "PEERLINK_TEST": "1",
+                    "PEERLINK_TEST_LAUNCH": os.path.join(self.home, "launched.jsonl"), **(env or {})}
         # Fast enough that a scenario doesn't wait on wall-clock defaults; nothing here is what a scenario is about.
         self.config = {"rate_limit_per_min": 1000, "wake_for": "needed", "peer_ttl_s": 30, **(config or {})}
         self.proc = self.cookie = None
         self.agents = []
+        # Its folders go when the rig does, or when the test process ends, even if a test never left the `with`.
+        self._cleanup = weakref.finalize(self, Rig._remove, self.home, self.work)
+
+    @staticmethod
+    def _remove(*folders):
+        for f in folders:
+            shutil.rmtree(f, ignore_errors=True)
 
     def __enter__(self):
         self.start()
@@ -51,8 +61,7 @@ class Rig:
 
     def __exit__(self, *exc):
         self.stop()
-        shutil.rmtree(self.home, ignore_errors=True)
-        shutil.rmtree(self.work, ignore_errors=True)
+        self._cleanup()
 
     # The daemon
     def start(self):
