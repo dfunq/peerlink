@@ -241,6 +241,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@unittest.skipIf(os.name == "nt", "the fake hc is a /bin/sh script on PATH; the unit tests above cover Windows")
 class HerdrSyncRigTest(unittest.TestCase):
     """The real daemon with a fake hc (fake_hc.py): the herdr-app document is a file, and changing it is a doc event."""
 
@@ -265,7 +266,7 @@ class HerdrSyncRigTest(unittest.TestCase):
             one.register(terminal="hc:t1@1")
             two = rig.agent("two")
             two.register(terminal="hc:t2@1")
-            other = rig.agent("loose")  # not in any herdr tab
+            rig.agent("loose")  # not in any herdr tab
 
             def seen():
                 _, out = rig.call("GET", "/api/peers?local=1")
