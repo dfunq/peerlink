@@ -13,6 +13,7 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-records-test-"))
 
 import peerlinkd  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class RecordsTest(unittest.TestCase):
@@ -45,7 +46,7 @@ class RecordsTest(unittest.TestCase):
     def channel(self):
         """A chat channel that reaches you, where questions are posted."""
         for fn, value in (("chat_ready", True), ("approval_channel", "77"), ("chat_post", "1001"), ("close_buttons", None)):
-            p = unittest.mock.patch.object(peerlinkd, fn, return_value=value)
+            p = patched(fn, return_value=value)
             p.start()
             self.addCleanup(p.stop)
 
@@ -166,7 +167,7 @@ class RecordsTest(unittest.TestCase):
             if screen[0] == "yes":
                 do()
             return 202, {"asked": True}
-        patch = unittest.mock.patch.object(peerlinkd, "ask_then", ask_then)
+        patch = patched("ask_then", ask_then)
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(peerlinkd.config.update, {"rules_lead": "", "rules_lead_agent": ""})
@@ -477,7 +478,7 @@ class RemotesTest(unittest.TestCase):
             peerlinkd.time.sleep(0.3)
             return {"peers": [{"id": "p-" + base[-2:], "name": base[-2:], "host": base[-2:]}]}
 
-        with unittest.mock.patch.object(peerlinkd, "remote_call", call):
+        with patched("remote_call", call):
             t = peerlinkd.time.time()
             self.assertEqual([p["name"] for p in peerlinkd.remote_peers()], ["r1", "r2", "r3"])
             self.assertLess(peerlinkd.time.time() - t, 0.6)  # one wait, not three
@@ -498,7 +499,7 @@ class RemotesTest(unittest.TestCase):
                 raise peerlinkd.urllib.error.URLError("timed out")
             return {"id": "m77", "status": "queued"}
 
-        with unittest.mock.patch.object(peerlinkd, "remote_call", call), unittest.mock.patch.object(peerlinkd.time, "sleep"):
+        with patched("remote_call", call), unittest.mock.patch.object(peerlinkd.time, "sleep"):
             code, out = peerlinkd.forward({"from": "s-x", "to": "bob@r1", "text": "hi"}, 0, None)
         self.assertEqual((code, out["id"], len(sent)), (200, "m77", 3))
         self.assertEqual({b["origin_id"] for b in sent}, {sent[0]["origin_id"]})  # the same message each time, for the far side to drop copies
@@ -510,7 +511,7 @@ class RemotesTest(unittest.TestCase):
             raise peerlinkd.urllib.error.HTTPError(base, 403, "forbidden", {}, None)
 
         sent.clear()
-        with unittest.mock.patch.object(peerlinkd, "remote_call", refuse):
+        with patched("remote_call", refuse):
             code, _ = peerlinkd.forward({"from": "s-x", "to": "bob@r1", "text": "hi"}, 0, None)
         self.assertEqual((code, len(sent)), (502, 1))
 
@@ -678,7 +679,7 @@ class StateFileTest(unittest.TestCase):
                 with lock:
                     busy.discard(dst)
         for what in (unittest.mock.patch.object(peerlinkd.os, "replace", replace),
-                     unittest.mock.patch.object(peerlinkd, "REPLACE_REFUSED_BY_OTHERS", True)):
+                     patched("REPLACE_REFUSED_BY_OTHERS", True)):
             what.start()
             self.addCleanup(what.stop)
         return seen

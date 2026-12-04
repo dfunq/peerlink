@@ -12,19 +12,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-one-session-test-")
 
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class OneSessionPerAgent(unittest.TestCase):
     def setUp(self):
         d.load_config()
         for value in ("agents", "spawns", "agent_of", "sessions"):
-            p = unittest.mock.patch.object(d, value, {})
+            p = patched(value, {})
             p.start()
             self.addCleanup(p.stop)
         for name, value in (("agent_seq", [0]), ("save_config", lambda: None), ("split_warned", set()),
                             ("record", self.recorded), ("inboxes", {}), ("discord", {"routes": []}), ("pid_alive", lambda pid: True),
                             ("lead_rec", lambda space: None)):
-            p = unittest.mock.patch.object(d, name, value)
+            p = patched(name, value)
             p.start()
             self.addCleanup(p.stop)
         self.said, self.sent = [], []  # what you're told, and what is queued for agents
@@ -69,7 +70,7 @@ class OneSessionPerAgent(unittest.TestCase):
     def test_a_restart_in_the_same_pane_is_the_same_agent(self):
         self.session("old", "hc:t7@2", agent="a4", pid=11)
         rec = self.session("new", "hc:t7@2", pid=22)
-        with unittest.mock.patch.object(d, "pid_alive", lambda pid: int(pid) != 11):
+        with patched("pid_alive", lambda pid: int(pid) != 11):
             self.assertEqual(d.agent_for(rec, "old")[0]["id"], "a4")
         self.assertEqual(self.said, [])
 
@@ -82,7 +83,7 @@ class OneSessionPerAgent(unittest.TestCase):
     def test_a_dead_session_elsewhere_hands_over(self):
         self.session("old", "tmux:%0@1", agent="a4", pid=11)
         rec = self.session("new", "hc:t7@2", pid=22)
-        with unittest.mock.patch.object(d, "pid_alive", lambda pid: int(pid) != 11):
+        with patched("pid_alive", lambda pid: int(pid) != 11):
             self.assertEqual(d.agent_for(rec, "old")[0]["id"], "a4")
 
     def test_running_elsewhere_without_terminals_goes_by_process(self):
@@ -96,8 +97,8 @@ class OneSessionPerAgent(unittest.TestCase):
         self.session("old", "tmux:%0@1", agent="a4", pid=11)
         lead = {"id": "L", "cwd": "/lead"}
         rec = self.session("new", "hc:t7@2", pid=22)
-        with unittest.mock.patch.object(d, "lead_rec", lambda space: lead), \
-             unittest.mock.patch.object(d, "task_message", lambda t, cwd, text, prefer=None: told.append((cwd, text))):
+        with patched("lead_rec", lambda space: lead), \
+             patched("task_message", lambda t, cwd, text, prefer=None: told.append((cwd, text))):
             d.agent_for(rec, "old")
         self.assertEqual(len(told), 1)
         self.assertEqual(told[0][0], "/lead")
@@ -107,7 +108,7 @@ class OneSessionPerAgent(unittest.TestCase):
         routes = {"routes": [{"channel_id": "42", "agents": [{"cwd": self.folder, "name": "", "receives": True, "sends": True}]}]}
         for name, value in (("discord", routes), ("entry_is", lambda a, cwd, name="": a["cwd"] == cwd), ("chat_token", lambda platform: "t"),
                             ("chat_ready", ready), ("chat_post", post), ("discord_channel_label", lambda c: "#shop")):
-            p = unittest.mock.patch.object(d, name, value)
+            p = patched(name, value)
             p.start()
             self.addCleanup(p.stop)
 
@@ -156,8 +157,8 @@ class OneSessionPerAgent(unittest.TestCase):
 
     def test_it_is_posted_when_the_lead_is_one_of_the_two(self):
         for which in ("old", "new"):
-            with self.subTest(lead=which), unittest.mock.patch.object(d, "lead_rec", lambda space: d.sessions[which]), \
-                 unittest.mock.patch.object(d, "split_warned", set()):
+            with self.subTest(lead=which), patched("lead_rec", lambda space: d.sessions[which]), \
+                 patched("split_warned", set()):
                 d.sessions.clear()
                 d.agent_of.clear()
                 d.agents.clear()
@@ -170,7 +171,7 @@ class OneSessionPerAgent(unittest.TestCase):
         out, post = self.posts()
         self.chat(post)
         lead = {"id": "L", "name": "lead", "cwd": "/lead"}
-        with unittest.mock.patch.object(d, "lead_rec", lambda space: lead):
+        with patched("lead_rec", lambda space: lead):
             self.split()
         self.assertEqual((len(out), [m["to"] for m in self.sent]), (1, ["L"]))
         self.assertNotIn("tell them", self.sent[0]["text"])
@@ -181,12 +182,12 @@ class OneSessionPerAgent(unittest.TestCase):
         self.assertIn("tell them in your reply here", self.sent[0]["text"])
 
     def test_with_no_channel_a_lead_that_is_one_of_the_two_doesnt_silence_it(self):
-        with unittest.mock.patch.object(d, "lead_rec", lambda space: d.sessions["old"]):
+        with patched("lead_rec", lambda space: d.sessions["old"]):
             self.split()
         self.assertEqual([m["to"] for m in self.sent], ["new"])
 
     def test_with_no_channel_the_lead_tells_you(self):
-        with unittest.mock.patch.object(d, "lead_rec", lambda space: {"id": "L", "name": "lead", "cwd": "/lead"}):
+        with patched("lead_rec", lambda space: {"id": "L", "name": "lead", "cwd": "/lead"}):
             self.split()
         self.assertEqual([m["to"] for m in self.sent], ["L"])
         self.assertIn("tell them in your reply here", self.sent[0]["text"])
@@ -209,7 +210,7 @@ class OneSessionPerAgent(unittest.TestCase):
         out, post = self.posts()
         self.chat(post)
         d.discord["routes"][0]["agents"][0]["cwd"] = "/lead"
-        with unittest.mock.patch.object(d, "space_lead", lambda space: ("/lead", "set")):
+        with patched("space_lead", lambda space: ("/lead", "set")):
             self.split()
         self.assertEqual([o[0] for o in out], ["42"])
 

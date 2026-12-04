@@ -12,24 +12,25 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-schedule-runs-test-")
 
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class ScheduleRuns(unittest.TestCase):
     def setUp(self):
         d.load_config()
         for value in ("agents", "agent_of", "sessions", "schedules", "inboxes", "starting", "name_claims"):
-            p = unittest.mock.patch.object(d, value, {})
+            p = patched(value, {})
             p.start()
             self.addCleanup(p.stop)
         self.saved = []
-        p = unittest.mock.patch.object(d, "save_schedules", lambda: self.saved.append({k: dict(v) for k, v in d.schedules.items()}))
+        p = patched("save_schedules", lambda: self.saved.append({k: dict(v) for k, v in d.schedules.items()}))
         p.start()
         self.addCleanup(p.stop)
         for fn in ("save_config", "save_agents"):
-            p = unittest.mock.patch.object(d, fn, lambda: None)
+            p = patched(fn, lambda: None)
             p.start()
             self.addCleanup(p.stop)
-        p = unittest.mock.patch.object(d, "launch", lambda sp: ("in tmux (tmux attach -t x)", ""))
+        p = patched("launch", lambda sp: ("in tmux (tmux attach -t x)", ""))
         p.start()
         self.addCleanup(p.stop)
         self.folder = tempfile.mkdtemp(prefix="hq-")
@@ -79,7 +80,7 @@ class ScheduleRuns(unittest.TestCase):
         start = time.mktime((2026, 12, 2, 15, 0, 0, 0, 0, -1))
         c = self.schedule(start)
         sent_at_save = []
-        p = unittest.mock.patch.object(d, "save_schedules", lambda: sent_at_save.append((len(self.runs()), dict(c))))
+        p = patched("save_schedules", lambda: sent_at_save.append((len(self.runs()), dict(c))))
         p.start()
         self.addCleanup(p.stop)
         self.tick(start + 2)
@@ -101,7 +102,7 @@ class ScheduleRuns(unittest.TestCase):
     def test_a_run_whose_state_cannot_be_saved_is_not_sent(self):
         start = time.mktime((2026, 12, 2, 15, 0, 0, 0, 0, -1))
         c = self.schedule(start)
-        p = unittest.mock.patch.object(d, "save_schedules", unittest.mock.Mock(side_effect=OSError("disk full")))
+        p = patched("save_schedules", unittest.mock.Mock(side_effect=OSError("disk full")))
         p.start()
         self.addCleanup(p.stop)
         with self.assertRaises(OSError):

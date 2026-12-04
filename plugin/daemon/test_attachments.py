@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-attachments-test-"))
 
 import peerlinkd  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 import peerlink_mcp  # noqa: E402
 from rig import Rig, free_port  # noqa: E402
 
@@ -91,7 +92,7 @@ class ToAChat(unittest.TestCase):
         self.addCleanup(lambda: (peerlinkd.tasks.clear(), peerlinkd.tasks.update(tasks)))
         for name, new in (("chat_ready", lambda: True), ("set_reaction", lambda *a: None), ("append_log", lambda *a: None),
                           ("chat_post", lambda *a, **k: self.posts.append(a) or "1")):
-            p = unittest.mock.patch.object(peerlinkd, name, new)
+            p = patched(name, new)
             p.start()
             self.addCleanup(p.stop)
         routes = unittest.mock.patch.dict(peerlinkd.discord, {"routes": [
