@@ -8,6 +8,7 @@ import unittest.mock
 
 import approvals
 import auth
+import registry
 import chatbridge
 import herdr_wiring
 import peerlinkd
@@ -15,7 +16,7 @@ import schedules
 import spawns
 import tasks
 
-MODULES = (peerlinkd, tasks, schedules, chatbridge, spawns, approvals, herdr_wiring, auth)
+MODULES = (peerlinkd, tasks, schedules, chatbridge, spawns, approvals, herdr_wiring, auth, registry)
 
 
 class patched:

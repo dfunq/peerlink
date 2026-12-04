@@ -14,6 +14,7 @@ os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-review-
 import cronlib  # noqa: E402
 import discordlink  # noqa: E402
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 import telegramlink  # noqa: E402
 from rig import Rig  # noqa: E402
 
@@ -52,7 +53,7 @@ class HeldPromptTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         for fn in ("save_schedules", "save_agents", "append_log"):
-            p = unittest.mock.patch.object(d, fn)
+            p = patched(fn)
             p.start()
             self.addCleanup(p.stop)
         self.now = time.time()

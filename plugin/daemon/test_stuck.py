@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-stuck-test-")
 
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class Stuck(unittest.TestCase):
@@ -21,7 +22,7 @@ class Stuck(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         for value in ("save_config", "save_agents"):
-            p = unittest.mock.patch.object(d, value, lambda: None)
+            p = patched(value, lambda: None)
             p.start()
             self.addCleanup(p.stop)
         root = tempfile.mkdtemp(prefix="stuck-")
