@@ -6,7 +6,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 import urllib.error
 import urllib.request
@@ -158,6 +157,7 @@ class PairingUnit(unittest.TestCase):
         self.assertNotIn("<", reason)
         self.assertLessEqual(len(reason.split(" asks")[0]), 24)
 
+    @unittest.skipIf(os.name == "nt", "Touch ID is macOS only, and the stand-in helper is a shell script")
     def test_touch_id_rebuilds_a_swapped_helper(self):
         built = []
 
