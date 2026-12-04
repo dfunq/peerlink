@@ -117,6 +117,9 @@ class Daemon:
         self.registered = False
         self.wrong = ""    # why this peer's tools refuse while it's in another space than --space, else empty
         self.shown = name  # the name the daemon gave it, as the web UI lists it
+        # This session's secret, which the daemon hands out at registration: in this process's memory only, never on
+        # disk. Every call shows it, so no other key holder can act as this peer (move, rename or mute-proof it).
+        self.secret = ""
 
     def call(self, method, path, body=None, timeout=5):
         try:
@@ -128,7 +131,8 @@ class Daemon:
             self.base + path,
             data=None if body is None else json.dumps(body).encode(),
             method=method,
-            headers={"Content-Type": "application/json", "X-Peerlink-Key": key},
+            headers={"Content-Type": "application/json", "X-Peerlink-Key": key,
+                     **({"X-Peerlink-Secret": self.secret} if self.secret else {})},
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -146,9 +150,14 @@ class Daemon:
             # had_name: the daemon otherwise names a peer after its folder's agent ("discord-bot-2"), not --name.
             "id": self.id, "name": self.name, "had_name": self.name, "cwd": self.cwd, "pid": os.getpid(), "plugin": f"peerlink-mcp {VERSION}",
             "summary": "A client outside Claude Code, over MCP", "busy": False,
+            "secret": self.secret,  # present, even empty: the daemon gives a session that asks for one its secret
         })
         if code != 200:
             raise Refused(f"registering as {self.name} failed: {out.get('error', code)}")
+        if not out.get("secret"):
+            # A peer with no secret can't heartbeat or change its own settings: fail loudly rather than run half-registered.
+            raise Refused(f"registering as {self.name} got no session secret: is another process running as {self.id}?")
+        self.secret = out["secret"]
         if out.get("name") != self.name:
             log(f"the daemon named this peer {out.get('name')}, not {self.name}: another peer holds the name, or the folder has a nickname")
         self.shown = out.get("name") or self.name
@@ -193,7 +202,7 @@ class Daemon:
             holding = list(self.pending)
         # "ack" present tells the daemon to hand a message again until it is acked, so one never read is not lost.
         # "holding" names the ones received but not read yet: the daemon doesn't hand those again while we say so.
-        body = {"busy": False, "ack": acks, "holding": holding, **({"wait": hold} if hold else {})}
+        body = {"busy": False, "ack": acks, "holding": holding, "secret": self.secret, **({"wait": hold} if hold else {})}
         code, out = self.call("POST", f"/api/sessions/{self.id}/heartbeat", body, timeout=5 + hold)
         if code == 404:
             self.register()
@@ -265,7 +274,7 @@ class Daemon:
             raise Refused(f"message is {len(text)} characters, over the {self.limit} limit: shorten it")
         if reply_to:
             self.check_thread(reply_to)
-        body = {"from": self.id, "text": text, "kind": "message", "expects_reply": bool(args.get("expects_reply"))}
+        body = {"from": self.id, "secret": self.secret, "text": text, "kind": "message", "expects_reply": bool(args.get("expects_reply"))}
         if to:
             body["to"] = to
         if reply_to:

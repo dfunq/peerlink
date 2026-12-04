@@ -13,7 +13,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from rig import DAEMON, Agent, Rig  # noqa: E402
+from rig import DAEMON, Agent, Rig, end  # noqa: E402
 
 
 class ScenarioTest(unittest.TestCase):
@@ -354,7 +354,8 @@ class ScenarioTest(unittest.TestCase):
 
     def test_a_daemon_restart_loses_no_message_task_rule_or_name(self):
         rig = self.rig()
-        lead, worker = rig.agent("lead", space="acme"), rig.agent("worker", space="acme")
+        # Each runs as a process of its own, as Claude Code does: its secret is kept through the restart while it runs.
+        lead, worker = rig.agent("lead", space="acme", process=True), rig.agent("worker", space="acme", process=True)
         task = lead.send(to="worker", kind="task", text="Rotate the key")["task"]
         lead.send(to="worker", text="Sent before the restart, read after it.")
         rig.user("POST", "/api/rules", {"space": "acme", "text": "Never merge on a Friday."})
@@ -528,9 +529,10 @@ class ScenarioTest(unittest.TestCase):
 
     def test_an_agent_is_the_same_agent_after_claude_code_restarts_even_sharing_a_folder(self):
         rig = self.rig()
-        lead = rig.agent("lead", space="acme")
+        lead = rig.agent("lead", space="acme", process=True)
         shared = rig.folder("app", space="acme")
-        app, helper = rig.agent("app", "acme", folder=shared, named=True), rig.agent("helper", "acme", folder=shared, named=True)
+        app = rig.agent("app", "acme", folder=shared, named=True, process=True)
+        helper = rig.agent("helper", "acme", folder=shared, named=True, process=True)
         with open(os.path.join(rig.home, "agents", "helper", "AGENT.md"), "a") as f:
             f.write("Seeds and migrates the database.\n")
         rig.user("POST", f"/api/sessions/{helper.sid}/config", {"role": "Seeds and migrates the database."})
@@ -600,10 +602,14 @@ class ScenarioTest(unittest.TestCase):
         agent = lead.peers()["loop"]["agent"]
         lead.send(to="loop", text="Ship the retry fix")
         loop.quit()
-        # The same session, the same folder, by its symlink and with a trailing slash.
+        # The same session, the same folder, by its symlink and with a trailing slash: resumed in a new process, which
+        # gets a secret of its own (the one before it has ended).
+        again = None
         for spelled in (link, real + "/"):
+            if again:
+                end(again.proc)
             again = Agent(rig, "loop", spelled)
-            again.sid = loop.sid
+            again.sid, again.process = loop.sid, True
             again.register()
             self.assertEqual((again.name, again.config.get("role")), ("loop", "Owns the loop service."))
             self.assertEqual(lead.peers()["loop"]["agent"], agent)
@@ -650,7 +656,7 @@ class ScenarioTest(unittest.TestCase):
     def test_a_heartbeat_that_waits_comes_back_when_a_message_does_and_keeps_the_agent_live_meanwhile(self):
         rig = self.rig(config={"peer_ttl_s": 1})
         sender, waiter = rig.agent("sender", space="acme"), rig.agent("waiter", space="acme")
-        beat = lambda wait: rig.call("POST", f"/api/sessions/{waiter.sid}/heartbeat", {"busy": False, "ack": [], "wait": wait})
+        beat = lambda wait: rig.call("POST", f"/api/sessions/{waiter.sid}/heartbeat", {"busy": False, "ack": [], "wait": wait, "secret": waiter.secret})
 
         start = time.time()
         code, out = beat(0.4)
@@ -681,12 +687,13 @@ class ScenarioTest(unittest.TestCase):
         cwd = rig.folder("shopfront")
         reg = lambda sid, term, pid, succeeds=None: rig.call("POST", "/api/sessions", {
             "id": sid, "name": "shopfront", "had_name": "shopfront" if succeeds else None, "cwd": cwd, "plugin": "rig",
-            "terminal": term, "pid": pid, "succeeds": succeeds})
-        self.assertEqual(reg("old", "tmux:%0@1", os.getppid())[1]["name"], "shopfront")
-        self.assertEqual(reg("new", "hc:t7@2", os.getpid(), succeeds="old")[1]["name"], "shopfront-2")
+            "terminal": term, "pid": pid, "succeeds": succeeds, "secret": ""})
+        old, new = reg("old", "tmux:%0@1", os.getppid())[1], reg("new", "hc:t7@2", os.getpid(), succeeds="old")[1]
+        self.assertEqual((old["name"], new["name"]), ("shopfront", "shopfront-2"))
+        secrets = {"old": old["secret"], "new": new["secret"]}
         for _ in range(3):
             for sid in ("old", "new"):
-                code, out = rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": []})
+                code, out = rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "secret": secrets[sid]})
                 self.assertEqual(code, 200, out)
         names = {p["id"]: p["name"] for p in rig.call("GET", "/api/peers?local=1")[1]["peers"]}
         self.assertEqual((names.get("old"), names.get("new")), ("shopfront", "shopfront-2"))

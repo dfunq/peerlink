@@ -25,6 +25,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DAEMON = os.path.join(HERE, "peerlinkd.py")
 
 
+def end(proc):
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -48,12 +54,21 @@ class Rig:
         self.proc = self.cookie = None
         self.agents = []
         # Its folders go when the rig does, or when the test process ends, even if a test never left the `with`.
-        self._cleanup = weakref.finalize(self, Rig._remove, self.home, self.work)
+        self.sleepers = []  # the processes agents run as: each one's pid, as Claude Code's own
+        self._cleanup = weakref.finalize(self, Rig._remove, self.sleepers, self.home, self.work)
 
     @staticmethod
-    def _remove(*folders):
+    def _remove(sleepers, *folders):
+        for p in sleepers:
+            end(p)
         for f in folders:
             shutil.rmtree(f, ignore_errors=True)
+
+    def sleeper(self):
+        """A process for an agent to run as, so it registers with a pid that is alive until it quits, as a plugin does."""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)"], stdin=subprocess.DEVNULL)
+        self.sleepers.append(p)
+        return p
 
     def __enter__(self):
         self.start()
@@ -175,8 +190,10 @@ class Rig:
                 f.write(f"space: {space}\n" + (f"parent: {parent}\n" if parent else ""))
         return path
 
-    def agent(self, name, space="", parent="", folder=None, named=False):
+    def agent(self, name, space="", parent="", folder=None, named=False, process=False):
+        """process: it runs as a process of its own, as Claude Code does, and registers with that pid."""
         a = Agent(self, name, folder or self.folder(name, space, parent))
+        a.process = process
         if named:  # one with a file, started as peerlink start <name> starts it
             d = os.path.join(self.home, "agents", name)
             os.makedirs(d, exist_ok=True)
@@ -208,9 +225,17 @@ class Agent:
         self.config = {}
         self.declares = None
         self.secret = ""    # what the daemon gave it to prove it's this session
+        # The process it runs as (Claude Code's), for an agent made with process=True: its pid goes with every
+        # registration. Without one, nothing says when its session ends, so its secret isn't kept through a daemon restart.
+        self.proc = None
+        self.process = False
 
     def register(self, succeeds=None, **extra):
         """extra: more of what a plugin sends, such as its session socket."""
+        if self.process:
+            if self.proc is None or self.proc.poll() is not None:
+                self.proc = self.rig.sleeper()
+            extra.setdefault("pid", self.proc.pid)
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": self.name, "had_name": self.name if succeeds else None,
                                                              "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds, "agent": self.declares,
                                                              "secret": self.secret, **extra})
@@ -255,6 +280,8 @@ class Agent:
     def quit(self):
         """Claude Code exits: the plugin says so on its way out."""
         self.rig.call("DELETE", f"/api/sessions/{self.sid}", {"secret": self.secret})
+        if self.proc is not None:
+            end(self.proc)
 
     def restart(self):
         """Claude Code quit and started again in the folder: a new session that says nothing of the old one but the
@@ -262,8 +289,10 @@ class Agent:
         self.quit()
         self.sid = str(uuid.uuid4())
         self.seen = []
+        self.proc = self.rig.sleeper() if self.process else None
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": os.path.basename(self.cwd), "had_name": self.name,
-                                                             "cwd": self.cwd, "plugin": "rig", "agent": self.declares, "secret": ""})
+                                                             "cwd": self.cwd, "plugin": "rig", "agent": self.declares, "secret": "",
+                                                             **({"pid": self.proc.pid} if self.proc else {})})
         self.secret = out.get("secret", "")
         if code != 200:
             raise AssertionError(f"{self.name} couldn't register: {code} {out}")

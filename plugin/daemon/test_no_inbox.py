@@ -273,8 +273,8 @@ class DecideInTerminalTest(unittest.TestCase):
         for body in ({"run": [{"command": "peerlink", "args": f"approve {sid}"}]}, {"busy": False, "run": [{"command": "peerlink", "args": f"approve {cid}"}]}):
             rig.call("POST", f"/api/sessions/{a.sid}/heartbeat", body)
             rig.call("POST", f"/api/sessions/{b.sid}", {"id": a.sid, **body})
-        code, out = rig.call("POST", f"/api/sessions/{a.sid}/heartbeat", {"busy": False, "ack": []})
-        self.assertEqual(code, 200)
+        code, out = a.call("POST", f"/api/sessions/{a.sid}/heartbeat", {"busy": False, "ack": []})
+        self.assertEqual(code, 200, out)
         self.assertNotIn("run", out)
         self.assertEqual(self.statuses(rig, sid, cid), ("pending", "pending"))
 

@@ -58,11 +58,12 @@ class NamedTest(unittest.TestCase):
         self.rig.agent("web", named=True).quit()
         other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.addCleanup(lambda: (other.kill(), other.wait()))
-        self.assertEqual(self.reg("s-1", pid=other.pid, agent="web")["name"], "web")
+        first = self.reg("s-1", pid=other.pid, agent="web", secret="")
+        self.assertEqual(first["name"], "web")
         child = self.reg("s-2", pid=os.getpid(), agent="web")
         self.assertIn("already running", child["guest"])
         self.assertNotEqual(child["name"], "web")
-        self.rig.call("DELETE", "/api/sessions/s-1")
+        self.rig.call("DELETE", "/api/sessions/s-1", {"secret": first["secret"]})
         self.assertIn("stays a guest", self.reg("s-2", pid=os.getpid(), agent="web")["guest"])
         self.assertEqual(self.reg("s-3", pid=other.pid, agent="web")["declared"], "web")
         self.assertEqual(self.reg("s-4", pid=other.pid, agent="web", succeeds="s-3")["declared"], "web")  # a /clear
@@ -118,9 +119,9 @@ class NamedTest(unittest.TestCase):
 
     def test_it_keeps_its_name_and_no_other_takes_it(self):
         web, other = self.rig.agent("web", named=True), self.rig.agent("other")
-        self.assertEqual(self.rig.call("POST", f"/api/sessions/{web.sid}/rename", {"name": "x"})[0], 409)
+        self.assertEqual(web.call("POST", f"/api/sessions/{web.sid}/rename", {"name": "x"})[0], 409)
         web.quit()
-        self.assertEqual(self.rig.call("POST", f"/api/sessions/{other.sid}/rename", {"name": "web"})[0], 409)
+        self.assertEqual(other.call("POST", f"/api/sessions/{other.sid}/rename", {"name": "web"})[0], 409)
         self.assertEqual(self.rig.call("POST", f"/api/sessions/{other.sid}/config", {"nickname": "web"}, user=True)[0], 409)
 
 

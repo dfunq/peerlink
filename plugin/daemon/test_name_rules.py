@@ -330,7 +330,9 @@ class IssueNames(unittest.TestCase):
                 body["secret"] = secret
             code, out = self.rig.call("POST", "/api/sessions", body)
             self.assertEqual(code, 200, out)
-            self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "secret": out.get("secret")})[0], 200)
+            # n-bare has no secret to show, so it acts as itself on no session route.
+            self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "secret": out.get("secret")})[0],
+                             200 if secret is not None else 403)
             names[sid] = out["name"]
         self.rig.stop()
         pending = os.path.join(self.rig.home, "issues-pending")

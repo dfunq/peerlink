@@ -1,5 +1,6 @@
 """A session's id and pid are known to every key holder: only the secret the daemon gave it lets a caller register as
-it, continue it (a /clear), take its agent or end it. A session on an older plugin has none and works as before."""
+it, continue it (a /clear), take its agent or end it. A session on an older plugin has none: it may still register,
+but no key caller acts as it on its own routes (heartbeat, ack, end), since nothing tells it from anyone else."""
 import json
 import os
 import subprocess
@@ -35,7 +36,8 @@ class SessionSecret(unittest.TestCase):
         return self.agent_of(sid)
 
     def drop(self, sid, **b):
-        return self.rig.call("DELETE", f"/api/sessions/{sid}", b or None)[0]
+        """End it. One with no secret is ended only from your browser now: no key caller acts as it."""
+        return self.rig.call("DELETE", f"/api/sessions/{sid}", b or None, user="secret" not in b)[0]
 
     def reg(self, sid, code=200, **b):
         got, out = self.rig.call("POST", "/api/sessions", {"id": sid, "name": "shop", "cwd": self.folder, "plugin": "rig",
@@ -43,8 +45,8 @@ class SessionSecret(unittest.TestCase):
         self.assertEqual(got, code, out)
         return out
 
-    def beat(self, sid, **b):
-        return self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], **b})
+    def beat(self, sid, user=False, **b):
+        return self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], **b}, user=user)
 
     def start(self, sid, **b):
         secret = self.reg(sid, secret="", **b)["secret"]
@@ -105,16 +107,20 @@ class SessionSecret(unittest.TestCase):
         for m in self.rig.user("GET", "/api/messages")["messages"]:
             self.assertNotIn(secret, json.dumps(m))
 
-    def test_a_session_without_a_secret_beats_acks_and_sends_as_before(self):
+    def test_a_session_without_a_secret_is_acted_as_by_no_key_caller(self):
+        # Anyone with the key could say they were it and take its mail: its own routes now refuse every key caller.
         self.older("v-1")
         boss = self.rig.agent("boss")
         boss.send(to="v-1", text="for v-1")
-        code, out = self.beat("v-1")
-        self.assertEqual(code, 200, out)
-        mid = out["inbox"][0]["id"]
-        self.assertEqual(self.rig.call("POST", "/api/sessions/v-1/ack", {"ids": [mid]})[0], 200)
-        self.assertEqual(self.say("v-1", boss.sid, "from v-1")[0], 200)
-        self.assertEqual(boss.texts(), ["from v-1"])
+        for forged in self.FORGED:
+            with self.subTest(forged=forged):
+                code, out = self.beat("v-1", **forged)
+                self.assertEqual(code, 403, out)
+                self.assertNotIn("inbox", out)
+                self.assertEqual(self.rig.call("POST", "/api/sessions/v-1/ack", {"ids": ["m1"], **forged})[0], 403)
+                self.assertEqual(self.rig.call("DELETE", "/api/sessions/v-1", forged)[0], 403)
+        # What waits for it is still there, for your browser to see.
+        self.assertEqual([m["text"] for m in self.beat("v-1", user=True)[1]["inbox"]], ["for v-1"])
 
     def mail(self, sid, secret=None, how="header", both=False, extra=""):
         """GET a session's own mail with the key: the secret in a header or in the query."""
@@ -172,7 +178,7 @@ class SessionSecret(unittest.TestCase):
         self.assertEqual(self.mail("s-1", given)[0], 200)  # control
         self.beat("s-1", secret=given)
         self.end(self.proc)
-        self.assertEqual(self.beat("s-1")[0], 200)  # the process is gone: a resume isn't asked for it
+        self.assertEqual(self.beat("s-1")[0], 403)  # the process is gone, and still nobody beats as it without it
         self.assertEqual(self.mail("s-1")[0], 403)
         self.assertEqual(self.mail("s-1", both=True)[0], 403)
         self.assertEqual(self.mail("s-1", given)[0], 200)  # control
@@ -247,15 +253,20 @@ class SessionSecret(unittest.TestCase):
         self.assertIn("web UI", out)
         self.assertNotIn(secret, out)
 
-    def test_before_the_first_heartbeat_and_after_the_process_ends_it_asks_for_none(self):
-        # Given out but not shown back yet: a lost reply must not lock the real session out of its first heartbeat.
-        self.reg("s-1", secret="")
-        self.assertEqual(self.say("s-1", self.rig.agent("boss").sid, "early")[0], 200)
-        self.assertEqual(self.beat("s-1")[0], 200)
+    def test_before_the_first_heartbeat_and_after_the_process_ends_it_still_takes_its_secret(self):
+        # Given out but not shown back yet: nobody else beats as it meanwhile. A reply that got lost is no lock-out: the
+        # same process asking again gets the same secret.
+        given = self.reg("s-1", secret="")["secret"]
+        self.assertEqual(self.beat("s-1")[0], 403)
+        self.assertEqual(self.reg("s-1", secret="")["secret"], given)
+        self.assertEqual(self.beat("s-1", secret=given)[0], 200)
         self.start("s-2")
         self.assertEqual(self.beat("s-2")[0], 403)
-        self.end(self.proc)  # the secret lets go with the process, so a resume works
-        self.assertEqual(self.beat("s-2")[0], 200)
+        self.end(self.proc)
+        self.assertEqual(self.beat("s-2")[0], 403)
+        # The secret lets go with the process, so a resume (which registers first) gets one of its own.
+        resumed = self.start("s-2", pid=self.process().pid)
+        self.assertEqual(self.beat("s-2", secret=resumed)[0], 200)
 
     def test_a_cleared_session_beats_with_the_secret_it_carried_over(self):
         secret = self.start("s-1")
@@ -545,7 +556,8 @@ class SessionSecret(unittest.TestCase):
                     # A caller who quotes the session's pid continues it, then goes quiet with mail unread.
                     self.start(f"x-{tag}", succeeds=f"v-{tag}", pid=proc.pid, **b)
                     self.assertEqual(self.agent_of(f"x-{tag}"), mine)
-                    code, sent = self.rig.call("POST", "/api/messages", {"from": boss.sid, "to": f"x-{tag}", "text": f"hold {tag}"})
+                    code, sent = self.rig.call("POST", "/api/messages", {"from": boss.sid, "to": f"x-{tag}", "text": f"hold {tag}",
+                                                                      "secret": boss.secret})
                     self.assertEqual(code, 200, sent)
                     self.rig.crash()
                     sid = f"v-{tag}"
@@ -553,16 +565,17 @@ class SessionSecret(unittest.TestCase):
                         sid = f"w-{tag}"
                     self.reg(sid, pid=proc.pid, **b, **({"succeeds": f"v-{tag}"} if cleared else {}))
                     self.assertNotEqual(self.agent_of(sid), mine)
-                    told = self.beat(sid)[1]["inbox"]
+                    self.assertEqual(self.beat(sid)[0], 403)  # no secret: only your browser sees what waits for it
+                    told = self.beat(sid, user=True)[1]["inbox"]
                     got = [m["text"] for m in told]
                     self.assertTrue(any("Restart Claude Code" in t for t in got), got)
                     self.assertFalse(any("hold" in t for t in got), got)
                     self.reg(sid, pid=proc.pid, **b)
-                    self.assertEqual(self.beat(sid, ack=[m["id"] for m in told])[1]["inbox"], [])  # said once
+                    self.assertEqual(self.beat(sid, user=True, ack=[m["id"] for m in told])[1]["inbox"], [])  # said once
                     self.end(proc)
-                    self.start_quiet(sid, other.pid, b)
+                    back = self.start_quiet(sid, other.pid, b)["secret"]
                     self.assertEqual(self.agent_of(sid), mine)
-                    texts = [m["text"] for m in self.beat(sid)[1]["inbox"]]
+                    texts = [m["text"] for m in self.beat(sid, secret=back)[1]["inbox"]]
                     self.assertIn(f"hold {tag}", " ".join(texts))
 
     def start_quiet(self, sid, pid, b):

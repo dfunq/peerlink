@@ -14,29 +14,32 @@ class SharedFolder(unittest.TestCase):
         self.rig = Rig(env={"PEERLINK_TEST": "1"}).__enter__()
         self.addCleanup(self.rig.__exit__, None, None, None)
         self.folder = tempfile.mkdtemp(prefix="shared-folder-")
+        self.secrets = {}
 
     def start(self, terminal=None, folder=None, pid=None):
         """A new Claude Code process in the folder: a fresh session id, no /clear behind it."""
         sid = str(uuid.uuid4())
-        body = {"id": sid, "name": os.path.basename(folder or self.folder), "cwd": folder or self.folder, "plugin": "rig"}
+        body = {"id": sid, "name": os.path.basename(folder or self.folder), "cwd": folder or self.folder, "plugin": "rig",
+                "secret": ""}
         if terminal:
             body["terminal"] = terminal
         if pid:
             body["pid"] = pid
         code, out = self.rig.call("POST", "/api/sessions", body)
         self.assertEqual(code, 200, out)
+        self.secrets[sid] = out.get("secret", "")
         return sid
 
     def stop(self, sid):
-        self.rig.call("DELETE", f"/api/sessions/{sid}")
+        self.rig.call("DELETE", f"/api/sessions/{sid}", {"secret": self.secrets.get(sid, "")})
 
     def name(self, sid):
-        self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "holding": []})
+        self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "holding": [], "secret": self.secrets.get(sid, "")})
         peers = self.rig.call("GET", "/api/peers?local=1")[1]["peers"]
         return next(p for p in peers if p["id"] == sid)
 
     def rename(self, sid, nick):
-        code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": nick})
+        code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": nick, "secret": self.secrets.get(sid, "")})
         self.assertEqual(code, 200, out)
 
     def test_without_a_terminal_a_new_process_beside_a_running_agent_is_a_new_agent(self):
