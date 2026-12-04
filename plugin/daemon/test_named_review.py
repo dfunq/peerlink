@@ -16,6 +16,7 @@ os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-named-r
 
 import agentfiles  # noqa: E402
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 import reboot  # noqa: E402
 from rig import Rig  # noqa: E402
 
@@ -53,11 +54,11 @@ class StartTest(InProcess):
         with unittest.mock.patch.object(d.sys, "platform", "darwin"), \
                 unittest.mock.patch.object(d, "IS_WINDOWS", False), \
                 unittest.mock.patch.dict(os.environ, {"PEERLINK_TEST": ""}), \
-                unittest.mock.patch.object(d, "find_claude", return_value="/bin/claude"), \
-                unittest.mock.patch.object(d, "find_hc", return_value=""), \
+                patched("find_claude", return_value="/bin/claude"), \
+                patched("find_hc", return_value=""), \
                 unittest.mock.patch.object(d.shutil, "which", return_value=None), \
                 unittest.mock.patch.object(d.os, "access", return_value=False), \
-                unittest.mock.patch.object(d, "claude_argv", return_value=inner), \
+                patched("claude_argv", return_value=inner), \
                 unittest.mock.patch.object(d.subprocess, "run", side_effect=lambda argv, **k: ran.append(argv)):
             how, err = d.launch({"id": "s1", "dir": "/x/web", "model": "opus", "declares": declares})
         self.assertEqual((how, err), ("in a new Terminal window", ""))
@@ -81,7 +82,7 @@ class StartTest(InProcess):
         # A schedule's start goes through launch() with the agent's name.
         with unittest.mock.patch.object(d, "open_in_terminal", return_value=""), \
                 unittest.mock.patch.object(d, "save_schedules"), \
-                unittest.mock.patch.object(d, "launch", return_value=("in tmux", "")) as launch:
+                patched("launch", return_value=("in tmux", "")) as launch:
             d.start_for_schedule({"id": "c1", "agent": "web", "folder": "/x/web"})
         self.assertIn("--settings", d.launch_args(launch.call_args[0][0]))
 
@@ -94,16 +95,16 @@ class ResumeTest(InProcess):
         self.assertEqual(listed[0]["declared"], "web")
         a = {**listed[0], "cwd": HERE}
         with unittest.mock.patch.object(d, "resume_in_terminal", return_value=("", "no herdr terminal")), \
-                unittest.mock.patch.object(d, "launch", return_value=("in tmux", "")) as launch:
+                patched("launch", return_value=("in tmux", "")) as launch:
             d.resume_one(a)
         self.assertEqual(launch.call_args[0][0]["declares"], "web")
         # In its own herdr terminal, the line typed there names it too.
         sent = []
         info = {"state": "live", "cwd": HERE, "pid": 5, "foreground": {"pid": 5}}
         with unittest.mock.patch.object(d, "IS_WINDOWS", False), \
-                unittest.mock.patch.object(d, "hc_address", return_value="t1"), \
-                unittest.mock.patch.object(d, "find_hc", return_value="/bin/hc"), \
-                unittest.mock.patch.object(d, "hc_terminal", return_value=info), \
+                patched("hc_address", return_value="t1"), \
+                patched("find_hc", return_value="/bin/hc"), \
+                patched("hc_terminal", return_value=info), \
                 unittest.mock.patch.object(d.subprocess, "run", side_effect=lambda argv, **k: sent.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")):
             self.assertTrue(d.resume_in_terminal({**a, "terminal": "x"})[0])
         self.assertEqual(sent[-1][-1], f"export PEERLINK_AGENT=web && claude --resume {a['sid']}")

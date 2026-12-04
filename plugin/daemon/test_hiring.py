@@ -18,6 +18,7 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-hiring-test-"))
 
 import peerlinkd  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 d = peerlinkd
 REAL_HARD_STOP = d.hard_stop  # setUp swaps it out; the hard-stop tests call the real one
@@ -49,7 +50,7 @@ class HiringTest(unittest.TestCase):
             return "in a test terminal", ""
         self.trusted, self.real_trust = [], d.trust_folder
         for target, fake in (("launch", fake_launch), ("hard_stop", lambda *a, **k: None), ("trust_folder", self.trusted.append)):
-            p = unittest.mock.patch.object(d, target, fake)
+            p = patched(target, fake)
             p.start()
             self.addCleanup(p.stop)
 
@@ -171,7 +172,7 @@ class HiringTest(unittest.TestCase):
                 self.assertEqual(d.spawns[self.hire(0, space="kid")]["status"], "pending")
             d.spawns.clear()
             # The night guard refuses it in its hours.
-            with unittest.mock.patch.object(d, "night_guard_on", lambda now=None: True):
+            with patched("night_guard_on", lambda now=None: True):
                 status, out = d.request_spawn({"by": "s-lead", "dir": self.dirs[0], "purpose": "one ticket",
                                                "first_prompt": "Do the ticket", "worker": True, "space": "kid"})
                 self.assertEqual(status, 409)
@@ -767,7 +768,7 @@ class HiringTest(unittest.TestCase):
         self.assertEqual([d.night_guard_on(at(h)) for h in (21, 22, 3, 8)], [False, True, True, False])
         d.config["night_guard"] = "1-5"
         self.assertEqual([d.night_guard_on(at(h)) for h in (0, 1, 4, 5)], [False, True, True, False])
-        with unittest.mock.patch.object(d, "night_guard_on", lambda now=None: True):
+        with patched("night_guard_on", lambda now=None: True):
             status, out = d.request_spawn({"by": "s-lead", "dir": self.dirs[0], "purpose": "p", "first_prompt": "f", "worker": True})
         self.assertEqual(status, 409)
         self.assertIn("night guard", out["error"])
@@ -793,14 +794,14 @@ class HerdrLaunchTest(unittest.TestCase):
         # No login shell to ask about an alias, unless a test says otherwise; no herdr app to name tabs.
         # Not on Windows either, whatever this runs on: that path has its own test.
         for target, fake in (("user_shell", lambda: ""), ("name_herdr_tab", lambda *a: None), ("IS_WINDOWS", False)):
-            p = unittest.mock.patch.object(d, target, fake)
+            p = patched(target, fake)
             p.start()
             self.addCleanup(p.stop)
 
     def test_claude_starts_through_your_shell_when_you_have_an_alias_for_it(self):
         def run_with(out):
             return lambda argv, **kw: unittest.mock.Mock(returncode=0, stdout=out, stderr="")
-        with unittest.mock.patch.object(d, "user_shell", lambda: "/bin/zsh"), unittest.mock.patch.dict(os.environ, {"PEERLINK_CLAUDE": ""}):
+        with patched("user_shell", lambda: "/bin/zsh"), unittest.mock.patch.dict(os.environ, {"PEERLINK_CLAUDE": ""}):
             with unittest.mock.patch.object(d.subprocess, "run", run_with("claude: alias\n")):
                 self.assertEqual(d.claude_argv("/bin/claude"), ["/bin/zsh", "-lic", "claude"])
                 self.assertEqual(d.claude_argv("/bin/claude", ["--model", "opus"]), ["/bin/zsh", "-lic", "claude --model opus"])
@@ -859,7 +860,7 @@ class HerdrLaunchTest(unittest.TestCase):
         return [*args, cur]
 
     def windows(self, ps):
-        for p in (unittest.mock.patch.object(d, "IS_WINDOWS", True), unittest.mock.patch.object(d, "windows_shell", lambda: ps),
+        for p in (unittest.mock.patch.object(d, "IS_WINDOWS", True), patched("windows_shell", lambda: ps),
                   unittest.mock.patch.dict(os.environ, {"PEERLINK_CLAUDE": ""})):
             p.start()
             self.addCleanup(p.stop)
@@ -951,7 +952,7 @@ class HerdrLaunchTest(unittest.TestCase):
             calls.append(argv)
             out = {"address": "t42"} if argv[1] == "run" else {"state": "live", "pid": 10, "foreground": {"pid": 11}}
             return unittest.mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
-        with unittest.mock.patch.object(d, "find_claude", lambda: "/bin/claude"), unittest.mock.patch.object(d, "find_hc", lambda: "/bin/hc"), \
+        with patched("find_claude", lambda: "/bin/claude"), patched("find_hc", lambda: "/bin/hc"), \
                 unittest.mock.patch.object(d.subprocess, "run", run):
             how, err = d.launch(sp)
             self.assertEqual((how, err, sp["hc"]), ("in the herdr app (hc attach t42)", "", "t42"))
@@ -981,7 +982,7 @@ class HerdrLaunchTest(unittest.TestCase):
             else:
                 out = {"address": "t42"}
             return unittest.mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
-        with unittest.mock.patch.object(d, "find_claude", lambda: "/bin/claude"), unittest.mock.patch.object(d, "find_hc", lambda: "/bin/hc"), \
+        with patched("find_claude", lambda: "/bin/claude"), patched("find_hc", lambda: "/bin/hc"), \
                 unittest.mock.patch.object(d.subprocess, "run", run):
             self.assertEqual(d.launch(sp)[1], "")
         argv = next(a for a in calls if a[1] == "run")
@@ -1003,7 +1004,7 @@ class HerdrLaunchTest(unittest.TestCase):
                     calls.append(argv)
                     out = {"terminals": []} if argv[1] == "ls" else {"state": "live", "pid": lead_pid} if argv[1] == "get" else {"address": "t42"}
                     return unittest.mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
-                with unittest.mock.patch.object(d, "find_claude", lambda: "/bin/claude"), unittest.mock.patch.object(d, "find_hc", lambda: "/bin/hc"), \
+                with patched("find_claude", lambda: "/bin/claude"), patched("find_hc", lambda: "/bin/hc"), \
                         unittest.mock.patch.object(d.subprocess, "run", run):
                     self.assertEqual(d.launch(sp)[1], "")
                 argv = next(a for a in calls if a[1] == "run")
@@ -1036,7 +1037,7 @@ class HerdrLaunchTest(unittest.TestCase):
                     calls.append(argv)
                     out = {"terminals": []} if argv[1] == "ls" else {"state": "live", "pid": pids.get(argv[2], 0)} if argv[1] == "get" else {"address": "t42"}
                     return unittest.mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
-                with unittest.mock.patch.object(d, "find_claude", lambda: "/bin/claude"), unittest.mock.patch.object(d, "find_hc", lambda: "/bin/hc"), \
+                with patched("find_claude", lambda: "/bin/claude"), patched("find_hc", lambda: "/bin/hc"), \
                         unittest.mock.patch.object(d.subprocess, "run", run), unittest.mock.patch.object(d, "space_of", lambda r: ("hq", "", "")), \
                         unittest.mock.patch.object(d, "lead_rec", lambda space: d.sessions["s-lead9"] if space == "shopfront" else None):
                     self.assertEqual(d.launch(sp)[1], "")
@@ -1052,7 +1053,7 @@ class HerdrLaunchTest(unittest.TestCase):
             if argv[0] == "/bin/hc":
                 return unittest.mock.Mock(returncode=1, stdout="", stderr="no server")
             return unittest.mock.Mock(returncode=1 if "has-session" in argv else 0, stdout="", stderr="")
-        with unittest.mock.patch.object(d, "find_claude", lambda: "/bin/claude"), unittest.mock.patch.object(d, "find_hc", lambda: "/bin/hc"), \
+        with patched("find_claude", lambda: "/bin/claude"), patched("find_hc", lambda: "/bin/hc"), \
                 unittest.mock.patch.object(d.shutil, "which", lambda n: "/bin/tmux" if n == "tmux" else None), \
                 unittest.mock.patch.object(d.subprocess, "run", run):
             how, err = d.launch(sp)
@@ -1067,8 +1068,8 @@ class HerdrLaunchTest(unittest.TestCase):
         def run(argv, **kw):
             seen.append(os.path.basename(argv[0]))
             return unittest.mock.Mock(returncode=1 if "has-session" in argv else 0, stdout="", stderr="")
-        with unittest.mock.patch.dict(d.config, {"use_herdr": False}), unittest.mock.patch.object(d, "find_claude", lambda: "/bin/claude"), \
-                unittest.mock.patch.object(d, "find_hc", lambda: "/bin/hc"), \
+        with unittest.mock.patch.dict(d.config, {"use_herdr": False}), patched("find_claude", lambda: "/bin/claude"), \
+                patched("find_hc", lambda: "/bin/hc"), \
                 unittest.mock.patch.object(d.shutil, "which", lambda n: "/bin/tmux" if n == "tmux" else None), \
                 unittest.mock.patch.object(d.subprocess, "run", run):
             how, err = d.launch(sp)

@@ -13,6 +13,7 @@ os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-inbox-o
 
 import discordlink  # noqa: E402
 import peerlinkd  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 from rig import Rig  # noqa: E402
 
 
@@ -159,7 +160,7 @@ class WhereThingsForYouGoTest(unittest.TestCase):
         peerlinkd.resume_ask.clear()
         peerlinkd.resume_ask.update({"id": "b5", "created": peerlinkd.time.time(), "status": "pending", "note": "", "agents": []})
         worker = lambda r: {"worker": True} if r and r.get("id") == "s-web" else None  # noqa: E731
-        with unittest.mock.patch.object(peerlinkd, "worker_spawn", worker), unittest.mock.patch.object(peerlinkd, "task_message") as told:
+        with patched("worker_spawn", worker), unittest.mock.patch.object(peerlinkd, "task_message") as told:
             peerlinkd.resume_in_a_terminal(peerlinkd.resume_ask, wait_s=1)
         self.assertEqual(told.call_args.kwargs["prefer"]["id"], "s-quiet")
         self.assertEqual(peerlinkd.resume_ask["told"], "quiet")

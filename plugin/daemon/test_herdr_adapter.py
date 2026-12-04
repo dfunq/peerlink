@@ -13,6 +13,7 @@ if "peerlinkd" not in sys.modules:
 
 import herdr_adapter  # noqa: E402
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 def space(sid, name, folder="/work", machine=""):
@@ -122,7 +123,7 @@ class HerdrAdapterTest(unittest.TestCase):
         keys = list(d.DEFAULT_CONFIG)
         self.assertEqual(keys[keys.index("use_herdr") + 1], "herdr_first")
         done = mock.Mock(returncode=1, stdout="")
-        with mock.patch.object(d, "find_hc", return_value="/hc"), \
+        with patched("find_hc", return_value="/hc"), \
                 mock.patch.object(d.subprocess, "run", return_value=done) as run:
             with mock.patch.dict(d.config, {"herdr_first": False}):
                 self.assertEqual(d.hc_terminal("t1"), {})

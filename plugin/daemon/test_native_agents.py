@@ -9,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agentfiles  # noqa: E402
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class Homes(unittest.TestCase):
@@ -110,13 +111,13 @@ class DaemonTest(Homes):
         d.migrate_named()
         trusted = []
         done = mock.Mock(returncode=0, stdout='{"address": "t4"}', stderr="")
-        with mock.patch.object(d, "find_hc", return_value="/hc"), \
-                mock.patch.object(d, "hc_app_space", return_value=""), \
-                mock.patch.object(d, "trust_folder", side_effect=trusted.append), \
-                mock.patch.object(d, "claude_trusts", return_value=False), \
+        with patched("find_hc", return_value="/hc"), \
+                patched("hc_app_space", return_value=""), \
+                patched("trust_folder", side_effect=trusted.append), \
+                patched("claude_trusts", return_value=False), \
                 mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}), \
                 mock.patch.object(d, "IS_WINDOWS", False), \
-                mock.patch.object(d, "claude_argv", lambda claude, extra=(): [claude, *extra]), \
+                patched("claude_argv", lambda claude, extra=(): [claude, *extra]), \
                 mock.patch.object(d.subprocess, "run", return_value=done) as run, \
                 mock.patch("builtins.print"):
             self.assertEqual(d.run_defined(d.named_agent("web"), "claude", folder, ["--agent", "web"]), 0)

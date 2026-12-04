@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-agent-ids-test-")
 
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class AgentIds(unittest.TestCase):
@@ -52,7 +53,7 @@ class AgentIds(unittest.TestCase):
     def test_deleting_an_agent_clears_it_from_the_spawns_that_named_it(self):
         d.agents["a30"] = {"id": "a30", "cwd": "/tmp/nowhere"}
         d.spawns["s12"] = {"id": "s12", "agent": "a30", "worker": True, "status": "retired"}
-        with unittest.mock.patch.object(d, "save_spawns", lambda: None), unittest.mock.patch.object(d, "save_config", lambda: None):
+        with patched("save_spawns", lambda: None), unittest.mock.patch.object(d, "save_config", lambda: None):
             code, _ = d.delete_agent("a30")
         self.assertEqual(code, 200)
         self.assertNotIn("agent", d.spawns["s12"])
