@@ -533,6 +533,7 @@ You can change these in the web UI, with `peerlink config <name> <value>`, or in
 | `local_name` | peerlink.local | The web UI's name on this machine: `http://peerlink.local:7899`. The daemon publishes it over Bonjour (`dns-sd` on macOS, `avahi-publish` on Linux), pointing at 127.0.0.1, with no sudo or hosts file. `peerlink.localhost:7899` also works in Chrome, Edge and Firefox on any OS. Sign-in links use the name once it resolves. Empty turns it off. A restart applies it |
 | `resume_after_reboot` | true | After a reboot, ask you whether to resume the agents that were running (see [After a restart](#starting-and-ending-agents)); web UI only |
 | `start_at_login` | false | Start the daemon when you log in; web UI only |
+| `herdr_first` | false | Follow herdr's event stream and record herdr spaces and which agents are present (the first step of the herdr-first rewrite). Lookups through `hc get` and `hc ls` are unchanged |
 | `remotes`, `listen_host`, `token` | | Settings for linking daemons across machines |
 
 `PEERLINK_PORT` and `PEERLINK_HOME` override the port and the data directory, and `PEERLINK_HOSTNAME` the host name other machines know this one by.

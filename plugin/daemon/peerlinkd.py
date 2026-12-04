@@ -78,11 +78,12 @@ def page_csp(html):
 UI_CSP = page_csp(UI_HTML)
 import agentfiles  # noqa: E402
 import reboot  # noqa: E402
+import herdr_adapter  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
-              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py")
+              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -241,6 +242,7 @@ DEFAULT_CONFIG = {
     "lead_only_spaces": "ops",  # spaces whose hires only their own lead's auto-approve covers, never a lead above, comma separated; set only from the web UI
     "worktree_root": "~/Repos/worktrees",  # request_spawn's worktrees go in <this>/<repo>/<branch> unless dir names a folder; set only from the web UI
     "use_herdr": True,  # start agents in herdr's terminals when herdr (hc) is installed; off, or without herdr, tmux or Terminal as before
+    "herdr_first": False,  # follow hc's event stream and record herdr spaces and which agents are present (herdr_spaces, herdr_agents); lookups by hc get/ls are unchanged
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
@@ -6808,6 +6810,67 @@ def hc_app_space(hc, cwd, pid=0):
     return found
 
 
+herdr_spaces = {}  # herdr space id -> the last {id, name, folder, machine} from the adapter
+herdr_agents = {}  # herdr terminal address -> the last {id, name, space, labels}
+herdr_started = [False]  # the adapter thread has been started
+herdr_warned = [False]
+
+
+def note_herdr_space(change, space):
+    """Record a herdr space the adapter reported. Ignored while herdr_first is off."""
+    if not config.get("herdr_first"):
+        return
+    sid = str((space or {}).get("id") or "")
+    if not sid:
+        return
+    with lock:
+        if change == "removed":
+            herdr_spaces.pop(sid, None)
+        else:
+            herdr_spaces[sid] = dict(space)
+    log("herdr", "space", change, sid, (space or {}).get("name") or "")
+
+
+def note_herdr_agent(change, agent):
+    """Record an agent the adapter says is present or has left. Ignored while herdr_first is off."""
+    if not config.get("herdr_first"):
+        return
+    tid = str((agent or {}).get("id") or "")
+    if not tid:
+        return
+    with lock:
+        if change == "left":
+            herdr_agents.pop(tid, None)
+        else:
+            herdr_agents[tid] = dict(agent)
+    log("herdr", "agent", change, tid, (agent or {}).get("name") or "")
+
+
+def start_herdr():
+    """Follow hc's event stream for spaces and agent presence, when herdr_first is on. Once."""
+    if herdr_started[0] or not config.get("herdr_first"):
+        return
+    hc = find_hc()
+    if not hc:
+        if not herdr_warned[0]:
+            herdr_warned[0] = True
+            log("herdr", "herdr_first is on and hc isn't installed")
+        return
+    herdr_started[0] = True
+    adapter = herdr_adapter.HerdrAdapter(
+        herdr_adapter.HcConnect([hc, "connect"]), on_space=note_herdr_space, on_agent=note_herdr_agent)
+
+    def run():
+        try:
+            adapter.run()
+        except Exception as err:  # the stream ending, or hc failing, must not stop the daemon
+            log("herdr", "adapter stopped:", repr(err))
+        finally:
+            herdr_started[0] = False  # the next start_herdr (a config save or restart) can try again
+
+    threading.Thread(target=run, name="herdr", daemon=True).start()
+
+
 def lead_terminal(terminal_key):
     """The hc address of the terminal a lead runs in, when its terminal key ('hc:t7@123') still names a live terminal
     running that shell; '' otherwise (hc hands an ended terminal's address to the next one)."""
@@ -9166,6 +9229,8 @@ class Handler(BaseHTTPRequestHandler):
                     config.update({k: v for k, (v, _) in checked.items()})
                     save_config()
                 forget_spaces()
+                if config.get("herdr_first"):
+                    start_herdr()
                 why = sync_autostart() if "start_at_login" in checked else ""
                 return self.reply(200, {**config, **({"start_at_login_error": why} if why else {})})
 
@@ -10031,6 +10096,7 @@ def serve():
     start_slack()
     start_teams()
     start_agents()
+    start_herdr()
     try:
         write_launcher()
     except OSError as err:

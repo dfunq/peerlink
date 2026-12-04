@@ -81,7 +81,7 @@ All three are text. A space or agent has a list of up to 16 refs, without duplic
 or starting spaces clean, drops its refs.
 
 **Migration.** Loading state written before refs existed gives every agent `refs: []` and the config an empty
-`space_refs`. Malformed refs are dropped on load. Nothing writes refs yet: the herdr adapter (planned)
+`space_refs`. Malformed refs are dropped on load. Nothing writes refs yet: the herdr adapter (`herdr_adapter.py`, behind `herdr_first`)
 will be the first writer, through `set_space_refs` and `set_agent_refs` in `peerlinkd.py`. Refs aren't shown or set
 through the HTTP API in protocol version 1.
 
