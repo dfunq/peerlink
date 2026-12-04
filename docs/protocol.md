@@ -113,7 +113,7 @@ The daemon listens on `127.0.0.1:7899` (`PEERLINK_PORT`). Requests and answers a
 | Caller | Proves itself with | May use |
 | --- | --- | --- |
 | Agent plugin, CLI, local tools | `X-Peerlink-Key` header (the key in `~/.peerlink/key`) | everything except owner-only routes |
-| A session's own mail | the key plus `X-Peerlink-Secret` (or `secret` in the body), the session's secret | its own messages, inbox and threads |
+| A session's own mail and acts | the key plus `X-Peerlink-Secret` (or `secret` in the body), the session's secret | its own messages, inbox and threads, and every write that names it as `by` or `from` |
 | Your browser | the sign-in cookie from a one-use `/login?t=` link; writes must send a matching `Origin` | everything, including owner-only routes |
 | A paired device (the herdr mod) | `Authorization: Owner <token>` from `POST /api/owner/pair`, approved by you on Touch ID or a chat button; from `127.0.0.1` only, no key | owner-only routes as your browser, short of a few (below) |
 | Another machine's daemon | `X-Peerlink-Token` (the shared `token` setting) | `GET /api/peers` and `POST /api/messages` only |
@@ -158,7 +158,9 @@ All under `/api`. `{sid}` is a session id, `{id}` the object's id.
 
 Send `secret` when registering, empty the first time, and the answer carries the session's secret. Every
 `/sessions/{sid}/*` route below takes it back (`X-Peerlink-Secret`, or `secret` in the body); a session registered
-without one is acted as only by the owner. `/sessions/{sid}/config` answers 400 for a reserved id and 404 for an id
+without one is acted as only by the owner. The same goes for the writes that name the session in the body as `by`:
+`POST /tasks/{id}`, `/tasks/{id}/note`, `/spawns`, `/schedules`, `/schedules/{id}/cancel`, `/rules` and
+`/rules/lead(/confirm)` answer 403 to the key without that session's secret. `/sessions/{sid}/config` answers 400 for a reserved id and 404 for an id
 that isn't a registered session.
 
 | Route | What |
