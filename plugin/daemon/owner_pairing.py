@@ -82,7 +82,7 @@ class Pairings:
             poll = secrets.token_urlsafe(24)
             self.pairs[pid] = {"id": pid, "device": device, "code": code, "poll": digest(poll), "status": "pending",
                                "created": now, "token": None, "token_hash": "", "last_used": 0.0, "via": "",
-                               "fresh_until": 0.0}
+                               "fresh_until": 0.0, "fresh_what": "", "wants": ""}
         shown = f"{code[:3]} {code[3:]}"
         self.log("owner", "pairing", pid, "asked by", device)
         self.ask(f"{device} asks to manage peerlink as you. Approve only if {device} shows the code {shown}.",
@@ -179,19 +179,31 @@ class Pairings:
 
     # Step-up: the riskiest actions ask again, even with a token.
 
-    def step_up(self, pairing, what):
-        """Ask you again for one risky action. (code, body) with the step-up id to poll."""
-        what = re.sub(r"[^\w ,.:'()/-]", "", str(what or "a risky change"))[:120] or "a risky change"
+    def want(self, pairing, what):
+        """Note the risky action this device was just refused (428), as the daemon names it. A step-up asks about
+        that action and no other: the device's own words never reach the prompt."""
+        with self.lock:
+            p = self.pairs.get(pairing["id"])
+            if p:
+                p["wants"] = str(what or "")
+
+    def step_up(self, pairing):
+        """Ask you again for the one risky action this device was last refused. (code, body) with the id to poll."""
         now = self.clock()
         with self.lock:
+            p = self.pairs.get(pairing["id"])
+            what = (p or {}).get("wants") or ""
+            if not what:
+                return 400, {"error": "nothing to confirm: make the call first, and step up when it answers 428"}
+            what = re.sub(r"[^\w ,.:'()/-]", "", what)[:120]
             if any(s["status"] == "pending" and s["pair"] == pairing["id"] for s in self.steps.values()):
                 return 409, {"error": "a confirmation already waits for the owner's answer"}
             sid = f"u{self.next_id}"
             self.next_id += 1
-            self.steps[sid] = {"pair": pairing["id"], "status": "pending", "via": "", "at": now}
+            self.steps[sid] = {"pair": pairing["id"], "status": "pending", "via": "", "at": now, "what": p["wants"]}
         self.ask(f"{pairing['device']} asks to {what}. Confirm only if you just asked for it there.", "",
                  lambda yes, via: self._stepped(sid, yes, via))
-        return 202, {"step_up": sid}
+        return 202, {"step_up": sid, "what": what}
 
     def _stepped(self, sid, yes, via):
         now = self.clock()
@@ -203,6 +215,7 @@ class Pairings:
             p = self.pairs.get(st["pair"])
             if yes and p and p["status"] == "paired":
                 p["fresh_until"] = now + STEP_UP_TTL_S
+                p["fresh_what"] = st["what"]
         self.log("owner", "step-up", sid, "->", st["status"], f"({via})" if via else "")
 
     def step_status(self, pairing, sid):
@@ -212,13 +225,14 @@ class Pairings:
                 return 404, {"error": "no such confirmation"}
             return 200, {"status": st["status"]}
 
-    def fresh(self, pairing):
-        """Whether you said yes again moments ago. A yes covers one risky action: using it spends it."""
+    def fresh(self, pairing, what):
+        """Whether you said yes, moments ago, to this very action. A yes covers that one action: using it spends it,
+        and it never covers another."""
         now = self.clock()
         with self.lock:
             p = self.pairs.get(pairing["id"])
-            if p and p["status"] == "paired" and p["fresh_until"] > now:
-                p["fresh_until"] = 0.0
+            if p and p["status"] == "paired" and p["fresh_until"] > now and what and p.get("fresh_what") == what:
+                p["fresh_until"], p["fresh_what"] = 0.0, ""
                 return True
         return False
 

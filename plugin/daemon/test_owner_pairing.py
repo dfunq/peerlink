@@ -129,26 +129,32 @@ class PairingUnit(unittest.TestCase):
     def test_a_step_up_yes_covers_one_action_for_a_minute(self):
         _, (_, got) = self.pair()
         me = self.p.check(owner(got["token"]))
-        self.assertFalse(self.p.fresh(me))
-        code, out = self.p.step_up(me, "change auto_approve_all")
+        a = "change auto_approve_all"
+        self.assertFalse(self.p.fresh(me, a))
+        self.assertEqual(self.p.step_up(me)[0], 400)  # nothing refused yet, nothing to confirm
+        self.p.want(me, a)
+        code, out = self.p.step_up(me)
         self.assertEqual(code, 202)
         self.assertIn("auto_approve_all", self.prompt.asked[-1]["reason"])
         self.assertEqual(self.p.step_status(me, out["step_up"]), (200, {"status": "pending"}))
         self.prompt.answer(True)
         self.assertEqual(self.p.step_status(me, out["step_up"]), (200, {"status": "yes"}))
-        self.assertTrue(self.p.fresh(me))
-        self.assertFalse(self.p.fresh(me))  # spent
-        self.p.step_up(me, "again")
+        self.assertFalse(self.p.fresh(me, "change worker_cap"))  # another action: not covered
+        self.assertTrue(self.p.fresh(me, a))
+        self.assertFalse(self.p.fresh(me, a))  # spent
+        self.p.want(me, a)
+        self.p.step_up(me)
         self.prompt.answer(True)
         self.clock.t += op.STEP_UP_TTL_S + 1
-        self.assertFalse(self.p.fresh(me))  # stale
+        self.assertFalse(self.p.fresh(me, a))  # stale
 
     def test_a_step_up_no_leaves_it_locked(self):
         _, (_, got) = self.pair()
         me = self.p.check(owner(got["token"]))
-        self.p.step_up(me, "x")
+        self.p.want(me, "x")
+        self.p.step_up(me)
         self.prompt.answer(False)
-        self.assertFalse(self.p.fresh(me))
+        self.assertFalse(self.p.fresh(me, "x"))
 
     def test_the_device_name_in_the_prompt_is_plain(self):
         self.p.start("herdr\nApprove this <b>now</b> " + "x" * 80)
@@ -279,6 +285,23 @@ class PairingScenarioYes(PairingScenario):
         self.assertEqual(self.bare("PUT", "/api/config", {"auto_approve_all": False}, headers=h)[0], 428)
         # A setting that loosens nothing needs no second yes.
         self.assertEqual(self.bare("PUT", "/api/config", {"auto_approve_all": True}, headers=h)[0], 200)
+
+    def test_a_yes_for_one_action_never_covers_another(self):
+        """A leaked token can't get a yes for something harmless and spend it loosening a guard."""
+        _, got = self.pair()
+        h = owner(got["token"])
+        self.assertEqual(self.bare("PUT", "/api/config", {"auto_approve_all": False}, headers=h)[0], 200)
+        code, out = self.bare("POST", "/api/owner/step-up", {"what": "refresh the panel"}, headers=h)
+        self.assertEqual(code, 400, out)  # nothing was refused: nothing to confirm
+        # Action A is refused, so the step-up names A (the daemon's words, not the device's)...
+        self.assertEqual(self.bare("PUT", "/api/config", {"max_live_spawns": 9}, headers=h)[0], 428)
+        code, out = self.bare("POST", "/api/owner/step-up", {"what": "refresh the panel"}, headers=h)
+        self.assertEqual(code, 202, out)
+        self.assertIn("max_live_spawns", out["what"])
+        self.assertNotIn("refresh", out["what"])
+        self.rig.wait(lambda: self.bare("GET", f"/api/owner/step-up/{out['step_up']}", headers=h)[1].get("status") == "yes")
+        # ...and the yes doesn't cover action B.
+        self.assertEqual(self.bare("PUT", "/api/config", {"auto_approve_all": True}, headers=h)[0], 428)
 
     def test_approving_a_rule_asks_again(self):
         agent = self.rig.agent("asker")

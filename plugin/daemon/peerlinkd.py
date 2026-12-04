@@ -10521,7 +10521,8 @@ def owner_refused(rest, method, body, owner):
     if any(rest[:len(r)] == r for r in OWNER_NEVER) or (method != "GET" and rest[:1] and rest[0] in OWNER_NEVER_WRITE):
         return 403, {"error": "a paired device can't do this: it's done in the web UI, in your browser"}
     what = owner_risky(rest, method, body)
-    if what and not owner_pairs.fresh(owner):
+    if what and not owner_pairs.fresh(owner, what):
+        owner_pairs.want(owner, what)
         return 428, {"error": f"{what} needs a fresh confirmation: POST /api/owner/step-up first", "step_up": what}
     return None
 
@@ -10552,7 +10553,7 @@ def owner_api(rest, method, h):
     if rest == ["me"] and method == "GET":
         return 200, {"pair": me["id"], "device": me["device"]}
     if rest == ["step-up"] and method == "POST":
-        return owner_pairs.step_up(me, body.get("what"))
+        return owner_pairs.step_up(me)  # the action it was refused, as the daemon named it; a "what" sent is ignored
     if len(rest) == 2 and rest[0] == "step-up" and method == "GET":
         return owner_pairs.step_status(me, rest[1])
     return 404, {"error": "not found"}
