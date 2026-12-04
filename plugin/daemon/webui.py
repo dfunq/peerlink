@@ -509,6 +509,7 @@ b,strong{font-weight:600}
 
 <section id="controls"><h1>Controls</h1><p class="lead">Sign-in, the key, and the daemon.</p>
 <div class="plat static"><div class="psum"><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/></svg></span><span class="ptitle"><b>Browsers</b><span class="psub"><span id="browsers"></span></span></span><span class="pact"><button class="ghost" data-act="logout">Sign out here</button> <button class="ghost" data-act="logout-all">Sign out everywhere</button></span></div></div>
+<div class="plat static"><div class="psum"><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg></span><span class="ptitle"><b>Paired devices</b><span class="psub"><span id="paired">none: the herdr mod pairs with Touch ID or a chat button, and loses it when the daemon restarts</span></span></span><span class="pact" id="pairedact"></span></div></div>
 <div class="plat static"><div class="psum"><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15.5 7.5a4.5 4.5 0 1 1-6.36 6.36A4.5 4.5 0 0 1 15.5 7.5zM15.5 7.5 21 2M18 5l2 2"/></svg></span><span class="ptitle"><b>Key</b><span class="psub">Agents and sign-in links use the key in <span class="mono" id="keypath"></span>. Rotating it signs out every browser.</span></span><span class="pact"><button class="ghost" data-act="rotate">Rotate key</button></span></div></div>
 <div class="plat static"><div class="psum"><span class="plogo" style="background:var(--acc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg></span><span class="ptitle"><b>Daemon</b><span class="psub">Agents reconnect by themselves after a restart. Queued messages are kept.</span></span><span class="pact"><button class="ghost" data-act="restart">Restart daemon</button></span></div></div>
 <div class="plat static"><div class="psum"><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></span><span class="ptitle"><b>Start clean</b><span class="psub">Clear what you tick. Rules, settings, chat channels, outside clients and the key stay. Running agents stay, and the files are copied to a backup first.</span>
@@ -587,6 +588,12 @@ const J={'Content-Type':'application/json'};
 const tilde=p=>String(p||'').replace(/^\/Users\/[^/]+/,'~');
 // Signed out (the cookie expired, or every browser was signed out): say so and stop polling, rather than reload.
 let signedOut=false;
+let pairedAt=0;
+async function loadPaired(){if(Date.now()-pairedAt<5000)return;pairedAt=Date.now();
+  let d;try{d=await api('/api/owner/devices')}catch(e){return}const list=(d.devices||[]).filter(x=>x.status==='paired');
+  $('#paired').textContent=list.length?list.map(x=>`${x.device} (${x.id}, approved ${x.approved_via})`).join('; '):'none: the herdr mod pairs with Touch ID or a chat button, and loses it when the daemon restarts';
+  $('#pairedact').innerHTML=list.map(x=>`<button class="ghost" data-act="unpair" data-pair="${esc(x.id)}" data-name="${esc(x.device)}">Unpair ${esc(x.device)}</button>`).join(' ')}
+setInterval(()=>{if(!signedOut&&!document.hidden)loadPaired()},5000);  // its own fetch: a pairing changes nothing the stream sends
 async function api(p,o){const r=await fetch(p,o);if(r.status===401){signedOut=true;$('#signedout').style.display='block';throw new Error('signed out')}return r.json()}
 const post=(p,b)=>api(p,{method:'POST',headers:J,body:JSON.stringify(b||{})});
 let offList=[];  // agents not running now, from the last snapshot
@@ -1226,6 +1233,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
   if(t.dataset.sel!==undefined){sel=sel===t.dataset.sel?'':t.dataset.sel;editing=false;refresh(true);return}
   if(t.dataset.close!==undefined){sel='';editing=false;refresh(true);return}
   const act=t.dataset.act;if(!act)return;
+  if(act==='unpair'&&await ask(`Unpair ${t.dataset.name}? It has to pair again, with you there, to act as you.`)){await api('/api/owner/devices/'+encodeURIComponent(t.dataset.pair),{method:'DELETE'});pairedAt=0;loadPaired()}
   if(act==='logout'){await post('/api/web/logout');location.reload()}
   if(act==='logout-all'&&await ask('Sign out every browser, including this one?')){await post('/api/web/logout',{all:true});location.reload()}
   if(act==='rotate'&&await ask('Rotate the key? Every browser is signed out; agents pick up the new key by themselves.')){await post('/api/key/rotate');location.reload()}
