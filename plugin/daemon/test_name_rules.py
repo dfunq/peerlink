@@ -75,7 +75,7 @@ class NameRules(unittest.TestCase):
         sid, secret, _ = self.session("shop")
         for name in ("user", USER, f"{USER} (web UI)", "discord:1", "peerlink"):
             with self.subTest(name=name):
-                self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})[0], 400)
+                self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})[0], 400)
                 code, out = self.rig.call("POST", "/api/messages", {"from": sid, "to": boss.sid, "text": "hi", "secret": secret,
                                                                     "from_name": name, "from_host": "elsewhere"})
                 self.assertEqual(code, 200, out)
@@ -94,7 +94,7 @@ class NameRules(unittest.TestCase):
         sid, secret, _ = self.session("shop")
         for name in (victim, victim[:8], victim[:13], victim.upper(), "deadbeef", "12345678-90ab"):
             with self.subTest(name=name):
-                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})
                 self.assertEqual(code, 400, out)
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
                 self.assertEqual(code, 400, out)
@@ -106,13 +106,13 @@ class NameRules(unittest.TestCase):
                 self.assertEqual(out["to"], "victim", out)
         for name in ("cafe", "decaf-bot", "build-2024"):
             with self.subTest(control=name):
-                self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})[0], 200)
+                self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})[0], 200)
 
     def test_a_rename_or_nickname_never_takes_a_posing_or_routed_name(self):
         sid, secret, _ = self.session("shop")
         for name in self.POSING + self.ROUTED + ("", "  "):
             with self.subTest(name=name):
-                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})
                 self.assertEqual(code, 400, out)
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
                 if name.strip():
@@ -120,7 +120,7 @@ class NameRules(unittest.TestCase):
                 self.assertEqual(self.name_of(sid), "shop")
         for i, name in enumerate(self.PLAIN):
             with self.subTest(control=name):
-                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})
                 self.assertEqual(code, 200, out)
                 self.assertEqual(self.name_of(sid), name)
                 nick = f"{name}-{i}"
@@ -165,7 +165,7 @@ class NameRules(unittest.TestCase):
                 for got in (shown, m["from_name"]):
                     self.assertFalse(any(unicodedata.category(c) == "Cf" or c in "\u3164\u034f\ufe0f" for c in got), repr(got))
                     self.assertRegex(got, r"(^|-)agent(-\d+)?$")
-                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})
                 self.assertEqual(code, 400, out)
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
                 self.assertEqual(code, 400, out)
@@ -178,7 +178,7 @@ class NameRules(unittest.TestCase):
         sid, secret, _ = self.session("shop")
         for name in ("helper\x85", "help\x9b31mer", "\x80helper", "helper\x9f"):
             with self.subTest(name=name):
-                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})
                 self.assertEqual(code, 400, out)
                 self.assertIn("control", out["error"])
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
@@ -190,7 +190,7 @@ class NameRules(unittest.TestCase):
         got = self.session("shop\x9b2J")[2]
         self.assertFalse(any(unicodedata.category(c) == "Cc" for c in got), repr(got))
         # Control: Latin-1 letters next to the C1 range are kept.
-        self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": "h\u00e9lper\u00a0x"})[0], 200)
+        self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": "h\u00e9lper\u00a0x", "secret": secret})[0], 200)
 
     def test_an_invisible_character_never_reaches_a_name(self):
         boss = self.rig.agent("boss")
@@ -204,7 +204,7 @@ class NameRules(unittest.TestCase):
         # Chosen (rename, nickname, a spawn's name): refused, saying why.
         for name in ("helper\u200b", "\u202ehelper", "help\u00ader", "helper\ufe0f"):
             with self.subTest(name=name):
-                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name, "secret": secret})
                 self.assertEqual(code, 400, out)
                 self.assertIn("invisible", out["error"])
                 code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
@@ -213,7 +213,7 @@ class NameRules(unittest.TestCase):
                                                                  "first_prompt": "go", "name": name})
                 self.assertEqual(code, 400, out)
         # Control: the same name without them is taken.
-        self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": "helper"})[0], 200)
+        self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": "helper", "secret": secret})[0], 200)
         self.assertEqual(self.name_of(sid), "helper")
 
 
