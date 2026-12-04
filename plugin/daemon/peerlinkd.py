@@ -34,7 +34,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import quote
 
 if os.name == "nt":
     # The daemon has no console on Windows (it's started detached), so each console program it runs (hc, tasklist,
