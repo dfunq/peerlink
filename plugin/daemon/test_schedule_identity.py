@@ -11,21 +11,44 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-schedule-identity-test-")
 
 import peerlinkd as d  # noqa: E402
+import schedules  # noqa: E402
+
+
+class patched:
+    """Patch a daemon name where schedule code reads it: what schedules.py defines is imported back into peerlinkd,
+    so it is patched in both."""
+
+    def __init__(self, name, new):
+        self.ps = [unittest.mock.patch.object(m, name, new) for m in (d, schedules) if hasattr(m, name)]
+
+    def start(self):
+        for p in self.ps:
+            p.start()
+
+    def stop(self):
+        for p in reversed(self.ps):
+            p.stop()
+
+    def __enter__(self):
+        self.start()
+
+    def __exit__(self, *exc):
+        self.stop()
 
 
 class ScheduleIdentity(unittest.TestCase):
     def setUp(self):
         d.load_config()
         for value in ("agents", "agent_of", "sessions", "schedules", "inboxes", "starting", "name_claims"):
-            p = unittest.mock.patch.object(d, value, {})
+            p = patched(value, {})
             p.start()
             self.addCleanup(p.stop)
         for fn in ("save_config", "save_schedules", "save_agents"):
-            p = unittest.mock.patch.object(d, fn, lambda: None)
+            p = patched(fn, lambda: None)
             p.start()
             self.addCleanup(p.stop)
         self.launched = []
-        p = unittest.mock.patch.object(d, "launch", lambda sp: (self.launched.append(sp) or ("in tmux (tmux attach -t x)", "")))
+        p = patched("launch", lambda sp: (self.launched.append(sp) or ("in tmux (tmux attach -t x)", "")))
         p.start()
         self.addCleanup(p.stop)
         self.folder = tempfile.mkdtemp(prefix="hq-")
@@ -91,7 +114,7 @@ class ScheduleIdentity(unittest.TestCase):
         self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")
         c = self.schedule("notes", agent_id="a1")
         pane = {"state": "live", "pid": 811, "foreground": {"pid": 811, "argv": ["claude", "--model", "opus"]}}
-        with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane if addr == "t15" else {}):
+        with patched("hc_terminal", lambda addr: pane if addr == "t15" else {}):
             sent = self.run_schedule(c)
         self.assertEqual(self.launched, [])
         self.assertEqual([m["to"] for m in sent], ["agent:notes"])
@@ -106,7 +129,7 @@ class ScheduleIdentity(unittest.TestCase):
             self.launched.clear()
             d.starting.clear()
             c = self.schedule("notes", agent_id="a1")
-            with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane):
+            with patched("hc_terminal", lambda addr: pane):
                 self.run_schedule(c)
             self.assertEqual(len(self.launched), 1, pane)
 
@@ -126,7 +149,7 @@ class ScheduleIdentity(unittest.TestCase):
         self.agent("a1", "s-notes", "notes", live=False, terminal="hc:t15@811")
         c = self.schedule("notes", agent_id="a1")
         pane = {"state": "live", "pid": 811, "foreground": {"pid": 812, "argv": ["node", "server.js"]}}
-        with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane):
+        with patched("hc_terminal", lambda addr: pane):
             self.run_schedule(c)
         self.assertEqual(len(self.launched), 1)
 
@@ -136,7 +159,9 @@ class ScheduleIdentity(unittest.TestCase):
         stubs = {"time": unittest.mock.Mock(time=lambda: at, strftime=time.strftime, localtime=time.localtime),
                  "schedule_told": lambda c, text: told.append(text), "save_running": lambda now: None,
                  "spawns": {}, "rules": {}, "append_log": lambda rec: None}
-        with unittest.mock.patch.multiple(d, **stubs), unittest.mock.patch.object(d, "last_tidy", [at]):
+        moved = {k: v for k, v in stubs.items() if hasattr(schedules, k)}
+        with unittest.mock.patch.multiple(d, **stubs), unittest.mock.patch.multiple(schedules, **moved), \
+                patched("last_tidy", [at]):
             d.reap()
         return told
 
@@ -145,7 +170,7 @@ class ScheduleIdentity(unittest.TestCase):
         d.sessions.clear()  # the session was dropped; Claude is still open in its pane
         c = self.schedule("notes", agent_id="a1", cron="")
         pane = {"state": "live", "pid": 811, "foreground": {"pid": 811, "argv": ["claude"]}}
-        with unittest.mock.patch.object(d, "hc_terminal", lambda addr: pane):
+        with patched("hc_terminal", lambda addr: pane):
             [held] = self.run_schedule(c)
         self.assertEqual(self.launched, [])
         t0 = held["ts"]
