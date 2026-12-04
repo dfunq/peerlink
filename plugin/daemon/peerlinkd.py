@@ -538,6 +538,9 @@ def rotate_key():
         key[0] = write_key()
         web_sessions.clear()
         used_nonces.clear()
+        # Every delivery mark comes from the key: until a session echoes its new one, its hook would drop a socket
+        # delivery as a stranger's, so the inbox carries its messages.
+        mark_held.clear()
         save_web_sessions()
 
 
