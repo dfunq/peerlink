@@ -39,7 +39,7 @@ PEERLINK_HOME=/tmp/peerlink-dev PEERLINK_PORT=7998 python3 plugin/daemon/peerlin
 - `plugin/daemon/discordlink.py`: the Discord bot.
 - `plugin/daemon/peerlink_mcp.py`: the MCP endpoint for clients outside Claude Code.
 
-[How it works](docs/reference.md#how-it-works) in the reference covers the design.
+[How it works](docs/reference.md#how-it-works) in the reference covers the design. [docs/protocol.md](docs/protocol.md) describes the daemon's objects, HTTP routes, event stream and agent tools, with its version; change its version when you break a client of it.
 
 ## Tests
 

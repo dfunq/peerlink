@@ -48,7 +48,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: layout, tests, rules for changes.
 ## herdr
 
 - peerlink must never require herdr. The `hc` launcher is used only when herdr is installed and `use_herdr` is on.
-- peerlink's own herdr-app panels (`peerlink-spaces`, `peerlink-agents`) are generated from `plugin/daemon/herdr_mod.py`. A new release overwrites any live-patched copy in `~/.config/herdr-app/mods/`. herdr-app keeps the agents-list sort in memory, so editing `shared.json` while it runs has no effect. A `turn.step` hook must be an `async function*`.
+- peerlink no longer generates herdr-app panels: `herdr_mod.py` and the herdr sync went in 0.10.0. The panels live in the herdr-mods repo, and **Install herdr mods** (`install_herdr_mods` in `peerlinkd.py`) copies them from `herdr_mods_source` into `~/.config/herdr-app/mods/`, so an install overwrites any live-patched copy there. herdr-app keeps the agents-list sort in memory, so editing `shared.json` while it runs has no effect. A `turn.step` hook must be an `async function*`.
 - Restart an agent in its herdr pane: SIGTERM its `claude` process, then `hc send <terminal> ...` with `HC_TERMINAL_ID` unset.
 - The user's other herdr mods live in [herdr-mods](https://github.com/dfunq/herdr-mods), which has its own release flow (see its CLAUDE.md).
 
