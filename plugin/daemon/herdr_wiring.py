@@ -507,6 +507,81 @@ def lead_terminal(terminal_key):
     return addr if info.get("state") == "live" and int(info.get("pid") or 0) == pid else ""
 
 
+# A hire's herdr terminal once its agent is gone. hc removes it when its program exits (hc run --rm), but the herdr
+# app marks the terminals it shows `keep`, so after hc restarts one whose agent had exited comes back as a bare shell
+# under the hire's name, and nothing ever ends it. close_spent_hires ends those, and only those: peerlink started it
+# (its peerlink.spawn label), no agent from that spawn is live, the spawn is older than SPENT_IDLE_S, the program in
+# front is a shell (never claude, never something the person runs in it), and it looked the same SPENT_IDLE_S ago.
+SPENT_EVERY_S = 300
+SPENT_IDLE_S = 600
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "powershell", "cmd"}
+_spent = {}  # hc address -> (first seen spent, its fingerprint then)
+_spent_last = [0.0]
+
+
+def _shell_in_front(t):
+    fg = t.get("foreground") or {}
+    argv = fg.get("argv") or ([] if fg else t.get("argv") or [])
+    prog = os.path.basename(str(argv[0])) if argv else ""
+    prog = prog.lstrip("-").lower()
+    prog = prog[:-4] if prog.endswith(".exe") else prog
+    return prog in SHELLS
+
+
+def spent_hires(now):
+    """The addresses of hire terminals to close now (see close_spent_hires); remembers the ones seen spent once."""
+    hc = pl.find_hc()
+    if not hc:
+        return []
+    try:
+        r = subprocess.run([hc, "ls", "--json"], timeout=10, capture_output=True, text=True)
+        terms = (json.loads(r.stdout).get("terminals") or []) if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return []
+    seen, close = set(), []
+    for item in terms:
+        address = item.get("address") or ""
+        if not address or item.get("state") != "live":
+            continue
+        t = pl.hc_terminal(address)
+        sid = (t.get("labels") or {}).get("peerlink.spawn") or ""
+        if not sid or t.get("state") != "live" or not _shell_in_front(t):
+            continue
+        with pl.lock:
+            sp = pl.spawns.get(sid) or {}
+            if sp and (pl.agent_session(pl.spawn_agent(sp)) or now - (sp.get("updated") or 0) < SPENT_IDLE_S):
+                continue
+            if any(hc_address(r.get("terminal")) == address for r in pl.sessions.values() if pl.is_live(r, now)):
+                continue  # an agent still reports from it, whatever runs in front
+        mark = (t.get("pid"), (t.get("foreground") or {}).get("pid"), t.get("turn"), t.get("status_ms"))
+        seen.add(address)
+        first = _spent.get(address)
+        if not first or first[1] != mark:
+            _spent[address] = (now, mark)
+        elif now - first[0] >= SPENT_IDLE_S:
+            close.append((address, sid, t.get("name") or ""))
+    for address in [a for a in _spent if a not in seen]:
+        _spent.pop(address)
+    return close
+
+
+def close_spent_hires(now):
+    """End and remove hire terminals left as bare shells; the herdr app drops their tabs with them. Every SPENT_EVERY_S,
+    outside the daemon lock (it asks hc, which can be slow)."""
+    if now - _spent_last[0] < SPENT_EVERY_S:
+        return
+    _spent_last[0] = now
+    hc = pl.find_hc()
+    for address, sid, name in spent_hires(now):
+        try:
+            subprocess.run([hc, "kill", address], timeout=10, capture_output=True, text=True)
+            subprocess.run([hc, "rm", address], timeout=10, capture_output=True, text=True)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        _spent.pop(address, None)
+        pl.log("herdr", "closed", address, name, "of spawn", sid + ": its agent is gone and only a shell was left")
+
+
 def name_herdr_tab(tab, name):
     """Name a hire's tab in the herdr app, once the app has taken the terminal in. Best effort: without the app
     running the tab just keeps its number. Not with herdr_first on: then the tab names the agent, not the other way."""
