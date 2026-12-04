@@ -231,6 +231,9 @@ SLASH = {"type": 1, "name": "peerlink", "description": "peerlink: your agents", 
     {"type": 1, "name": "cancel", "description": "Cancel a schedule",
      "options": [{"type": 3, "name": "id", "description": "The schedule, like c3", "required": True, "autocomplete": True}]},
     {"type": 1, "name": "resume", "description": "Lift a usage-limit hold, after switching accounts"},
+    {"type": 1, "name": "unpair", "description": "List paired devices, or unpair one, or all",
+     "options": [{"type": 3, "name": "pairing", "description": "The pairing, like p3, or all; left out, the list", "required": False,
+                  "autocomplete": True}]},
 ]}
 
 
@@ -381,6 +384,8 @@ class Bot:
         self.resume = None  # [session id, resume url, last seq]: a dropped connection picks up what it missed
         self.on_command = lambda cmd: ("", None)  # (reply, [(label, id)] buttons) for a /peerlink subcommand
         self.on_autocomplete = lambda cmd: []  # choices for the option being typed
+        # /peerlink unpair: Discord's alone, and answered only to whoever ran it. (reply, None), like on_command.
+        self.on_unpair = lambda cmd: ("Unpairing isn't available here.", None)
         self.stop = threading.Event()
         # Handlers run off the gateway thread, so a slow one (downloads, starting an agent) can't miss heartbeats:
         # messages one at a time in order, button presses and commands each at once, inside Discord's 3 seconds.
@@ -555,15 +560,24 @@ class Bot:
             else:
                 answer_interaction(d["id"], d["token"], 8, {"choices": []})
             return
+        # Paired devices are the owner's remote access: listing or revoking them is the owner's alone, not an allowed user's.
+        if cmd["sub"] == "unpair" and str(user.get("id")) not in self.owner_ids:
+            if d.get("type") == 2:
+                answer_interaction(d["id"], d["token"], 4, {"content": "Only the bot's owner can unpair devices.", "flags": 64})
+            else:
+                answer_interaction(d["id"], d["token"], 8, {"choices": []})
+            return
         try:
             if d.get("type") == 4:
                 return answer_interaction(d["id"], d["token"], 8, {"choices": self.on_autocomplete(cmd)[:25]})
-            text, rows = self.on_command(cmd)
+            text, rows = self.on_unpair(cmd) if cmd["sub"] == "unpair" else self.on_command(cmd)
         except Exception as err:
             self.log("discord", "command failed:", err)
             text, rows = f"That failed: {err}", None
+        # Paired devices are yours to see: that answer shows only to whoever asked (64, ephemeral).
         answer_interaction(d["id"], d["token"], 4, {"content": (text or "Done.")[:2000], "allowed_mentions": {"parse": []},
-                                                    **({"components": components(rows)} if rows else {})})
+                                                    **({"components": components(rows)} if rows else {}),
+                                                    **({"flags": 64} if cmd["sub"] == "unpair" else {})})
 
     def _dispatch(self, kind, d):
         if kind == "READY":
