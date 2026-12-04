@@ -93,15 +93,17 @@ What an agent runs on, beside its refs in `agents.json`:
 {"harness": "claude-code", "model": "", "local": false}
 ```
 
-- `harness`: the program around the model: `claude-code`, `mcp` (a client of the Agents channel), or another, as a
-  short lower-case name.
+- `harness`: the program around the model: `claude-code`, `cursor` (the Cursor CLI), `mcp` (a client of the Agents channel), or another, as a
+  short lower-case name. `claude` is stored as `claude-code`.
 - `model`: the model's name, when known; empty otherwise.
 - `local`: `true` when the model runs on this machine rather than at a provider.
 
-An agent that doesn't run in Claude Code, such as a local model behind an MCP client, is a peer like any other: it
+An agent that doesn't run in Claude Code, such as a local model behind an MCP client or a Cursor agent, is a peer like any other: it
 has a name, a space, refs and a runtime, and the same routes apply to it. Agents saved before `runtime` existed ran in
 Claude Code, and load as `{"harness": "claude-code", "model": "", "local": false}`; a malformed one is reset to that.
-Nothing sets another runtime yet.
+A missing runtime means Claude Code. With `cursor_agents` on, a spawn with `harness` `cursor` is stored as that and
+launched as a visible herdr tab; it is reached through the MCP inbox, and an idle one is woken with `hc send` of a
+fixed sentence, never the message text.
 
 ## Transport and auth
 
@@ -264,6 +266,9 @@ takes it.
 2. **MCP inbox (today, and the fallback).** Queued messages come back in the answer to the session's heartbeat
    (`POST /sessions/{sid}/heartbeat`). The plugin puts them into the running turn, or starts a turn in an idle
    session, and acks them (`POST /sessions/{sid}/ack`). A message not acked is handed again, with backoff.
+   A Cursor agent has no session socket, so this is its path. With `cursor_agents` on, the daemon also runs
+   `hc send <terminal>` with the fixed text `You have new peerlink messages: read your inbox.` so an idle one
+   wakes and reads the inbox. That send never includes the message.
 3. **Channels: not used for now.** Claude Code's channel push (`notifications/claude/channel`) needs a development
    flag and a dialog on every launch until the plugin is allowlisted.
 
