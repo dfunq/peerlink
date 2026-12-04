@@ -16,7 +16,7 @@ SCRIPT = os.path.join(HERE, "peerlink_mcp.py")
 
 class FakeDaemon:
     def __init__(self, space="services"):
-        self.space, self.posted, self.inbox, self.acked = space, [], [], []
+        self.space, self.posted, self.inbox, self.acked, self.headers = space, [], [], [], []
         self.messages = [
             {"id": "m1", "from": "p1", "to": "mcp-voice", "text": "hi"},
             {"id": "m2", "from": "p1", "to": "p2", "text": "not yours"},
@@ -39,6 +39,7 @@ class FakeDaemon:
                 return json.loads(self.rfile.read(n)) if n else {}
 
             def do_GET(self):
+                outer.headers.append((self.path, self.headers.get("X-Peerlink-Secret")))
                 if self.path.startswith("/api/peers"):
                     return self.reply({"space": outer.space, "peers": [{"id": "p1", "name": "billing", "cwd": "/r/b", "busy": False, "token": "x"}]})
                 if self.path.startswith("/api/inbox"):
@@ -60,8 +61,9 @@ class FakeDaemon:
             def do_POST(self):
                 b = self.body()
                 outer.posted.append((self.path, b))
+                outer.headers.append((self.path, self.headers.get("X-Peerlink-Secret")))
                 if self.path == "/api/sessions":
-                    return self.reply({"id": b["id"], "name": b["name"], "config": {"space": outer.space}})
+                    return self.reply({"id": b["id"], "name": b["name"], "config": {"space": outer.space}, "secret": "s3cret"})
                 if self.path.endswith("/heartbeat"):
                     outer.acked += b.get("ack") or []
                     # Handed again until acked, like the real daemon.
@@ -136,6 +138,21 @@ class EndpointTest(unittest.TestCase):
         # check_approval only reads: whether an approval stamped on a message it got still counts.
         self.assertEqual(sorted(t["name"] for t in tools), ["check_approval", "inbox", "list_peers", "send_message"])
         self.assertNotIn("kind", next(t for t in tools if t["name"] == "send_message")["inputSchema"]["properties"])
+
+    def test_asks_for_a_secret_and_shows_it_on_every_later_call(self):
+        self.c.rpc("initialize", {"protocolVersion": "2025-03-26"})
+        reg = next(b for p, b in self.d.posted if p == "/api/sessions")
+        self.assertEqual(reg["secret"], "")  # present: the daemon hands out a secret only to a session that asks
+        self.assertFalse(self.c.tool("send_message", to="billing", text="hello")[0])
+        self.assertTrue(wait_for(lambda: any(p.endswith("/heartbeat") for p, _ in self.d.posted)))
+        later = [(p, h) for p, h in self.d.headers if p != "/api/sessions"]
+        self.assertTrue(later)
+        self.assertEqual({h for _, h in later}, {"s3cret"})
+        beat = next(b for p, b in self.d.posted if p.endswith("/heartbeat"))
+        self.assertEqual(beat["secret"], "s3cret")
+        for f in os.listdir(self.c.home):  # memory only: nothing on disk
+            with open(os.path.join(self.c.home, f), errors="replace") as fh:
+                self.assertNotIn("s3cret", fh.read(), f)
 
     def test_list_peers_trims_fields(self):
         err, out = self.c.tool("list_peers")

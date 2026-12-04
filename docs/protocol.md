@@ -156,6 +156,11 @@ All under `/api`. `{sid}` is a session id, `{id}` the object's id.
 
 ### Sessions (what the agent plugin calls)
 
+Send `secret` when registering, empty the first time, and the answer carries the session's secret. Every
+`/sessions/{sid}/*` route below takes it back (`X-Peerlink-Secret`, or `secret` in the body); a session registered
+without one is acted as only by the owner. `/sessions/{sid}/config` answers 400 for a reserved id and 404 for an id
+that isn't a registered session.
+
 | Route | What |
 | --- | --- |
 | `POST /sessions` | register: `{id, secret, succeeds, name, had_name, agent, cwd, repo, branch, model, busy, summary, plugin, pid, terminal}`; answers the name, config and the session it continues |

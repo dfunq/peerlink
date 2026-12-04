@@ -839,6 +839,9 @@ def load_config(save=True):
     # Spaces' external refs (docs/protocol.md): absent before, and anything malformed is dropped.
     refs = merged.get("space_refs") if isinstance(merged.get("space_refs"), dict) else {}
     merged["space_refs"] = {space: r for space, r in ((clean_space(k), clean_refs(v)) for k, v in refs.items()) if space and r}
+    # Settings once saved for an id that is no agent's (a mute on "user" or "folder:*") are dropped: they held back delivery.
+    if isinstance(merged.get("sessions"), dict):
+        merged["sessions"] = {k: v for k, v in merged["sessions"].items() if not reserved_id(k)}
     config.clear()
     config.update(merged)
     if save:
@@ -4751,6 +4754,14 @@ def unsecured(sid):
 def secret_ok(sid, secret):
     """Whether a caller may act as session `sid` or continue it. One with no secret (an older plugin's) asks for none."""
     return not secret_held(sid) or hmac.compare_digest(session_secrets[sid]["hash"], secret_hash(secret))
+
+
+def secret_proved(sid, secret):
+    """Whether `secret` is session `sid`'s own, for acting as it on its routes. Stricter than secret_ok: a session
+    running with no secret (an older plugin's, or an MCP client's before it asked for one), or one whose secret was let
+    go, proves nothing, so no key holder can move, rename or read the settings of it. Called with the lock held."""
+    s = session_secrets.get(sid) or {}
+    return bool(s.get("hash") and secret) and hmac.compare_digest(s["hash"], secret_hash(secret))
 
 
 NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
@@ -9379,7 +9390,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         given = self.headers.get("X-Peerlink-Secret") or self.body().get("secret") or ""
         with lock:
-            return secret_ok(sid, str(given))
+            return secret_proved(sid, str(given))
 
     def route(self, method):
         self._body = None  # a kept-alive connection reuses this handler: never the last request's body
@@ -9781,6 +9792,14 @@ class Handler(BaseHTTPRequestHandler):
             # settings must not overwrite changes made since.
             sid = rest[1]
             b = self.body()
+            # Only a session this daemon knows has settings: a mute set on the user, a space, a chat or a folder
+            # ("folder:*" is where a reply waits for a folder's next agent) would hold back what goes there.
+            if reserved_id(sid):
+                return self.reply(400, {"error": "that is no agent's id: settings are kept only for agents"})
+            with lock:
+                known = sid in sessions or (browser and not self.key_ok() and sid in config["sessions"])
+            if not known:
+                return self.reply(404, {"error": "unknown agent"})
             own = self.acts_as(sid)
             # Another agent (/peerlink mute, peerlink mute) may mute or unmute one, and gets none of its settings back.
             if not own and set(b) - {"muted", "secret", "by"}:
