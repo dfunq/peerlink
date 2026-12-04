@@ -2,6 +2,7 @@
 it starts (PEERLINK_AGENT, set by `peerlink start <name>`), never from the folder it runs in. A file is frontmatter
 (description, cwd, space, leads, model, effort, memory) and, below it, what the agent is there for. AGENTS.md beside
 agents/ is said to every named agent. Nothing here grants a permission: agents can edit these files."""
+import json
 import os
 import re
 
@@ -84,3 +85,111 @@ def write(home, name, front, body=""):
     with open(p, "x", encoding="utf-8") as f:
         f.write("---\n" + "\n".join(lines) + "\n---\n" + (body.strip() + "\n" if body.strip() else ""))
     return True
+
+
+# -- Claude Code agent definitions (herdr_first) ----------------------------------------------------------------------
+# With herdr_first on, a named agent is Claude Code's own definition, ~/.claude/agents/<name>.md, started with
+# `claude --agent <name>`. What Claude Code has no field for (the agent's folder, space, the space it leads, its memory
+# folder) stays with peerlink, in named.json beside agents/. Each AGENT.md is copied over once; the old file stays, so
+# the old path keeps working while herdr_first is off.
+REGISTRY_KEYS = ("cwd", "space", "leads", "memory")
+CLAUDE_KEYS = ("description", "model", "effort", "tools", "initialPrompt")
+
+
+def claude_dir():
+    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "agents")
+
+
+def claude_path(name, where=None):
+    return os.path.join(where or claude_dir(), name + ".md")
+
+
+def registry_path(home):
+    return os.path.join(home, "named.json")
+
+
+def registry(home):
+    """{name: {cwd, space, leads, memory}} for the agents moved to Claude Code definitions."""
+    try:
+        with open(registry_path(home), encoding="utf-8") as f:
+            got = json.load(f)
+        return {k: v for k, v in got.items() if valid(k) and isinstance(v, dict)} if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def yaml_value(value):
+    """One frontmatter value Claude Code reads back as the same string."""
+    value = " ".join(str(value).split())
+    return json.dumps(value) if not value or re.search(r"[:#\[\]{}&*!|>'\"%@`,]|^[-?\s]|\s$", value) else value
+
+
+def claude_text(own):
+    """A Claude Code agent definition for a peerlink named agent: its role is the definition's prompt."""
+    lines = [f"name: {own['name']}", f"description: {yaml_value(own.get('description') or 'peerlink agent ' + own['name'])}"]
+    lines += [f"{k}: {yaml_value(own[k])}" for k in ("model", "effort") if own.get(k)]
+    return "---\n" + "\n".join(lines) + "\n---\n" + (own["role"].strip() + "\n" if own.get("role", "").strip() else "")
+
+
+def migrate(home, where=None):
+    """Copy every AGENT.md that hasn't been to a Claude Code definition, never overwriting one, and record its
+    peerlink fields in named.json. The names it moved."""
+    where = where or claude_dir()
+    reg, moved = registry(home), []
+    for name in names(home):
+        if name in reg:
+            continue
+        own = read(home, name)
+        if not own:
+            continue
+        try:
+            os.makedirs(where, exist_ok=True)
+            with open(claude_path(name, where), "x", encoding="utf-8") as f:
+                f.write(claude_text(own))
+        except FileExistsError:
+            pass  # someone's own definition of that name: theirs wins, peerlink adds only its fields
+        except OSError:
+            continue
+        reg[name] = {k: own.get(k, "") for k in REGISTRY_KEYS}
+        moved.append(name)
+    if moved:
+        tmp = f"{registry_path(home)}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(reg, f, indent=2, sort_keys=True)
+        os.replace(tmp, registry_path(home))
+    return moved
+
+
+def read_claude(home, name, where=None):
+    """A moved named agent, from its Claude Code definition and its peerlink fields, in read()'s shape plus
+    definition (the file). None when it hasn't been moved or its definition is gone."""
+    if not valid(name):
+        return None
+    fields = registry(home).get(name)
+    p = claude_path(name, where)
+    if fields is None:
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+    front = {}
+    m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.S)
+    if m:
+        for line in m.group(1).splitlines():
+            key, sep, value = line.partition(":")
+            if sep and key.strip() in CLAUDE_KEYS:
+                value = value.strip()
+                try:
+                    value = json.loads(value) if value.startswith('"') else value.strip("'")
+                except ValueError:
+                    pass
+                front[key.strip()] = str(value)
+    body = text[m.end():].strip() if m else text.strip()
+    got = {"name": name, "description": front.get("description", ""), "model": front.get("model", ""),
+           "effort": front.get("effort", ""), **{k: str(fields.get(k) or "") for k in REGISTRY_KEYS},
+           "role": body[:ROLE_MAX], "definition": p}
+    for k in ("cwd", "memory"):
+        got[k] = os.path.abspath(os.path.expanduser(got[k])) if got[k] else ""
+    return got

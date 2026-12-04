@@ -28,6 +28,8 @@ type PeerMessage = {
 }
 
 type ClientConfig = {
+  // What the daemon puts first in a message it writes to this session's socket: see nativeMessaging.
+  delivery_mark?: string
   space: string
   space_source: 'agent' | 'started' | 'set' | 'file' | 'default'
   space_from: string
@@ -101,6 +103,9 @@ const HELP = `peerlink commands:
 
 // Module state: a hot reload starts it over and session.start registers again.
 let sessionId = ''
+// Started by peerlink (`peerlink start`, a spawn or a resume all set PEERLINK_AGENT, empty for a guest it started).
+// A session you opened yourself isn't, and keeps Claude Code's own messaging.
+let managed = false
 // What the main agent is doing, for the reaction on a Discord message it's answering: 🤔 thinking, 🛠️ tools, ❓ asking.
 let activity: 'thinking' | 'tools' | 'asking' = 'thinking'
 let myName = ''
@@ -1825,7 +1830,44 @@ async function composeBypassed($: EngineInterface) {
     : "peerlink: another plugin skips its prompt hooks, so peerlink turned them off (/config: peerlink's system_prompt). Its guidance reaches the agent on the prompt instead.", { to: 'debug' })
 }
 
+// A managed agent talks to peers through send_message only, the path peerlink governs (links, spaces, rules, audit).
+// Claude Code's own cross-session tools would go around it, so they are refused here, both ways: SendMessage,
+// SendFile and ListAgents to other sessions, and a native message from another session. SendMessage to the session's
+// own subagents, its teammates or "main" is unchanged. The daemon's own socket deliveries carry the session's mark on
+// their first line, which is taken off before the model reads them.
+const NATIVE_REFUSED = 'peerlink manages this agent: reach other sessions with send_message (list_peers lists them), not Claude Code\'s own cross-session messaging.'
+
+async function ownRecipient($: EngineInterface, to: unknown) {
+  if (typeof to !== 'string') return false
+  const name = to.trim()
+  if (!name || /^(uds|bridge):/i.test(name)) return false
+  if (name === 'main') return true
+  const mine = await $.agent.list().catch(() => [] as any[])
+  return mine.some((a: any) => a.id === name || a.name === name || a.teammateId === name)
+}
+
+function nativeMessaging(on: Parameters<Register>[0]) {
+  on('tool.call', { tool: 'ListAgents' }, async ($, e, next) => (managed ? { deny: NATIVE_REFUSED } : next(e)))
+  on('tool.call', { tool: 'SendFile' }, async ($, e, next) => (managed ? { deny: NATIVE_REFUSED } : next(e)))
+  on('tool.call', { tool: 'SendMessage' }, async ($, e, next) =>
+    managed && !(await ownRecipient($, (e as any).to)) ? { deny: NATIVE_REFUSED } : next(e))
+  on('session.receive', async ($, e, next) => {
+    const origin = e.origin as any
+    // Only another session's message: not the session's own agents, its team's mailbox, relays or Remote Control.
+    if (!managed || e.agentId !== undefined || 'teammate' in origin || !['peer', 'peer-send-message'].includes(origin.kind)) return next(e)
+    const tag = cfg?.delivery_mark ? `[${cfg.delivery_mark}]\n` : ''
+    // The mark opens the text, or the line after the wrapper's: a sender can't put it there without knowing it.
+    const opening = e.text.match(/^<cross-session-message [^\n]*>\n/)?.[0].length ?? 0
+    const at = !tag ? -1 : e.text.startsWith(tag) ? 0 : opening
+    if (at >= 0 && e.text.startsWith(tag, at))
+      return next({ ...e, text: e.text.slice(0, at) + e.text.slice(at + tag.length) })
+    $.ui.log(`peerlink: refused a native message from another session (${origin.kind})`, { to: 'debug' })
+    return { consumed: 'peerlink manages this agent: native cross-session messages are refused' }
+  })
+}
+
 export const register: Register = (on, options) => {
+  nativeMessaging(on)
   // Off when a managed plugin was found sending prompt.compose past peerlink: see composeBypassed.
   const useCompose = options?.system_prompt !== false
   if (!useCompose) composeOff = true
@@ -1846,6 +1888,7 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     surface = (e as any).surface ?? ''
     sessionId = await $.session.id()
+    managed = (await $.env.get('PEERLINK_AGENT')) !== undefined
     await $.tool.register({
       name: 'list_peers',
       description:
