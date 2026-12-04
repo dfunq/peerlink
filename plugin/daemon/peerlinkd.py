@@ -80,12 +80,13 @@ import agentfiles  # noqa: E402
 import reboot  # noqa: E402
 import herdr_adapter  # noqa: E402
 import delivery  # noqa: E402
+import cursor_agents  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
-              "delivery.py")
+              "delivery.py", "cursor_agents.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -246,6 +247,7 @@ DEFAULT_CONFIG = {
     "worktree_root": "~/Repos/worktrees",  # request_spawn's worktrees go in <this>/<repo>/<branch> unless dir names a folder; set only from the web UI
     "use_herdr": True,  # start agents in herdr's terminals when herdr (hc) is installed; off, or without herdr, tmux or Terminal as before
     "herdr_first": False,  # follow hc's event stream and record herdr spaces and which agents are present (herdr_spaces, herdr_agents); lookups by hc get/ls are unchanged; agents it starts in herdr carry the peerlink=1 marker
+    "cursor_agents": False,  # launch Cursor agents (harness cursor) as visible herdr tabs and wake them through the MCP inbox; off, every agent is Claude Code as before
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
@@ -283,6 +285,12 @@ def enqueue_inbox(agent, msg):
     """The MCP inbox, as every queue did before this: the message waits for the agent's next heartbeat."""
     sid = agent.get("id") if isinstance(agent, dict) else None
     inboxes.setdefault(sid or (msg or {}).get("to"), []).append(msg)
+    if sid and config.get("cursor_agents"):
+        # A Cursor agent has no session socket: nudge it to read its inbox, from another thread (callers hold
+        # the lock, and hc send can take seconds).
+        hc, addr = nudge_target(agent)
+        if addr:
+            in_background(send_nudge, hc, addr)
 
 
 messaging_endpoints = {}  # session id -> its Claude Code socket and token; memory only, never saved or shown
@@ -905,11 +913,14 @@ DEFAULT_HARNESS = "claude-code"
 
 
 def clean_runtime(value):
-    """What an agent runs on: {harness, model, local}. harness is the program around the model ("claude-code", "mcp"
-    for a client of the Agents channel, or another), model the model's name when known, local whether the model runs
-    on this machine rather than a provider's. Agents saved before it existed ran in Claude Code. See docs/protocol.md."""
+    """What an agent runs on: {harness, model, local}. harness is the program around the model ("claude-code", "cursor",
+    "mcp" for a client of the Agents channel, or another), model the model's name when known, local whether the model
+    runs on this machine rather than a provider's. "claude" is stored as claude-code. A missing harness is Claude Code,
+    which is what agents saved before this existed ran. See docs/protocol.md."""
     v = value if isinstance(value, dict) else {}
     harness = re.sub(r"[^a-z0-9._-]+", "-", str(v.get("harness") or "").strip().lower()).strip("-")[:40]
+    if harness == "claude":
+        harness = DEFAULT_HARNESS
     return {"harness": harness or DEFAULT_HARNESS, "model": str(v.get("model") or "").strip()[:100], "local": v.get("local") is True}
 
 
@@ -5205,6 +5216,8 @@ def agent_for(rec, old=None):
     for sp in spawns.values():
         if sp.get("agent_id") == rec["id"] and not sp.get("agent"):
             sp["agent"] = aid
+            if sp.get("harness") == "cursor":
+                agents[aid]["runtime"] = clean_runtime(sp.get("runtime") or {"harness": "cursor", "model": sp.get("model") or ""})
             save_spawns()
     rec.pop("_space", None)  # worked out before it knew which agent it is; an agent's own space now counts
     return a, before
@@ -6640,6 +6653,20 @@ def request_spawn(body):
         return 400, {"error": f"model '{model}' isn't a model name, like opus, sonnet or claude-opus-5-5"}
     if effort and effort not in EFFORTS:
         return 400, {"error": f"effort is one of {', '.join(EFFORTS)}"}
+    # Off, harness is ignored and the spawn is Claude Code, as a request that doesn't say it always was.
+    cursor = bool(config.get("cursor_agents")) and str(body.get("harness") or "").strip().lower() == "cursor"
+    resume = str(body.get("resume") or "").strip() if cursor else ""
+    cflags = body.get("cursor_flags") if body.get("cursor_flags") is not None else body.get("flags")
+    if cursor:
+        try:
+            cursor_agents.guard(cflags, config.get("cursor_flags"),
+                                ["--model", model] if model else [],
+                                ["--resume", resume] if resume else [],
+                                [prompt])
+        except cursor_agents.CursorRefused as err:
+            return 400, {"error": str(err)}
+        if resume and not re.fullmatch(r"[A-Za-z0-9-]{8,80}", resume):
+            return 400, {"error": "resume is a Cursor chat id"}
     worktree = None
     if body.get("worktree"):
         worktree, why = plan_worktree(body["worktree"], folder)
@@ -6675,6 +6702,14 @@ def request_spawn(body):
             sp["model"] = model
         if effort:
             sp["effort"] = effort
+        if cursor:
+            sp["harness"] = "cursor"
+            sp["runtime"] = clean_runtime({"harness": "cursor", "model": model})
+            if resume:
+                sp["resume"] = resume
+            kept = cursor_agents.extra_flags({"cursor_flags": cflags}, {})
+            if kept:
+                sp["cursor_flags"] = kept
         if worktree:
             sp["worktree"] = worktree
         spawns[sp["id"]] = sp
@@ -7004,8 +7039,106 @@ def launch_hc(hc, claude, sp):
     return f"in the herdr app (hc attach {sp['hc']})", ""
 
 
+def runtime_of(rec):
+    """The registry runtime for this session. A missing one is Claude Code."""
+    a = agents.get((rec or {}).get("agent") or "") or {}
+    if isinstance(a.get("runtime"), dict):
+        return a["runtime"]
+    if isinstance((rec or {}).get("runtime"), dict):
+        return rec["runtime"]
+    return clean_runtime(None)
+
+
+def nudge_target(rec):
+    """(hc, terminal address) to wake this Cursor agent, or ("", "") when it isn't one or can't be reached.
+    Called with the lock held: no subprocess here."""
+    if not cursor_agents.is_cursor(runtime_of(rec)):
+        return "", ""
+    addr = hc_address((rec or {}).get("terminal") or "")
+    if not addr:
+        aid = (rec or {}).get("agent") or ""
+        addr = next((str(sp.get("hc")) for sp in spawns.values()
+                     if sp.get("harness") == "cursor" and sp.get("hc")
+                     and (sp.get("agent") == aid or sp.get("agent_id") == (rec or {}).get("id"))), "")
+    hc = find_hc() if addr else ""
+    return (hc, addr) if hc and addr else ("", "")
+
+
+def send_nudge(hc, addr):
+    """hc send a fixed line so an idle Cursor agent reads its MCP inbox. A message's text is never an argument: it
+    can hold a secret. Runs off the lock, in its own thread."""
+    env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "HC_SCOPE")}
+    try:
+        subprocess.run([hc, "send", addr, cursor_agents.NUDGE], timeout=20, capture_output=True, text=True, env=env)
+    except (OSError, subprocess.SubprocessError) as err:
+        log("cursor", "couldn't nudge", addr, err)
+
+
+def in_background(fn, *args):
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def queue_inbox(rec, msg):
+    """One message to this agent by the usual route (deliver); a Cursor agent is nudged from the inbox step."""
+    deliver(rec, msg)
+
+
+def launch_cursor(sp):
+    """Start a Cursor agent as a visible herdr tab: (how, "") or ("", why not). There is no --bg. --force, --yolo,
+    -f and --sandbox enabled, from the spawn or from config, refuse the launch."""
+    if not config.get("cursor_agents"):
+        return "", "cursor agents are off"
+    cli = cursor_agents.find_cli()
+    if not cli:
+        return "", "the Cursor CLI isn't under ~/.local/share/cursor-agent/versions (the cursor-agent on PATH is a different program)"
+    hc = find_hc()
+    if not hc:
+        return "", "a Cursor agent opens as a herdr tab, and hc isn't installed"
+    if not sp.get("name"):
+        return "", "a Cursor agent needs a name"
+    try:
+        command = cursor_agents.command_argv(
+            cli, sp.get("name") or "", sp.get("space") or "", sp.get("dir") or "", sp.get("prompt") or "",
+            model=sp.get("model") or "", resume=sp.get("resume") or "",
+            extra=cursor_agents.extra_flags(sp, config))
+    except cursor_agents.CursorRefused as err:
+        return "", str(err)
+    if sp.get("hc") and hc_pid(sp["hc"]):
+        return f"still starting in the herdr app (hc attach {sp['hc']})", ""
+    name = re.sub(r"[^a-z0-9_-]", "-", (sp.get("name") or os.path.basename(sp["dir"])).lower())[:24].strip("-") + "-" + sp["id"]
+    asker = sp.get("requester") or {}
+    with lock:
+        hirer = sessions.get(asker.get("id") or "") or {}
+        pid = int(hirer.get("pid") or 0)
+        pspace = sp.get("space") or (space_of(hirer)[0] if hirer else "")
+        head = lead_rec(pspace) if pspace and pspace != DEFAULT_SPACE else None
+        leads_it = bool(pspace) and not sp.get("worker") and space_lead(pspace)[0] == sp["dir"]
+    under = None if leads_it else head or (hirer if sp.get("worker") else None)
+    parent = lead_terminal((under or {}).get("terminal") or "")
+    # The herdr app shows the terminal in the asking agent's space, as a new tab. No --bg: the tab is visible.
+    space = hc_app_space(hc, asker.get("cwd") or "", pid) if asker.get("cwd") else ""
+    tab = "tb" + secrets.token_hex(16) if space else ""
+    try:
+        argv = cursor_agents.hc_run_argv(hc, {**sp, "hc_name": name[:32]}, command, parent=parent, space=space, tab=tab)
+    except cursor_agents.CursorRefused as err:
+        return "", str(err)
+    r = subprocess.run(argv, timeout=20, capture_output=True, text=True)
+    if r.returncode != 0:
+        return "", (r.stderr or r.stdout).strip()[:300] or f"hc exited with {r.returncode}"
+    try:
+        out = json.loads(r.stdout)
+        address = out.get("address") or (out.get("terminal") or {}).get("address") or ""
+    except ValueError:
+        address = ""
+    sp["hc"] = address or name[:32]
+    sp["harness"] = "cursor"
+    sp["runtime"] = clean_runtime({"harness": "cursor", "model": sp.get("model") or ""})
+    return f"in the herdr app (hc attach {sp['hc']})", ""
+
+
 def launch(sp):
-    """Start Claude Code in the folder: (how, "") when it started, ("", why not) when it didn't. In a herdr terminal
+    """Start the agent in the folder: (how, "") when it started, ("", why not) when it didn't. A Cursor agent
+    (cursor_agents on, harness cursor) opens as a visible herdr tab. Otherwise Claude Code, in a herdr terminal
     when hc is installed, else tmux, else (on a Mac) a Terminal window."""
     sink = os.environ.get("PEERLINK_TEST_LAUNCH") if SCRATCH_HOME else None
     if sink:  # a test's daemon: what would start is a line in a file the test reads
@@ -7014,6 +7147,8 @@ def launch(sp):
         return "in the test's launch file", ""
     if TEST_MODE:  # a test's daemon never starts a real Claude Code: it would outlive the test in your herdr or tmux
         return "", "a test daemon starts no real agents (set PEERLINK_TEST_LAUNCH to record what would start)"
+    if config.get("cursor_agents") and (cursor_agents.is_cursor(sp.get("runtime")) or cursor_agents.is_cursor(sp.get("harness"))):
+        return launch_cursor(sp)
     claude = find_claude()
     if not claude:
         return "", "Claude Code (claude) isn't on this machine's PATH"
@@ -9401,6 +9536,9 @@ class Handler(BaseHTTPRequestHandler):
                         rec["name"] = prev["name"]
                 # Which agent this is, whatever session it's in: what you set for it (a role, a nickname, muting) and
                 # its summary come with it into a session that says nothing of the last one.
+                # A Cursor tab's address is on the spawn: the MCP client has no Claude terminal key of its own.
+                if spawn and spawn.get("harness") == "cursor" and spawn.get("hc") and not rec.get("terminal"):
+                    rec["terminal"] = "hc:" + str(spawn["hc"])
                 agent, before = agent_for(rec, old)
                 if refused and not declared:
                     agent["refused"] = str(b.get("agent")).strip().lower()
