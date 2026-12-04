@@ -79,11 +79,13 @@ UI_CSP = page_csp(UI_HTML)
 import agentfiles  # noqa: E402
 import reboot  # noqa: E402
 import herdr_adapter  # noqa: E402
+import delivery  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
-              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py")
+              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
+              "delivery.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -216,6 +218,7 @@ DEFAULT_CONFIG = {
     "peer_ttl_s": 30,
     "auto_wake_idle": True,
     "inject_while_busy": True,
+    "socket_delivery": False,  # the agent's Claude Code socket when it has one, else the inbox; off, the inbox only
     "wake_for": "needed",  # "needed": only questions, tasks, your messages and answers to an agent's question start a turn; "all": every message
     "wake_delay_s": 15,    # an idle agent waits this long after a message from another agent, so ones close together share a turn
     "max_hops": 6,
@@ -274,6 +277,48 @@ held_beats = {}  # id -> the Event a heartbeat with "wait" is held on
 HOLD_MAX_S = 20  # well under peer_ttl_s, and the agent is kept live while held
 HOLDS_MAX = 16   # each holds a server thread
 inboxes = Inboxes()
+
+
+def enqueue_inbox(agent, msg):
+    """The MCP inbox, as every queue did before this: the message waits for the agent's next heartbeat."""
+    sid = agent.get("id") if isinstance(agent, dict) else None
+    inboxes.setdefault(sid or (msg or {}).get("to"), []).append(msg)
+
+
+messaging_endpoints = {}  # session id -> its Claude Code socket and token; memory only, never saved or shown
+_socket_delivery = delivery.SocketDelivery()
+_inbox_delivery = delivery.InboxDelivery(enqueue_inbox)
+
+
+def deliver(agent, msg):
+    """The session socket when socket_delivery is on and the agent has one; otherwise the inbox.
+    Off, the inbox only, the same queue as before. True when the socket took it or the inbox queued it."""
+    sock = messaging_endpoints.get(agent.get("id")) if isinstance(agent, dict) else None
+    # While the usage limit holds this agent, the inbox keeps the message: a socket would start a turn it can't take.
+    if sock and config.get("socket_delivery") and not limit_for(agent.get("id")) and _socket_delivery.deliver(sock, msg):
+        # Aimed at this session: it's delivered. One message shared across a space (an announcement) stays
+        # queued, because another recipient may still be reading it from the inbox.
+        if isinstance(agent, dict) and msg.get("to") == agent.get("id"):
+            msg["status"] = "delivered"
+            msg["delivered_ts"] = time.time()
+            task = tasks.get(msg.get("task") or "")
+            if task and task.get("status") == "open":
+                task["status"], task["updated"] = "in_progress", msg["delivered_ts"]
+                save_tasks()
+        return True
+    return _inbox_delivery.deliver(agent, msg)
+
+
+def note_messaging_socket(rec, body):
+    """Keep the session socket a SessionStart hook reported, in memory only: never on the agent record, so it isn't
+    saved, synced to other machines or shown anywhere. A session reports it again when it registers."""
+    if not isinstance(rec, dict) or not isinstance(body, dict) or not rec.get("id"):
+        return
+    path, token = body.get("messaging_socket"), body.get("messaging_token")
+    if isinstance(path, str) and isinstance(token, str) and path.strip() and token:
+        messaging_endpoints[rec["id"]] = {"messaging_socket": path.strip(), "messaging_token": token}
+
+
 # Messages handed to an agent that hasn't said they reached its session yet: id -> {message id: (message, when handed)}.
 # Handed again until acked, so one lost in a plugin reload or a prompt that never started a turn still arrives.
 handed = {}
@@ -3168,7 +3213,7 @@ def announce(sender_rec, space, text, hops=0, from_discord=None, wake=False, sta
             stats["idle"] = sum(1 for r in recipients if not r.get("busy"))
         next_msg[0] += 1
         for r in recipients:
-            inboxes.setdefault(r["id"], []).append(msg)
+            deliver(r, msg)
         record(msg)
     log("announce", msg["id"], msg["from_name"], "->", space, len(recipients))
     return msg
@@ -3223,7 +3268,7 @@ def queue_for_entry(a, msg, prefer=None):
     if agent:
         return queue_for_folder(a["cwd"], msg, agent)
     msg["to"], msg["to_name"] = f"agent:{a['name'].lower()}", a["name"]
-    inboxes.setdefault(msg["to"], []).append(msg)
+    deliver(None, msg)
     record(msg)
     return None
 
@@ -3233,7 +3278,7 @@ def queue_for_folder(cwd, msg, prefer=None):
     agent = prefer or successor(cwd)
     msg["to"] = agent["id"] if agent else f"folder:{cwd}"
     msg["to_name"] = display_name(agent) if agent else folder_name(cwd)
-    inboxes.setdefault(msg["to"], []).append(msg)
+    deliver(agent, msg)
     record(msg)
     return agent
 
@@ -4272,10 +4317,10 @@ def send(body):
                 mine = {i for i in re.findall(r"\bt\d+\b", text) if i in tasks and tasks[i]["status"] in TASK_OPEN and owns_task(sender_rec, tasks[i])}
                 parent_task = mine.pop() if len(mine) == 1 else ""
             new_task(msg, {"id": sender, "name": msg["from_name"], "cwd": msg["from_cwd"]}, parent_task)
-        inboxes.setdefault(target["id"], []).append(msg)
+        deliver(target, msg)
         record(msg)
     log("msg", msg["id"], msg["from_name"], "->", msg["to_name"])
-    out = {"id": msg["id"], "to": msg["to_name"], "status": "queued", "task": msg.get("task")}
+    out = {"id": msg["id"], "to": msg["to_name"], "status": msg["status"], "task": msg.get("task")}
     if target.get("held"):
         out["note"] = f"{msg['to_name']} isn't running right now: it waits {'until it starts' if target.get('declared') else 'up to an hour for it'}"
     if last_word:
@@ -4326,7 +4371,7 @@ def web_send(body):
         next_msg[0] += 1
         if kind == "task":
             new_task(msg, {"id": "user", "name": msg["from_name"], "cwd": ""})
-        inboxes.setdefault(target["id"], []).append(msg)
+        deliver(target, msg)
         record(msg)
     log("web", msg["id"], "->", msg["to_name"], kind)
     return 200, {"id": msg["id"], "to": msg["to_name"], "task": msg.get("task")}
@@ -4397,7 +4442,7 @@ def report_issue(body, shown=True):
                 "v": 2,
             }
             next_msg[0] += 1
-            inboxes.setdefault(agent["id"], []).append(msg)
+            deliver(agent, msg)
             record(msg)
     log("issue", issue["id"], issue["from_name"], "->", display_name(agent) if agent else "log only")
     return 200, {"id": issue["id"], "logged": ISSUES_PATH, "sent_to": display_name(agent) if agent else None}
@@ -6403,7 +6448,7 @@ def tool_changes_notice(rec, old, new):
            "text": f"peerlink went from {old} to {new} in this session. If your tool list still shows the older "
                    "parameters, pass the new ones anyway; they work: " + " ".join(news)}
     next_msg[0] += 1
-    inboxes.setdefault(rec["id"], []).append(msg)
+    deliver(rec, msg)
     record(msg)
 
 
@@ -7346,7 +7391,7 @@ def start_spawn(sp, via):
             next_msg[0] += 1
             # Held for the agent this starts, never one already running there: that may be the one that asked.
             msg["to"], msg["to_name"] = f"spawn:{sid}", f"the agent starting for {sid}"
-            inboxes.setdefault(msg["to"], []).append(msg)
+            deliver(None, msg)
             record(msg)
             approved = (f"{sid} was approved automatically (your user lets this folder's agents start agents without asking)"
                         if via == "auto-approve" else f"{sid} left the queue" if via == "queue" else f"Your user approved {sid}")
@@ -7850,7 +7895,7 @@ def fire_schedule(c, now):
         c["folder"] = own.get("cwd") or c["folder"]  # where to start it next time it isn't running
         keep_agent(c, own)
         msg["to"], msg["to_name"] = own["id"], display_name(own)
-        inboxes.setdefault(own["id"], []).append(msg)
+        deliver(own, msg)
         record(msg)
     elif c.get("agent"):
         # Not running: it waits for that agent (an hour, as any queued message), never another in its folder, under
@@ -7862,7 +7907,7 @@ def fire_schedule(c, now):
         msg["to"], msg["to_name"] = f"agent:{c['agent'].lower()}", c["agent"]
         if c.get("agent_id"):
             msg["agent_id"] = c["agent_id"]
-        inboxes.setdefault(msg["to"], []).append(msg)
+        deliver(None, msg)
         record(msg)
     agent = own or (None if c.get("agent") else queue_for_folder(c["folder"], msg))
     c["note"] = f"sent to {display_name(agent)}" if agent else f"{c['agent']} wasn't running" if c.get("agent") else "no agent was running there"
@@ -9321,6 +9366,7 @@ class Handler(BaseHTTPRequestHandler):
                 for k in ("cwd", "repo", "branch", "summary", "model", "plugin", "pid", "terminal"):
                     if b.get(k) is not None:
                         rec[k] = b[k]
+                note_messaging_socket(rec, b)
                 # A plugin just reloaded comes back with no summary: the one this agent last had in its folder stays.
                 known = dir_summaries.get(rec.get("cwd") or "") or {}
                 if not rec.get("summary") and known.get("summary") and known.get("name") == display_name(rec) and not agent_of.get(b.get("succeeds") or sid):
@@ -9429,6 +9475,7 @@ class Handler(BaseHTTPRequestHandler):
                 for k in ("model", "effort"):
                     if isinstance(b.get(k), str) and b[k]:
                         rec[k] = b[k][:80]
+                note_messaging_socket(rec, b)
                 # When it queued /reload-plugins for a newer peerlink that hasn't run yet; 0 once none is waiting.
                 if isinstance(b.get("reload_queued"), (int, float)):
                     rec["reload_queued"] = b["reload_queued"] / 1000 if b["reload_queued"] else None

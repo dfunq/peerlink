@@ -529,6 +529,9 @@ async function announce($: EngineInterface, succeeds?: string) {
     had_name: myName || undefined,
     // The named agent this session was started as (peerlink start <name>); none is a guest.
     agent: (await $.env.get('PEERLINK_AGENT')) || undefined,
+    // Claude Code's own session socket, for socket_delivery. The daemon keeps it in memory only.
+    messaging_socket: (await $.env.get('CLAUDE_CODE_MESSAGING_SOCKET')) || undefined,
+    messaging_token: (await $.env.get('CLAUDE_CODE_MESSAGING_TOKEN')) || undefined,
     cwd,
     repo: repo?.remote ?? repo?.root ?? '',
     branch,

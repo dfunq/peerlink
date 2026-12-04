@@ -1,0 +1,189 @@
+"""The session socket when socket_delivery is on, and the MCP inbox otherwise.
+The flag is off unless a test turns it on.
+Run: python3 -m unittest discover -s plugin/daemon -k test_delivery"""
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+if "peerlinkd" not in sys.modules:
+    os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-delivery-test-")
+
+import delivery  # noqa: E402
+import peerlinkd as d  # noqa: E402
+
+CONTENT = '<cross-session-message from-name="alex">\nhello\n</cross-session-message>'
+USER_LINE = json.dumps({"type": "user", "message": {"role": "user", "content": CONTENT}}, separators=(",", ":"))
+
+
+class DeliveryTest(unittest.TestCase):
+    def setUp(self):
+        self.flag = d.config.get("socket_delivery")
+        self.sid = "s-delivery"
+        self.prior = d.inboxes.pop(self.sid, None)
+        self.logged = []
+        self._log = d.log
+        d.log = lambda *parts: self.logged.append(" ".join(str(p) for p in parts))
+
+    def tearDown(self):
+        d.log = self._log
+        if self.flag is None:
+            d.config.pop("socket_delivery", None)
+        else:
+            d.config["socket_delivery"] = self.flag
+        if self.prior is None:
+            d.inboxes.pop(self.sid, None)
+        else:
+            d.inboxes[self.sid] = self.prior
+
+    def msg(self):
+        return {"id": "m1", "to": self.sid, "from_name": "alex", "text": "hello", "status": "queued"}
+
+    def agent(self, **extra):
+        """The agent record, with any socket stored where the daemon keeps it: in memory, not on the record."""
+        if extra:
+            d.messaging_endpoints[self.sid] = dict(extra)
+            self.addCleanup(d.messaging_endpoints.pop, self.sid, None)
+        return {"id": self.sid}
+
+    def assert_token_unlogged(self):
+        self.assertNotIn("tok", "\n".join(self.logged))
+
+    def directory(self):
+        parent = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
+        path = tempfile.mkdtemp(prefix="pld", dir=parent)
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
+    def listening(self):
+        path = os.path.join(self.directory(), "s")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(1)
+        self.addCleanup(srv.close)
+        return path, srv
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "unix sockets")
+    def test_the_socket_gets_the_two_lines_and_the_wrapper(self):
+        path, srv = self.listening()
+        box = {}
+
+        def accept_one():
+            srv.settimeout(2)
+            try:
+                conn, _ = srv.accept()
+            except OSError as err:
+                box["err"] = err
+                return
+            try:
+                conn.settimeout(2)
+                data = b""
+                while data.count(b"\n") < 2:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                box["raw"] = data.decode()
+            finally:
+                conn.close()
+
+        thread = threading.Thread(target=accept_one, daemon=True)
+        thread.start()
+        d.config["socket_delivery"] = True
+        msg = self.msg()
+        self.assertTrue(d.deliver(self.agent(messaging_socket=path, messaging_token="tok"), msg))
+        thread.join(2)
+        self.assertEqual(box.get("raw", "").splitlines(), ['{"type":"auth","token":"tok"}', USER_LINE])
+        self.assertEqual(box.get("raw", "").count("\n"), 2)
+        self.assertEqual(msg["status"], "delivered")
+        self.assertNotIn(msg, d.inboxes.get(self.sid, []))
+        self.assertNotIn("tok", json.dumps(msg))
+        srv.settimeout(0.2)
+        with self.assertRaises(socket.timeout):
+            srv.accept()
+        self.assert_token_unlogged()
+
+    def test_a_missing_socket_falls_back_to_the_inbox(self):
+        d.config["socket_delivery"] = True
+        msg = self.msg()
+        self.assertFalse(delivery.SocketDelivery().deliver({}, msg))
+        self.assertTrue(d.deliver(self.agent(), msg))
+        self.assertEqual(d.inboxes[self.sid], [msg])
+        self.assertEqual(msg["status"], "queued")
+        self.assert_token_unlogged()
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "unix sockets")
+    def test_a_refused_connect_falls_back_to_the_inbox(self):
+        path = os.path.join(self.directory(), "s")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.close()
+        self.assertTrue(os.path.exists(path))
+        d.config["socket_delivery"] = True
+        who = self.agent(messaging_socket=path, messaging_token="tok")
+        msg = self.msg()
+        self.assertFalse(delivery.SocketDelivery().deliver(d.messaging_endpoints[self.sid], msg))
+        self.assertTrue(d.deliver(who, msg))
+        self.assertEqual(d.inboxes[self.sid], [msg])
+        self.assertEqual(msg["status"], "queued")
+        self.assertNotIn("tok", json.dumps(msg))
+        self.assert_token_unlogged()
+
+    def test_socket_delivery_is_off_by_default(self):
+        self.assertIs(d.DEFAULT_CONFIG["socket_delivery"], False)
+        d.config["socket_delivery"] = False
+        msg = self.msg()
+        who = self.agent(messaging_socket="/tmp/unused", messaging_token="tok")
+        if hasattr(socket, "AF_UNIX"):
+            path, srv = self.listening()
+            d.messaging_endpoints[self.sid]["messaging_socket"] = path
+            self.assertTrue(d.deliver(who, msg))
+            srv.settimeout(0.2)
+            with self.assertRaises(socket.timeout):
+                srv.accept()
+        else:
+            self.assertTrue(d.deliver(who, msg))
+        self.assertEqual(d.inboxes[self.sid], [msg])
+        self.assertEqual(msg["status"], "queued")
+        self.assertNotIn("tok", json.dumps(msg))
+        self.assert_token_unlogged()
+
+    def test_a_reported_socket_is_kept_and_its_token_is_not_logged(self):
+        rec = {"id": self.sid}
+        self.addCleanup(d.messaging_endpoints.pop, self.sid, None)
+        d.note_messaging_socket(rec, {"messaging_socket": "/tmp/pld.sock", "messaging_token": "tok"})
+        self.assertEqual(d.messaging_endpoints[self.sid], {"messaging_socket": "/tmp/pld.sock", "messaging_token": "tok"})
+        self.assertNotIn("tok", json.dumps(rec))  # never on the record, so never saved, synced or shown
+        d.note_messaging_socket(rec, {})
+        self.assertEqual(d.messaging_endpoints[self.sid]["messaging_token"], "tok")
+        self.assert_token_unlogged()
+
+    def test_the_usage_limit_keeps_messages_in_the_inbox(self):
+        d.config["socket_delivery"] = True
+        who = self.agent(messaging_socket="/tmp/unused", messaging_token="tok")
+        msg = self.msg()
+        with mock.patch.object(d, "limit_for", return_value={"until": 1}), \
+                mock.patch.object(d._socket_delivery, "deliver") as sock:
+            self.assertTrue(d.deliver(who, msg))
+            sock.assert_not_called()
+        self.assertEqual(d.inboxes[self.sid], [msg])
+
+    def test_only_a_socket_this_user_owns(self):
+        plain = os.path.join(self.directory(), "f")
+        open(plain, "w").close()
+        self.assertFalse(delivery.own_socket(plain))
+        self.assertFalse(delivery.own_socket("/nonexistent/s"))
+        if hasattr(socket, "AF_UNIX"):
+            path, srv = self.listening()
+            self.assertTrue(delivery.own_socket(path))
+
+
+if __name__ == "__main__":
+    unittest.main()

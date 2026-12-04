@@ -254,10 +254,13 @@ Clients outside Claude Code reach the daemon through the Agents channel (`plugin
 How a message reaches a running agent. The core tries each path in order and keeps the message queued until one
 takes it.
 
-1. **Session socket (planned, preferred).** Claude Code gives each session a Unix socket for cross-session messages
-   (`CLAUDE_CODE_MESSAGING_SOCKET`, with a token). A SessionStart hook reports both to the daemon, which writes the
-   message to the socket. An idle session starts a turn; a busy one reads it between tool calls. The sender shows as
-   `@name`.
+1. **Session socket (preferred when `socket_delivery` is on; off by default).** Claude Code gives each session a Unix
+   socket (`CLAUDE_CODE_MESSAGING_SOCKET`, with a token). When a session reports both, the daemon writes two JSON
+   lines on one connection and does not read a reply: an auth line, then a user message wrapped as
+   `<cross-session-message from-name="…">`, so the sender shows as `@name`. An idle session starts a turn (delivery
+   to a busy session is untested). No socket, a socket this user doesn't own, a connect that fails, or an agent the
+   usage limit holds, and the message takes the inbox path. The token is kept in memory only: never logged, saved,
+   synced to other machines or shown.
 2. **MCP inbox (today, and the fallback).** Queued messages come back in the answer to the session's heartbeat
    (`POST /sessions/{sid}/heartbeat`). The plugin puts them into the running turn, or starts a turn in an idle
    session, and acks them (`POST /sessions/{sid}/ack`). A message not acked is handed again, with backoff.
