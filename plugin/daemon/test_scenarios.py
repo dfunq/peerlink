@@ -281,6 +281,16 @@ class ScenarioTest(unittest.TestCase):
             self.assertIn("lead_only_spaces is set only from the web UI", out["error"])
         self.assertEqual(rig.user("PUT", "/api/config", {"lead_only_spaces": ""})["lead_only_spaces"], "")
 
+    def test_only_you_set_which_agents_get_socket_delivery(self):
+        rig = self.rig()
+        self.assertEqual(rig.user("GET", "/api/config")["socket_delivery_agents"], [])
+        for value in (["worker"], "worker"):
+            code, out = rig.call("PUT", "/api/config", {"socket_delivery_agents": value})
+            self.assertEqual(code, 403)
+            self.assertIn("socket_delivery_agents is set only from the web UI", out["error"])
+        self.assertEqual(rig.user("GET", "/api/config")["socket_delivery_agents"], [])
+        self.assertEqual(rig.user("PUT", "/api/config", {"socket_delivery_agents": "alex, bo"})["socket_delivery_agents"], ["alex", "bo"])
+
     def test_work_goes_down_a_tree_of_tasks_and_word_comes_back_without_a_relay(self):
         rig = self.rig()
         chief, core, loop = self.team(rig)

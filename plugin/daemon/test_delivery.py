@@ -201,6 +201,43 @@ class DeliveryTest(unittest.TestCase):
             d.note_mark_held(rec, {"marked": ""})
             self.assertFalse(d.mark_held[self.sid])
 
+    def allowlisted(self, names, nickname=""):
+        """One delivery with socket_delivery_agents set to names: True when the socket was used."""
+        d.config["socket_delivery"] = True
+        prior = d.config.get("socket_delivery_agents")
+        d.config["socket_delivery_agents"] = names
+        if "sessions" not in d.config:  # the name comes from display_name, which reads the per-session settings
+            d.config["sessions"] = {}
+            self.addCleanup(d.config.pop, "sessions", None)
+        self.addCleanup(d.config.__setitem__, "socket_delivery_agents", prior if prior is not None else [])
+        who = {**self.agent(messaging_socket="/tmp/unused", messaging_token="tok"), "name": nickname or "alex"}
+        d.inboxes.pop(self.sid, None)
+        msg = self.msg()
+        with mock.patch.object(d._socket_delivery, "deliver", return_value=True) as sock:
+            self.assertTrue(d.deliver(who, msg))
+        return sock.called
+
+    def test_a_listed_agent_gets_the_socket(self):
+        self.assertTrue(self.allowlisted(["Alex"]))  # its name, case ignored
+        self.assertTrue(self.allowlisted(["bo", self.sid.upper()]))  # or its session id
+        self.assertNotIn(self.sid, d.inboxes)
+
+    def test_an_unlisted_agent_gets_the_inbox(self):
+        self.assertFalse(self.allowlisted(["bo"]))
+        self.assertEqual([m["id"] for m in d.inboxes[self.sid]], ["m1"])
+
+    def test_an_empty_list_means_every_agent(self):
+        self.assertEqual(d.DEFAULT_CONFIG["socket_delivery_agents"], [])
+        self.assertTrue(self.allowlisted([]))
+        self.assertTrue(self.allowlisted(["", " "]))
+
+    def test_the_list_takes_names_or_a_comma_separated_line(self):
+        self.assertEqual(d.config_value("socket_delivery_agents", " alex, bo ,,"), (["alex", "bo"], None))
+        self.assertEqual(d.config_value("socket_delivery_agents", ["alex ", ""]), (["alex"], None))
+        self.assertIsNotNone(d.config_value("socket_delivery_agents", [1])[1])
+        self.assertIsNotNone(d.config_value("socket_delivery_agents", {"a": 1})[1])
+        self.assertIn("socket_delivery_agents", d.BROWSER_ONLY_SETTINGS)
+
     def test_the_usage_limit_keeps_messages_in_the_inbox(self):
         d.config["socket_delivery"] = True
         who = self.agent(messaging_socket="/tmp/unused", messaging_token="tok")

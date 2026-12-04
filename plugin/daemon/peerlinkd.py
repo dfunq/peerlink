@@ -224,6 +224,7 @@ DEFAULT_CONFIG = {
     "auto_wake_idle": True,
     "inject_while_busy": True,
     "socket_delivery": False,  # the agent's Claude Code socket when it has one, else the inbox; off, the inbox only
+    "socket_delivery_agents": [],  # with socket_delivery on, only these agents (names or session ids) get the socket; empty, all; set only from the web UI
     "wake_for": "needed",  # "needed": only questions, tasks, your messages and answers to an agent's question start a turn; "all": every message
     "wake_delay_s": 15,    # an idle agent waits this long after a message from another agent, so ones close together share a turn
     "max_hops": 6,
@@ -308,7 +309,7 @@ def deliver(agent, msg):
     sock = messaging_endpoints.get(agent.get("id")) if isinstance(agent, dict) else None
     # While the usage limit holds this agent, the inbox keeps the message: a socket would start a turn it can't take.
     # Only to a session that holds its mark: before its config loads, its hook would refuse the delivery and drop it.
-    ready = sock and mark_held.get(agent.get("id")) and config.get("socket_delivery")
+    ready = sock and mark_held.get(agent.get("id")) and config.get("socket_delivery") and socket_allowed(agent)
     if ready and not limit_for(agent.get("id")) and _socket_delivery.deliver(sock, marked(agent, msg)):
         # Aimed at this session: it's delivered. One message shared across a space (an announcement) stays
         # queued, because another recipient may still be reading it from the inbox.
@@ -321,6 +322,19 @@ def deliver(agent, msg):
                 save_tasks()
         return True
     return _inbox_delivery.deliver(agent, msg)
+
+
+def socket_allowed(agent):
+    """True when socket_delivery_agents is empty or names this agent, by its name or session id, case ignored."""
+    allowed = {str(x).strip().lower() for x in config.get("socket_delivery_agents") or []} - {""}
+    if not allowed:
+        return True
+    names = {str(agent.get("id") or "").lower()}
+    try:
+        names.add(display_name(agent).lower())
+    except (KeyError, TypeError, AttributeError):
+        pass
+    return bool(names & allowed)
 
 
 def note_messaging_socket(rec, body):
@@ -800,6 +814,8 @@ CONFIG_MIN_1 = {"poll_interval_ms", "peer_ttl_s", "max_hops", "rate_limit_per_mi
 # What no agent changes for itself: who starts agents without asking, and how many workers run when.
 BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_spawns", "night_guard", "herdr_mods_source", "rules_lead",
                          "start_at_login", "resume_after_reboot", "worktree_root", "lead_only_spaces",
+                         # who gets socket delivery: an agent never puts itself on the list
+                         "socket_delivery_agents",
                          # what every agent is told, and who can reach this daemon: an agent never widens either
                          "guidance", "listen_host", "token", "remotes")
 
@@ -821,6 +837,12 @@ def config_value(name, value):
     if name == "night_guard":
         ok = isinstance(value, str) and (not value.strip() or re.fullmatch(r"\s*([01]?\d|2[0-3])\s*-\s*([01]?\d|2[0-3])\s*", value))
         return (value.strip(), None) if ok else (None, "night_guard is two hours, like 22-8, or empty")
+    if name == "socket_delivery_agents":
+        if isinstance(value, str):  # a comma-separated list, as typed
+            value = value.split(",")
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            return None, f"{name} is a list of agent names or session ids"
+        return [x.strip() for x in value if x.strip()], None
     if isinstance(want, str):
         return (value, None) if isinstance(value, str) else (None, f"{name} is text")
     return (value, None) if isinstance(value, type(want)) else (None, f"{name} is a {type(want).__name__}")
