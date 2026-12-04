@@ -758,6 +758,9 @@ def load_config(save=True):
         merged["feedback"] = True
     if merged.get("guidance") == OLD_GUIDANCE_V1:  # an untouched old default follows the new one
         merged["guidance"] = ""
+    # Spaces' external refs (docs/protocol.md): absent before, and anything malformed is dropped.
+    refs = merged.get("space_refs") if isinstance(merged.get("space_refs"), dict) else {}
+    merged["space_refs"] = {space: r for space, r in ((clean_space(k), clean_refs(v)) for k, v in refs.items()) if space and r}
     config.clear()
     config.update(merged)
     if save:
@@ -816,6 +819,57 @@ def client_config(sid):
 
 def clean_space(name):
     return re.sub(r"[^a-z0-9._-]+", "-", str(name or "").strip().lower()).strip("-")[:40]
+
+
+REF_FIELDS = ("source", "machine", "id")
+REFS_MAX = 16  # refs kept on one space or agent
+
+
+def clean_refs(value):
+    """A list of external refs, {source, machine, id}: what a space or agent is called in another system, such as a
+    herdr space or terminal. Text only, source and id required, duplicates and anything else dropped. See
+    docs/protocol.md."""
+    out = []
+    for r in value if isinstance(value, list) else []:
+        if not isinstance(r, dict):
+            continue
+        ref = {k: str(r.get(k) or "").strip()[:200] for k in REF_FIELDS}
+        if ref["source"] and ref["id"] and ref not in out:
+            out.append(ref)
+    return out[:REFS_MAX]
+
+
+def space_refs(space):
+    return list((config.get("space_refs") or {}).get(clean_space(space)) or [])
+
+
+def set_space_refs(space, refs):
+    """Replace a space's refs; none removes the entry. Called with the lock held; the caller saves the config."""
+    space, refs = clean_space(space), clean_refs(refs)
+    if not space:
+        return
+    if refs:
+        config.setdefault("space_refs", {})[space] = refs
+    else:
+        (config.get("space_refs") or {}).pop(space, None)
+
+
+DEFAULT_HARNESS = "claude-code"
+
+
+def clean_runtime(value):
+    """What an agent runs on: {harness, model, local}. harness is the program around the model ("claude-code", "mcp"
+    for a client of the Agents channel, or another), model the model's name when known, local whether the model runs
+    on this machine rather than a provider's. Agents saved before it existed ran in Claude Code. See docs/protocol.md."""
+    v = value if isinstance(value, dict) else {}
+    harness = re.sub(r"[^a-z0-9._-]+", "-", str(v.get("harness") or "").strip().lower()).strip("-")[:40]
+    return {"harness": harness or DEFAULT_HARNESS, "model": str(v.get("model") or "").strip()[:100], "local": v.get("local") is True}
+
+
+def set_agent_refs(aid, refs):
+    """Replace an agent's refs. Called with the lock held; the caller saves the agents."""
+    if aid in agents:
+        agents[aid]["refs"] = clean_refs(refs)
 
 
 def find_space_file(cwd):
@@ -1153,7 +1207,7 @@ def delete_space(space):
     if not space or space == DEFAULT_SPACE:
         return 400, {"error": "pick a named space; the default space can't be deleted"}
     with lock:
-        for k in ("space_leads", "space_parents"):
+        for k in ("space_leads", "space_parents", "space_refs"):
             (config.get(k) or {}).pop(space, None)
         for k in ("space_parents", "folder_spaces", "agent_spaces"):
             d = config.get(k) or {}
@@ -4820,6 +4874,8 @@ def load_agents():
     try:
         data = read_json(AGENTS_PATH, {})
         for a in data.get("agents", []):
+            a["refs"] = clean_refs(a.get("refs"))  # agents saved before refs existed get none
+            a["runtime"] = clean_runtime(a.get("runtime"))  # and ran in Claude Code
             agents[a["id"]] = a
         agent_of.update({k: v for k, v in data.get("sessions", {}).items() if v in agents})
         agent_seq[0] = int(data.get("seq") or 0)
@@ -5033,7 +5089,7 @@ def named_record(rec):
             if holder:
                 split_warning(other["id"], holder, rec)
         aid = new_agent_id()
-        a = agents[aid] = {"id": aid, "created": time.time(), "declared": name}
+        a = agents[aid] = {"id": aid, "created": time.time(), "declared": name, "refs": [], "runtime": clean_runtime(None)}
     a["named"] = time.time()
     return a
 
@@ -5083,7 +5139,7 @@ def agent_for(rec, old=None):
             aid = max(known, key=lambda a: a.get("seen", 0))["id"]
         else:
             aid = new_agent_id()
-            agents[aid] = {"id": aid, "created": now}
+            agents[aid] = {"id": aid, "created": now, "refs": [], "runtime": clean_runtime(None)}
     a = agents[aid]
     before = a.get("sid") if a.get("sid") != rec["id"] else None
     a.update(name=display_name(rec), reg=rec.get("name") or "", cwd=rec.get("cwd", ""), sid=rec["id"], seen=now, pid=rec.get("pid"))
@@ -8357,7 +8413,7 @@ def ended_and_old(items, live, now):
 
 
 CLEAN_PARTS = ("spaces", "agents", "history", "tasks", "schedules")
-SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links")
+SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links", "space_refs")
 
 
 def start_clean(parts):
