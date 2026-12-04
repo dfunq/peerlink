@@ -320,10 +320,20 @@ class DiscordUnpairTest(unittest.TestCase):
         self.assertIsNone(self.pairs.check(h))  # what the daemon answers 401 to
         self.assertIn("no paired device", self.unpair(pairing=pid))
 
-    def test_an_allowed_user_may_too(self):
+    def test_an_allowed_user_who_isnt_the_owner_is_refused(self):
+        """Paired devices are the owner's remote access: an allowed user can neither list nor revoke them."""
         pid, h, _ = self.pair("herdr")
-        self.unpair(user="7", pairing=pid)
-        self.assertIsNone(self.pairs.check(h))
+        for pairing in (pid, "all", None):
+            text = self.unpair(user="7", pairing=pairing)
+            self.assertIn("Only the bot's owner can unpair", text)
+            self.assertNotIn(pid, text)
+        self.assertIsNotNone(self.pairs.check(h))
+        self.bot.on_autocomplete = lambda cmd: [{"name": pid, "value": pid}]
+        self.bot._command({"type": 4, "id": "i", "token": "t", "channel_id": "50", "guild_id": "9",
+                           "member": {"user": {"id": "7", "username": "bo"}},
+                           "data": {"name": "peerlink", "options": [{"type": 1, "name": "unpair", "options": [
+                               {"type": 3, "name": "pairing", "value": "p", "focused": True}]}]}})
+        self.assertEqual(self.answers.pop(), (8, {"choices": []}))
 
     def test_anyone_else_is_refused(self):
         pid, h, _ = self.pair("herdr")

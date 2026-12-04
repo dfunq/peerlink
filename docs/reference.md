@@ -148,7 +148,7 @@ Talk to your agents from Discord. Open **Channels** in the web UI and follow the
   - `run command:"loop 5m check the deploy"`: runs a Claude Code command (`/loop`, `/goal`, `/compact`, any other) in this channel's agent, or the one you name with `agent:`, as if you'd typed it there. A busy agent runs it after its current turn. Agents can set a `/goal` for an agent they lead with the `set_goal` tool, but no other command.
   - `clear agent:<name>` clears an agent's context; `clear agent:all` clears every running agent's, after you confirm with a button.
   - `kill`, `mute`, `unmute`, `cancel` (a schedule) and `resume` (a usage-limit hold).
-  - `unpair` lists your paired devices (id, name, last used); `unpair pairing:p3` unpairs one and `unpair pairing:all` every one, and its token stops working at once. Only you and your allowed users can run it, and only whoever ran it sees the answer. Discord only.
+  - `unpair` lists your paired devices (id, name, last used); `unpair pairing:p3` unpairs one and `unpair pairing:all` every one, and its token stops working at once. Only you, the bot's owner, can run it (not your allowed users), and only you see the answer. Discord only.
   - Discord shows a bot's commands in every channel of the server, not just the mapped ones. To narrow that, go to Server Settings → Integrations → the bot.
 - **Only the bot's owner can talk to it:** the application's owner, or its team's members. Anyone else is ignored.
 - **Letting someone else in:** list their user ID under "People who can talk to agents" on the Channels page (`"allowed_users"` in `~/.peerlink/discord.json`). They can then message agents and answer buttons as you do, with no developer team needed. Their posts arrive under their own name.

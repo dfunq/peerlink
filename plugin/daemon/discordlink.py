@@ -560,6 +560,13 @@ class Bot:
             else:
                 answer_interaction(d["id"], d["token"], 8, {"choices": []})
             return
+        # Paired devices are the owner's remote access: listing or revoking them is the owner's alone, not an allowed user's.
+        if cmd["sub"] == "unpair" and str(user.get("id")) not in self.owner_ids:
+            if d.get("type") == 2:
+                answer_interaction(d["id"], d["token"], 4, {"content": "Only the bot's owner can unpair devices.", "flags": 64})
+            else:
+                answer_interaction(d["id"], d["token"], 8, {"choices": []})
+            return
         try:
             if d.get("type") == 4:
                 return answer_interaction(d["id"], d["token"], 8, {"choices": self.on_autocomplete(cmd)[:25]})
