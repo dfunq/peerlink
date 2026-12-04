@@ -648,7 +648,7 @@ class ScenarioTest(unittest.TestCase):
         code, out = rig.call("GET", "/api/messages?limit=abc", user=True)
         self.assertEqual(code, 400)
         self.assertIn("bad request: ValueError", out["error"])
-        self.assertIn("peerlinkd.py:", out["error"])
+        self.assertIn("router.py:", out["error"])  # where the route raised
         self.assertIn("request failed: GET /api/messages ValueError", rig.output())
         # And it goes on serving: the only message is the one saying it leads acme, being alone in it.
         self.assertTrue(all("as the only agent in it" in m["text"] for m in lead.poll()))

@@ -29,7 +29,7 @@ class InProcess(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         for fn in ("save_agents", "append_log", "save_config"):
-            p = unittest.mock.patch.object(d, fn)
+            p = patched(fn)
             p.start()
             self.addCleanup(p.stop)
         self.made = []
@@ -171,7 +171,7 @@ class HeldForTest(InProcess):
         self.assertEqual(self.start(), "a1")
 
     def test_a_session_split_off_from_its_record_keeps_the_record_it_got(self):
-        with unittest.mock.patch.object(d, "split_warning") as warned:
+        with patched("split_warning") as warned:
             d.agents.pop("a2")
             # Its name was taken while it was quiet; back now, it still has the record.
             d.sessions["s-old"] = {"id": "s-old", "name": "web", "agent": "a1", "cwd": "/x/web", "terminal": "t1", "last_seen": time.time()}
