@@ -17,7 +17,7 @@ class FeedbackTriage(unittest.TestCase):
         self.addCleanup(self.rig.__exit__, None, None, None)
         self.maintainer = self.rig.agent("peerlink")  # issue_agent's default: where an accepted report goes
         self.x = self.rig.agent("x")
-        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "text": "x bug: the port is taken"})
+        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "secret": self.x.secret, "text": "x bug: the port is taken"})
         self.assertEqual(code, 200, out)
         self.iid = next(i["id"] for i in self.rig.user("GET", "/api/issues")["issues"] if "x bug" in i["text"])
 
@@ -58,7 +58,7 @@ class FeedbackTriage(unittest.TestCase):
 
     def test_reporting_feedback_still_takes_the_key(self):
         # Control: agents report problems with the key, as report_issue does; only triage is the browser's.
-        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "text": "x idea: a dark theme", "type": "idea"})
+        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "secret": self.x.secret, "text": "x idea: a dark theme", "type": "idea"})
         self.assertEqual(code, 200, out)
 
 
