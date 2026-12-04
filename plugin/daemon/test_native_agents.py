@@ -112,7 +112,7 @@ class DaemonTest(Homes):
         trusted = []
         done = mock.Mock(returncode=0, stdout='{"address": "t4"}', stderr="")
         with patched("find_hc", return_value="/hc"), \
-                mock.patch.object(d, "hc_app_space", return_value=""), \
+                patched("hc_app_space", return_value=""), \
                 patched("trust_folder", side_effect=trusted.append), \
                 patched("claude_trusts", return_value=False), \
                 mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}), \

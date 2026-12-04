@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import peerlinkd as d  # noqa: E402
+from daemon_patch import patched  # noqa: E402
 
 
 class LaunchMarkerTest(unittest.TestCase):
@@ -16,8 +17,8 @@ class LaunchMarkerTest(unittest.TestCase):
         sp = {"id": "s1", "dir": folder, "name": "ada", "space": ""}
         done = mock.Mock(returncode=0, stdout='{"address": "t9"}', stderr="")
         with mock.patch.dict(d.config, {"herdr_first": herdr_first}), \
-                mock.patch.object(d, "hc_app_space", return_value=""), \
-                mock.patch.object(d, "lead_terminal", return_value=""), \
+                patched("hc_app_space", return_value=""), \
+                patched("lead_terminal", return_value=""), \
                 mock.patch.object(d.subprocess, "run", return_value=done) as run:
             how, why = d.launch_hc("/hc", "claude", sp)
         self.assertEqual(why, "")

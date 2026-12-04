@@ -132,7 +132,7 @@ class ArgvTest(unittest.TestCase):
         with mock.patch.dict(d.config, {"cursor_agents": True}), \
                 mock.patch.object(cursor_agents, "find_cli", return_value=CLI), \
                 patched("find_hc", return_value="/hc"), \
-                mock.patch.object(d, "hc_app_space", return_value="hs1"), \
+                patched("hc_app_space", return_value="hs1"), \
                 mock.patch.object(d.subprocess, "run", return_value=done) as run:
             how, err = d.launch_cursor(sp)
         self.assertEqual(err, "")

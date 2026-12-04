@@ -102,9 +102,9 @@ class ResumeTest(InProcess):
         sent = []
         info = {"state": "live", "cwd": HERE, "pid": 5, "foreground": {"pid": 5}}
         with unittest.mock.patch.object(d, "IS_WINDOWS", False), \
-                unittest.mock.patch.object(d, "hc_address", return_value="t1"), \
+                patched("hc_address", return_value="t1"), \
                 patched("find_hc", return_value="/bin/hc"), \
-                unittest.mock.patch.object(d, "hc_terminal", return_value=info), \
+                patched("hc_terminal", return_value=info), \
                 unittest.mock.patch.object(d.subprocess, "run", side_effect=lambda argv, **k: sent.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")):
             self.assertTrue(d.resume_in_terminal({**a, "terminal": "x"})[0])
         self.assertEqual(sent[-1][-1], f"export PEERLINK_AGENT=web && claude --resume {a['sid']}")
