@@ -140,15 +140,16 @@ def terminals_of(result):
 class HerdrAdapter:
     """One hc stream, as callbacks. on_space(change, space) change is added, renamed or removed; space is
     {id, name, folder, machine}. renamed is the same id with a new name, folder or machine. on_agent(change, agent)
-    change is joined or left; agent is {id, name, space, labels} and id is the herdr terminal address. on_doc(doc) gets
-    the whole herdr-app document after each read, its spaces, tabs and panes, once the space changes are told.
+    change is joined or left; agent is {id, name, space, labels} and id is the herdr terminal address. on_doc(doc, cause)
+    gets the whole herdr-app document after each read, its spaces, tabs and panes, once the space changes are told; cause
+    is the event that made it read the document (compact JSON), or 'snapshot' for the first read.
     """
 
     def __init__(self, transport, on_space=None, on_agent=None, on_doc=None):
         self.transport = transport
         self.on_space = on_space or (lambda change, space: None)
         self.on_agent = on_agent or (lambda change, agent: None)
-        self.on_doc = on_doc or (lambda doc: None)
+        self.on_doc = on_doc or (lambda doc, cause: None)
         self.spaces = {}
         self.agents = {}
 
@@ -156,7 +157,7 @@ class HerdrAdapter:
         """Subscribe once, take the doc snapshot, then follow the stream until it ends."""
         params = {"labels": dict(SUBSCRIBE["labels"]), "docs": list(SUBSCRIBE["docs"])}
         result = self.transport.call("events.subscribe", params)
-        self._apply_doc(self.transport.call("doc.get", {"name": DOC}))
+        self._apply_doc(self.transport.call("doc.get", {"name": DOC}), "snapshot")
         for rec in terminals_of(result):
             self._see(rec)
         for event in self.transport.events():
@@ -170,7 +171,7 @@ class HerdrAdapter:
         if kind == "doc":
             if str(data.get("name") or "") != DOC:
                 return
-            self._apply_doc(self.transport.call("doc.get", {"name": DOC}))
+            self._apply_doc(self.transport.call("doc.get", {"name": DOC}), json.dumps(event, sort_keys=True, default=str)[:400])
             return
         if kind == "labels":
             self._labels(event)
@@ -181,7 +182,7 @@ class HerdrAdapter:
         if kind in ("removed", "finished", "lost"):
             self._leave(terminal_id(event, record_of(event)))
 
-    def _apply_doc(self, result):
+    def _apply_doc(self, result, cause=""):
         after = spaces_of(result)
         if after is None:
             return
@@ -195,7 +196,7 @@ class HerdrAdapter:
             if sid not in after:
                 self.on_space("removed", dict(space))
         self.spaces = after
-        self.on_doc(document_of(result))
+        self.on_doc(document_of(result), cause)
 
     def _see(self, record):
         if not isinstance(record, dict) or not marked(record.get("labels")):

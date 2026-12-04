@@ -66,11 +66,12 @@ class HerdrSyncTest(unittest.TestCase):
             d.herdr_doc[0] = kept[4]
             herdr_wiring._terms.clear()
             herdr_wiring._told.clear()
+            d.config.pop("name_holds", None)
 
         self.addCleanup(restore)
         d.sessions.clear()
-        for k in ("space_refs", "herdr_made", "archived_spaces", "herdr_slots", "agent_spaces", "folder_spaces",
-                  "space_leads", "space_parents"):
+        for k in ("space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners", "agent_spaces", "folder_spaces",
+                  "space_leads", "space_parents", "name_holds"):
             d.config[k] = {}
         d.config["herdr_first"] = True
         self.terms = {}  # address -> what hc get says
@@ -211,11 +212,95 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertEqual(note["seq"], 2)
         self.assertIn("ada", note["body"])
 
-    def test_named_agent_keeps_its_name(self):
+    def test_named_agent_keeps_its_name_and_space(self):
         self.session("a", "t1", name="boss", declared="boss")
         self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ceo", pane("t1")))))
         self.assertEqual(d.display_name(d.sessions["a"]), "boss")
-        self.assertEqual(d.space_of(d.sessions["a"])[0], "alpha")
+        self.assertEqual(d.space_of(d.sessions["a"])[0], d.DEFAULT_SPACE)
+
+    # -- what herdr can't be trusted with: it can't say who renamed or moved a tab --
+
+    def test_renamed_tab_frees_a_name_nobody_else_takes(self):
+        self.session("a", "t1", agent="agA")
+        self.session("b", "t2", agent="agB")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ay", pane("t1")), tab("tb2", "bee", pane("t2")))))
+        self.assertEqual([d.display_name(d.sessions[s]) for s in "ab"], ["ay", "bee"])
+        # Someone renames b's tab, then a's tab to the name b just gave up: a keeps its name.
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ay", pane("t1")), tab("tb2", "x", pane("t2")))))
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "bee", pane("t1")), tab("tb2", "x", pane("t2")))))
+        self.assertEqual([d.display_name(d.sessions[s]) for s in "ab"], ["ay", "x"])
+        self.assertEqual(d.config["name_holds"]["bee"]["agent"], "agB")
+        # b can take it back.
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ay2", pane("t1")), tab("tb2", "bee", pane("t2")))))
+        self.assertEqual([d.display_name(d.sessions[s]) for s in "ab"], ["ay2", "bee"])
+
+    def test_held_name_is_refused_to_a_rename_self_too(self):
+        self.session("b", "t2", agent="agB")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2")))))
+        self.sync(doc(hspace("sp1", "alpha", tab("tb2", "x", pane("t2")))))
+        self.session("a", agent="agA")
+        code, _ = d.rename_self("a", "bee")
+        self.assertEqual(code, 409)
+
+    def test_moved_tab_keeps_its_agents_space(self):
+        self.session("b", "t2")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2"))), hspace("sp2", "beta")))
+        self.assertEqual(d.space_of(d.sessions["b"])[0], "alpha")
+        self.sync(doc(hspace("sp1", "alpha"), hspace("sp2", "beta", tab("tb2", "bee", pane("t2")))))
+        d.sessions["b"].pop("_space", None)
+        self.assertEqual(d.space_of(d.sessions["b"])[0], "alpha")
+        with open(os.path.join(d.HOME, "herdr-notice.json")) as f:
+            self.assertIn("doesn't move its agent", json.load(f)["body"])
+        # Its tab's name still names it, and a rename of its own herdr space still follows.
+        self.sync(doc(hspace("sp1", "gamma"), hspace("sp2", "beta", tab("tb2", "bee", pane("t2")))))
+        d.sessions["b"].pop("_space", None)
+        self.assertEqual(d.space_of(d.sessions["b"])[0], "gamma")
+
+    def test_lead_tab_rename_changes_nothing(self):
+        lead = self.session("l", "t1", name="tools", agent="agL")
+        d.config["space_leads"]["tools"] = {"cwd": "/work", "how": "set", "agent": "agL", "ts": 1}
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "boss", pane("t1")))))
+        lead.pop("_space", None)
+        self.assertEqual(d.display_name(lead), "tools")
+        self.assertNotEqual(d.space_of(lead)[0], "alpha")
+        self.assertIn("leads a space", lead["herdr"]["locked"])
+
+    def test_space_set_in_peerlink_keeps_its_name(self):
+        rec = self.session("a", "t1", name="shop")
+        d.config["folder_spaces"]["/work"] = "shop"
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ada", pane("t1")))))
+        rec.pop("_space", None)
+        self.assertEqual(d.display_name(rec), "shop")
+        self.assertEqual(d.space_of(rec)[0], "shop")
+
+    def test_only_the_first_session_in_a_terminal_follows_it(self):
+        self.session("b", "t2", agent="agB")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2")))))
+        del d.sessions["b"]  # b's session ends; another claims its terminal key
+        self.session("a", "t2", name="ay", agent="agA")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2")))))
+        self.assertEqual(d.display_name(d.sessions["a"]), "ay")
+        self.assertEqual(d.space_of(d.sessions["a"])[0], d.DEFAULT_SPACE)
+        # b, back in its own terminal (a resumed session is the same agent), follows it again.
+        del d.sessions["a"]
+        self.session("b2", "t2", agent="agB")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2")))))
+        self.assertEqual(d.display_name(d.sessions["b2"]), "bee")
+
+    def test_space_with_a_lead_isnt_renamed_from_herdr(self):
+        self.sync(doc(hspace("sp1", "alpha")))
+        d.config["space_leads"]["alpha"] = {"cwd": "/work", "how": "set", "ts": 1}
+        self.sync(doc(hspace("sp1", "tools")))
+        self.assertIn("alpha", d.config["space_refs"])
+        self.assertNotIn("tools", d.config["space_refs"])
+
+    def test_changes_are_logged_with_their_herdr_event(self):
+        self.session("a", "t1")
+        with patched("log") as log:
+            herdr_wiring.sync_doc(doc(hspace("sp1", "alpha", tab("tb1", "ada", pane("t1")))), '{"type": "doc"}')
+        lines = [" ".join(map(str, c.args)) for c in log.call_args_list]
+        self.assertTrue(any("named ada" in ln and '{"type": "doc"}' in ln for ln in lines), lines)
+        self.assertTrue(any("space alpha" in ln and '{"type": "doc"}' in ln for ln in lines), lines)
 
     def test_left_the_tab(self):
         self.session("a", "t1", name="shop")
@@ -245,8 +330,8 @@ if __name__ == "__main__":
 class HerdrSyncRigTest(unittest.TestCase):
     """The real daemon with a fake hc (fake_hc.py): the herdr-app document is a file, and changing it is a doc event."""
 
-    def test_spaces_tabs_and_names_follow_herdr(self):
-        from rig import Rig
+    def fake_hc(self, first):
+        """A PATH with the fake hc on it, and write(document) to change what it serves."""
         bin_dir = tempfile.mkdtemp(prefix="peerlink-fake-hc-")
         doc_path = os.path.join(bin_dir, "herdr-app.json")
         hc = os.path.join(bin_dir, "hc")
@@ -259,8 +344,12 @@ class HerdrSyncRigTest(unittest.TestCase):
                 json.dump(document, f)
             os.replace(doc_path + ".tmp", doc_path)
 
-        write(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1"), pane("t2")))))
-        env = {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""), "FAKE_HC_DOC": doc_path}
+        write(first)
+        return {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""), "FAKE_HC_DOC": doc_path}, write
+
+    def test_spaces_tabs_and_names_follow_herdr(self):
+        from rig import Rig
+        env, write = self.fake_hc(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1"), pane("t2")))))
         with Rig(config={"herdr_first": True}, env=env) as rig:
             one = rig.agent("one")
             one.register(terminal="hc:t1@1")
@@ -291,3 +380,59 @@ class HerdrSyncRigTest(unittest.TestCase):
                 return "beta" in (cfg.get("archived_spaces") or {}) and "beta" not in (cfg.get("space_refs") or {})
 
             rig.wait(archived, "the space to be archived")
+
+    def test_tabs_others_change_move_and_rename_no_one(self):
+        """herdr can't say who renamed or moved a tab: a renamed tab's name stays its agent's, a moved tab moves no one,
+        and a lead's tab names nothing."""
+        from rig import Rig
+
+        def layout(a="ay", b="bee", lead="boss", b_in="sp1"):
+            tabs = {"sp1": [tab("tb1", a, pane("t1")), tab("tb3", lead, pane("t3"))], "sp2": []}
+            tabs[b_in].append(tab("tb2", b, pane("t2")))
+            return doc(hspace("sp1", "alpha", *tabs["sp1"]), hspace("sp2", "beta", *tabs["sp2"]))
+
+        env, write = self.fake_hc(layout())
+        with Rig(config={"herdr_first": True}, env=env) as rig:
+            lead = rig.agent("tools", space="tools")  # a lead: alone in the space its .peerlink names
+            lead.register(terminal="hc:t3@1")
+            a = rig.agent("one")
+            a.register(terminal="hc:t1@1")
+            b = rig.agent("two")
+            b.register(terminal="hc:t2@1")
+            other = rig.agent("loose")
+
+            def seen():
+                _, out = rig.call("GET", "/api/peers?local=1")
+                return {p["name"]: p.get("space") for p in out["peers"]}
+
+            def notice():
+                with open(os.path.join(rig.home, "herdr-notice.json")) as f:
+                    return f.read()
+
+            # An ordinary agent in its own tab takes the tab's name and its space; the lead keeps its own.
+            rig.wait(lambda: seen().get("ay") == "alpha" and seen().get("bee") == "alpha", "the tabs to name a and b")
+            self.assertEqual(seen().get("tools"), "tools")
+            # Someone renames b's tab: b follows it, a gets nothing.
+            write(layout(b="x"))
+            rig.wait(lambda: seen().get("x") == "alpha", "b to follow its tab")
+            # Then a's tab to the name b just gave up: refused, b keeps the claim.
+            write(layout(a="bee", b="x"))
+            rig.wait(lambda: os.path.exists(os.path.join(rig.home, "herdr-notice.json")), "a herdr notice")
+            self.assertIn("ay", seen())
+            self.assertNotIn("bee", seen())
+            code, _ = other.send(ok=False, to="bee", text="for bee only")
+            time.sleep(0.3)
+            self.assertNotIn("for bee only", a.texts())
+            # Someone moves b's tab into another herdr space: b's space is unchanged.
+            write(layout(a="bee", b="x", b_in="sp2"))
+            rig.wait(lambda: "doesn't move its agent" in notice(), "the move notice")
+            self.assertEqual(seen().get("x"), "alpha")
+            # Someone renames the lead's tab: nothing changes.
+            write(layout(a="bee", b="x", b_in="sp2", lead="chief"))
+            rig.wait(lambda: "chief" in notice(), "the lead notice")
+            self.assertEqual(seen().get("tools"), "tools")
+            self.assertNotIn("chief", seen())
+            with open(os.path.join(rig.home, "rig.log")) as f:  # the daemon's log lines
+                log = f.read()
+            self.assertIn("named x was bee - herdr event:", log)
+            self.assertIn('"type": "doc"', log)

@@ -85,7 +85,9 @@ or starting spaces clean, drops its refs.
 `{source: "herdr", machine, id}` on the space each herdr space made or took over (`machine` is the daemon's host name for
 this machine's herdr). Beside them in `config.json`: `herdr_made` (spaces a herdr space made, which get no lead until
 you pick one), `archived_spaces` (spaces whose herdr space closed) and `herdr_slots` (terminal address to its tab and
-number, for the second and later unnamed Claude terminals in one tab). Refs aren't shown or set through the HTTP API in
+number, for the second and later unnamed Claude terminals in one tab) and `herdr_owners` (terminal address to the agent
+of the first session that registered in it: only that agent follows the terminal's tab). A name a herdr rename freed is
+kept for its agent for a day in `name_holds`. Refs aren't shown or set through the HTTP API in
 protocol version 1.
 
 ## Runtime

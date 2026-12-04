@@ -173,9 +173,11 @@ class DocAndTabsTest(unittest.TestCase):
         first = {"spaces": [space("sp1", "alpha")]}
         hc = FakeHc([{"name": "herdr-app", "version": 1, "doc": first}, {"name": "herdr-app", "version": 2, "doc": {"spaces": []}}],
                     [{"type": "doc", "data": {"name": "herdr-app", "version": 2}}])
-        docs = []
-        herdr_adapter.HerdrAdapter(hc, on_doc=docs.append).run()
+        docs, causes = [], []
+        herdr_adapter.HerdrAdapter(hc, on_doc=lambda doc, cause: (docs.append(doc), causes.append(cause))).run()
         self.assertEqual(docs, [first, {"spaces": []}])
+        self.assertEqual(causes[0], "snapshot")
+        self.assertIn('"type": "doc"', causes[1])  # the event that made it read again, for the log
 
     def test_tabs_in_layout_order(self):
         split = {"id": "tb1", "name": " fix ", "root": {"type": "row", "children": [

@@ -154,8 +154,9 @@ def free_name(want, mine="", take_unlinked=False):
     return ""
 
 
-def sync_spaces(doc):
-    """Make, rename and archive peerlink spaces to match the herdr spaces in doc. Called with the lock held."""
+def sync_spaces(doc, cause=""):
+    """Make, rename and archive peerlink spaces to match the herdr spaces in doc. A space with a lead you set isn't
+    renamed from herdr: herdr can't say who renamed it. Called with the lock held."""
     now, seen, changed = time.time(), set(), False
     made = pl.config.setdefault("herdr_made", {})
     archived = pl.config.setdefault("archived_spaces", {})
@@ -174,19 +175,24 @@ def sync_spaces(doc):
                 made[name] = now  # made by herdr: no lead until you pick one
             pl.set_space_refs(name, pl.space_refs(name) + [ref])
             archived.pop(name, None)
-            pl.log("herdr", "space", name, "follows herdr space", ref["id"])
+            pl.log("herdr", "space", name, "follows herdr space", ref["id"], "- herdr event:", cause)
             changed = True
         elif have != want:
+            if pl.named_lead(have) or ((pl.config.get("space_leads") or {}).get(have) or {}).get("how") == "set":
+                tell_once(ref["id"], want, "lead", f"peerlink kept the space name {have}",
+                          f"Not {want}: the {have} space has a lead, so only the peerlink web UI renames it.")
+                continue
             name = free_name(want, mine=have)
             if name and name != have:
                 pl.rename_space(have, name)
+                pl.log("herdr", "space", have, "renamed", name, "- herdr event:", cause)
                 changed = True
     for space, refs in list((pl.config.get("space_refs") or {}).items()):
         gone = [r for r in refs if r.get("source") == HERDR and r.get("machine") == pl.HOSTNAME and (r["machine"], r["id"]) not in seen]
         if gone:
             pl.set_space_refs(space, [r for r in refs if r not in gone])
             archived[space] = now  # its messages, tasks and rules stay
-            pl.log("herdr", "space", space, "archived: its herdr space closed")
+            pl.log("herdr", "space", space, "archived: its herdr space closed - herdr event:", cause)
             changed = True
     if changed:
         pl.save_config()
@@ -251,6 +257,11 @@ def herdr_notify(title, body):
     pl.log("herdr", "notice:", title, "-", body)
 
 
+def identity(rec):
+    """Who a session is across restarts: its agent's id, else its own."""
+    return rec.get("agent") or rec["id"]
+
+
 def why_not(rec, name):
     """Why this agent can't go by `name`, '' when it can. Called with the lock held."""
     why = pl.name_refused(name)
@@ -259,39 +270,78 @@ def why_not(rec, name):
     low = name.lower()
     if pl.named_agent(low) and rec.get("declared") != low:
         return f"'{name}' is a named agent's name"
+    if low == str(pl.config.get("rules_lead") or "").strip().lower() and rec.get("agent") != pl.config.get("rules_lead_agent"):
+        return f"'{name}' is the rules lead's name"
+    held = (pl.config.get("name_holds") or {}).get(low) or {}
+    if held.get("until", 0) > time.time() and held.get("agent") != identity(rec):
+        return f"'{name}' was given up less than a day ago and is kept for the agent that had it"
     for r in pl.sessions.values():
         if r["id"] != rec["id"] and pl.is_live(r) and pl.display_name(r).lower() == low:
             return f"'{name}' is already {pl.display_name(r)}'s name, a live agent's"
     return ""
 
 
-def apply_name(rec, addr, want):
-    """Name rec as herdr says, or keep its name and say why not. want '' gives it back its own name. Called with the
-    lock held."""
+def locked(rec, owner):
+    """Why herdr may not name or move this session, '' when it may. herdr can't say who renamed a tab or moved it, so
+    only an ordinary agent in a terminal it was the first to register in follows its tab: never a named agent, a lead,
+    one whose space peerlink sets (the web UI, its spawn, a .peerlink), or a later session in someone's terminal.
+    Called with the lock held."""
+    if rec.get("declared"):
+        return "it is a named agent"
+    if owner != identity(rec):
+        return "another agent registered in this terminal first"
+    if any(e.get("how") == "set" and e.get("agent") and e.get("agent") == rec.get("agent")
+           for e in (pl.config.get("space_leads") or {}).values()):
+        return "it leads a space"
+    saved = rec.pop("herdr", None)  # where peerlink alone would put it
+    rec.pop("_space", None)
+    try:
+        space, how, _ = pl.space_of(rec)
+        lead = pl.leads(rec)
+    finally:
+        if saved is not None:
+            rec["herdr"] = saved
+        rec.pop("_space", None)
+    if lead:
+        return "it leads a space"
+    if how != "default":
+        return f"its space, {space}, is set in peerlink"
+    return ""
+
+
+def tell_once(addr, want, why, title, body):
+    if (addr, want, why) not in _told:
+        _told.add((addr, want, why))
+        herdr_notify(title, body)
+
+
+def apply_name(rec, addr, want, cause):
+    """Name rec as herdr says, or keep its name and say why not. want '' gives it back its own name. The herdr name it
+    gives up stays its own for NAME_HOLD_S. Called with the lock held."""
     have = rec.get("herdr_name") or ""
     if want == have:
         return
-    if rec.get("declared"):
-        if want and (addr, want, "declared") not in _told:
-            _told.add((addr, want, "declared"))
-            pl.log("herdr", "agent", rec["declared"], "is a named agent and keeps its name, not", want)
-        return
     why = why_not(rec, want) if want else ""
     if why:
-        if (addr, want, why) not in _told:
-            _told.add((addr, want, why))
-            herdr_notify(f"peerlink kept the name {pl.display_name(rec)}", f"Not {want}: {why}.")
+        tell_once(addr, want, why, f"peerlink kept the name {pl.display_name(rec)}", f"Not {want}: {why}.")
+        pl.log("herdr", "agent", rec["id"], "not named", want, "-", why, "- herdr event:", cause)
         return
+    was = pl.display_name(rec)
+    if have and have.lower() != want.lower():
+        holds = pl.config.setdefault("name_holds", {})
+        holds[have.lower()] = {"agent": identity(rec), "until": time.time() + pl.NAME_HOLD_S}
     if want:
         rec["herdr_name"] = want
     else:
         rec.pop("herdr_name", None)
-    pl.log("herdr", "agent", rec["id"], "named", pl.display_name(rec), "from herdr")
+    pl.log("herdr", "agent", rec["id"], "named", pl.display_name(rec), "was", was, "- herdr event:", cause)
     pl.agent_seen(rec)
 
 
-def place(doc):
-    """Put every live session that runs in a herdr tab in that tab's space and give it the tab's name (see above)."""
+def place(doc, cause=""):
+    """Put every live session that runs in a herdr tab in that tab's space and give it the tab's name (see above),
+    unless it's locked: then it keeps peerlink's values and herdr gets a notice. A session's herdr space is the one
+    its tab was in when it was first placed: a later move of the tab, which anyone with hc can make, moves no one."""
     tabs = herdr_adapter.tabs_of(doc)
     spaces = {str(raw.get("id")): raw for raw in (doc or {}).get("spaces") or [] if isinstance(raw, dict)}
     where = {}  # address -> (tab, pane)
@@ -307,76 +357,103 @@ def place(doc):
             found[rec["id"]] = (addr, terminal_info(addr))
     with pl.lock:
         slots = pl.config.setdefault("herdr_slots", {})
-        before = json.dumps(slots, sort_keys=True)
+        owners = pl.config.setdefault("herdr_owners", {})  # address -> the identity of the first session in it
+        before = json.dumps([slots, owners], sort_keys=True)
         for gone in [a for a in slots if a not in where]:
             slots.pop(gone)
-        by_tab = {}
+        for gone in [a for a in owners if a not in where]:
+            owners.pop(gone)
+        by_tab, wants = {}, []
         for rec in live:
             if rec["id"] not in pl.sessions:
                 continue
             addr, info = found.get(rec["id"], ("", {}))
             if not addr:
-                if rec.pop("herdr", None) is not None:
+                old = rec.pop("herdr", None)
+                if old is not None:
                     rec.pop("_space", None)
-                    apply_name(rec, "", "")
+                    if old.get("space"):
+                        pl.log("herdr", "agent", rec["id"], "left herdr space", old["space"], "- herdr event:", cause)
+                    if not old.get("locked"):
+                        apply_name(rec, "", "", cause)
                 continue
             tab, pane = where[addr]
-            space = linked_space(herdr_ref(spaces.get(tab["space"]) or {"id": tab["space"]}))
-            spot = {"terminal": addr, "tab": tab["tab"], "space": space}
-            if rec.get("herdr") != spot:
+            owner = owners.setdefault(addr, identity(rec))
+            why = locked(rec, owner)
+            old = rec.get("herdr") or {}
+            home = old.get("home", "" if why else tab["space"])
+            if home and home != tab["space"] and old.get("tab_space") != tab["space"]:
+                tell_once(addr, tab["space"], "moved", f"peerlink kept {pl.display_name(rec)} in its space",
+                          "Moving a tab doesn't move its agent: change its space in the peerlink web UI.")
+                pl.log("herdr", "agent", rec["id"], "stays in its space: its tab moved to herdr space", tab["space"],
+                       "- herdr event:", cause)
+            space = linked_space(herdr_ref(spaces.get(home) or {"id": home})) if home else ""
+            spot = {"terminal": addr, "tab": tab["tab"], "tab_space": tab["space"], "home": home, "space": space,
+                    **({"locked": why} if why else {})}
+            if old.get("space", "") != space:
+                pl.log("herdr", "agent", rec["id"], "space", space or "(peerlink's)", "was", old.get("space") or "(peerlink's)",
+                       "- herdr event:", cause)
+            if old != spot:
                 rec["herdr"] = spot
                 rec.pop("_space", None)
             own = own_name(pane, info)
             if own:
-                apply_name(rec, addr, own)
+                wants.append((rec, addr, own, why))
             else:
-                by_tab.setdefault(tab["tab"], []).append((rec, addr, tab, info))
+                by_tab.setdefault(tab["tab"], []).append((rec, addr, tab, info, why))
         for tab_id, members in by_tab.items():
             # The first unnamed Claude terminal in a tab goes by the tab's name, the next by name-2 and so on. A number
             # stays with its terminal: closing one renumbers none of the others.
             mine = {a: s["n"] for a, s in slots.items() if s.get("tab") == tab_id}
             order = [p["terminal"] for p in members[0][2]["panes"]]
-            for rec, addr, tab, info in sorted(members, key=lambda m: order.index(m[1])):
+            for rec, addr, tab, info, why in sorted(members, key=lambda m: order.index(m[1])):
                 if addr not in mine:
                     n = next(i for i in range(1, 1000) if i not in mine.values())
                     mine[addr] = n
                     slots[addr] = {"tab": tab_id, "n": n}
                 n = mine[addr]
                 label = str((info.get("labels") or {}).get("peerlink.agent") or "")
-                want = (tab["name"] if n == 1 else f"{tab['name']}-{n}") if tab["name"] else label
-                apply_name(rec, addr, want)
-        if json.dumps(slots, sort_keys=True) != before:
+                wants.append((rec, addr, (tab["name"] if n == 1 else f"{tab['name']}-{n}") if tab["name"] else label, why))
+        for rec, addr, want, why in wants:
+            if not why:
+                apply_name(rec, addr, want, cause)
+            elif want and want != (rec.get("herdr_name") or ""):
+                tell_once(addr, want, why, f"peerlink kept the name {pl.display_name(rec)}", f"Not {want}: {why}.")
+                if (addr, want, "logged") not in _told:
+                    _told.add((addr, want, "logged"))
+                    pl.log("herdr", "agent", rec["id"], "keeps its name, not", want, "-", why, "- herdr event:", cause)
+        if json.dumps([slots, owners], sort_keys=True) != before:
             pl.save_config()
         pl.note_lone_leads()
 
 
-def sync_doc(doc):
+def sync_doc(doc, cause=""):
     """The herdr-app document changed (or a session registered): bring spaces, placements and names in line."""
     if not pl.config.get("herdr_first") or doc is None:
         return
     with _sync_lock:
         pl.herdr_doc[0] = doc
         with pl.lock:
-            sync_spaces(doc)
-        place(doc)
+            sync_spaces(doc, cause)
+        place(doc, cause)
 
 
-def doc_changed(doc):
+def doc_changed(doc, cause=""):
     """The adapter read the document: sync, without letting a failure end the adapter's stream."""
     try:
-        sync_doc(doc)
+        sync_doc(doc, cause)
     except Exception as err:
         pl.log("herdr", "sync failed:", repr(err))
 
 
-def sync_soon():
+def sync_soon(why="a session registered"):
     """A session registered: place it from the last document, in the background (it may ask hc and ps)."""
     if not pl.config.get("herdr_first") or pl.herdr_doc[0] is None:
         return
 
     def run():
         try:
-            sync_doc(pl.herdr_doc[0])
+            sync_doc(pl.herdr_doc[0], why)
         except Exception as err:  # a sync must never take the daemon down
             pl.log("herdr", "sync failed:", repr(err))
 

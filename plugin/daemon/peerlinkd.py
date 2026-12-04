@@ -5439,7 +5439,7 @@ def ended_and_old(items, live, now):
 
 
 CLEAN_PARTS = ("spaces", "agents", "history", "tasks", "schedules")
-SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links", "space_refs", "herdr_made", "archived_spaces", "herdr_slots")
+SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links", "space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners")
 
 
 def start_clean(parts):
