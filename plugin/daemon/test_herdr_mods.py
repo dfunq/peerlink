@@ -41,7 +41,7 @@ class InstallHerdrMods(unittest.TestCase):
         write(os.path.join(self.src, "mods", "jira", "main.js"), "jira 1")
         write(os.path.join(self.src, "mods", "jira", "icons", "bug.svg"), "<svg/>")
         write(os.path.join(self.src, "mods", "jira", "jsconfig.json"), "{}")
-        write(os.path.join(self.src, "mods", "peerlink", "main.js"), "not ours")
+        write(os.path.join(self.src, "mods", "peerlink", "main.js"), "the peerlink mod")
         write(os.path.join(self.src, "layouts", "herdr-jira.json"), "{}")
         write(os.path.join(self.src, "_home", ".herdr-jira", "oauth.py"), "print(1)")
         write(os.path.join(self.src, "_home", ".herdr-jira", "tokens.json"), "SECRET")
@@ -52,7 +52,7 @@ class InstallHerdrMods(unittest.TestCase):
         code, out = d.install_herdr_mods(self.src)
         self.assertEqual(code, 200)
         self.assertEqual(d.config["herdr_mods_source"], self.src)
-        self.assertEqual(out["mods"], ["jira"])
+        self.assertEqual(out["mods"], ["jira", "peerlink"])
         self.assertEqual(read(os.path.join(self.app, "mods", "jira", "main.js")), "jira 1")
         self.assertTrue(os.path.exists(os.path.join(self.app, "mods", "jira", "icons", "bug.svg")))
         self.assertTrue(os.path.exists(os.path.join(self.app, "layouts", "herdr-jira.json")))
@@ -86,13 +86,20 @@ class InstallHerdrMods(unittest.TestCase):
         self.assertIn(os.path.join(".herdr-y", "sub", "f"), out["home_skipped"])
         self.assertEqual(read(os.path.join(self.home, ".herdr-jira", "oauth.py")), "print(1)")
 
-    def test_never_copies_secrets_logs_herdrs_own_files_or_over_peerlinks_panel(self):
-        write(os.path.join(self.app, "mods", "peerlink", "main.js"), "the real panel")
+    def test_never_copies_secrets_logs_or_herdrs_own_files(self):
         d.install_herdr_mods(self.src)
         for p in ("tokens.json", "app.json", "send.log"):
             self.assertFalse(os.path.exists(os.path.join(self.home, ".herdr-jira", p)), p)
         self.assertFalse(os.path.exists(os.path.join(self.app, "mods", "jira", "jsconfig.json")))
-        self.assertEqual(read(os.path.join(self.app, "mods", "peerlink", "main.js")), "the real panel")
+
+    def test_the_peerlink_mod_is_installed_like_any_other(self):
+        """herdr-mods ships the peerlink mod as mods/peerlink: it's copied, and an older copy is backed up first."""
+        write(os.path.join(self.app, "mods", "peerlink", "main.js"), "an older copy")
+        code, out = d.install_herdr_mods(self.src)
+        self.assertEqual(code, 200, out)
+        self.assertIn("peerlink", out["mods"])
+        self.assertEqual(read(os.path.join(self.app, "mods", "peerlink", "main.js")), "the peerlink mod")
+        self.assertTrue(out["backup"])
 
     def test_again_changes_nothing_and_an_update_backs_up_outside_herdr_apps_mods(self):
         d.install_herdr_mods(self.src)
@@ -104,7 +111,7 @@ class InstallHerdrMods(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.app, "mods", "jira", "main.js")), "jira 2")
         backup = os.path.join(d.HOME, "backups", os.path.basename(out["backup"]))
         self.assertEqual(read(os.path.join(backup, "herdr-app", "mods", "jira", "main.js")), "jira 1")
-        self.assertEqual(sorted(os.listdir(os.path.join(self.app, "mods"))), ["jira"])  # no .bak folder herdr would load
+        self.assertEqual(sorted(os.listdir(os.path.join(self.app, "mods"))), ["jira", "peerlink"])  # no .bak folder herdr would load
 
     def test_a_layout_you_have_is_kept(self):
         write(os.path.join(self.app, "layouts", "herdr-jira.json"), "mine, arranged")

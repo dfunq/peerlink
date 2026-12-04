@@ -734,8 +734,8 @@ def herdr_mods_files(root):
 def install_herdr_mods(source=None):
     """Copy your mods from herdr_mods_source (or `source`, which is then saved as it): mods/<name>/ into herdr-app's
     mods, layouts/*.json into its layouts when you don't have that layout yet, and _home/.herdr-*/ into your home folder (nothing else there). What it replaces is first copied to
-    ~/.peerlink/backups/herdr-mods-<time>/, not beside it, since herdr-app runs every folder in mods/. peerlink's own
-    panel (mods/peerlink) is never replaced."""
+    ~/.peerlink/backups/herdr-mods-<time>/, not beside it, since herdr-app runs every folder in mods/. The repo's
+    mods/peerlink is the peerlink mod, copied like any other (peerlink stopped making a panel of that name in 0.10.0)."""
     if source is not None:
         source = os.path.expanduser(str(source).strip())
         if source != config.get("herdr_mods_source"):
@@ -754,8 +754,6 @@ def install_herdr_mods(source=None):
     mods = os.path.join(src, "mods")
     names = sorted(n for n in os.listdir(mods) if os.path.isdir(os.path.join(mods, n))) if os.path.isdir(mods) else []
     for name in names:
-        if name == "peerlink":
-            continue
         for rel, full in herdr_mods_files(os.path.join(mods, name)):
             plan.append((os.path.join(app, "mods", name, rel), full))
     # A layout is yours to arrange once it's there (herdr-app saves it as you do), so it's only added, never replaced.
@@ -803,7 +801,7 @@ def install_herdr_mods(source=None):
         os.replace(tmp, dest)
         copied.append(tilde_path(dest))
     log("herdr", "installed", len(copied), "mod files from", tilde_path(src), f"(backup {tilde_path(backup)})" if kept else "")
-    return 200, {"mods": [n for n in names if n != "peerlink"], "copied": copied, "unchanged": len(plan) - len(copied),
+    return 200, {"mods": names, "copied": copied, "unchanged": len(plan) - len(copied),
                  "backup": tilde_path(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped}
 
 
