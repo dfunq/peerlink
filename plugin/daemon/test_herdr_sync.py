@@ -340,6 +340,82 @@ class HerdrSyncTest(unittest.TestCase):
         run.assert_not_called()
 
 
+class SpentHireTest(unittest.TestCase):
+    """close_spent_hires: a hire's terminal that came back as a bare shell after its agent left is ended, nothing else."""
+
+    def setUp(self):
+        scratch_home()
+        kept = (dict(d.sessions), dict(d.spawns))
+
+        def restore():
+            d.sessions.clear()
+            d.sessions.update(kept[0])
+            d.spawns.clear()
+            d.spawns.update(kept[1])
+            herdr_wiring._spent.clear()
+            herdr_wiring._spent_last[0] = 0.0
+
+        self.addCleanup(restore)
+        d.sessions.clear()
+        d.spawns.clear()
+        self.now = time.time()
+        self.terms = {}
+        self.ran = []
+        d.spawns["s7"] = {"id": "s7", "status": "started", "updated": self.now - 3600, "agent": "a7"}
+        for p in (patched("hc_terminal", side_effect=lambda a: self.terms.get(a, {})), patched("find_hc", return_value="/bin/hc"),
+                  patched("log")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def term(self, address, fg="zsh", spawn="s7", turn=3):
+        self.terms[address] = {"address": address, "state": "live", "pid": 10, "turn": turn, "status_ms": None, "name": "w-" + spawn,
+                               "foreground": {"argv": [fg], "pid": 11}, "labels": {"peerlink.spawn": spawn} if spawn else {}}
+
+    def run_hc(self, argv, **_):
+        self.ran.append(argv[1:])
+        out = json.dumps({"terminals": [{"address": a, "state": "live"} for a in self.terms]}) if argv[1] == "ls" else ""
+        return mock.Mock(returncode=0, stdout=out, stderr="")
+
+    def sweep(self, at):
+        herdr_wiring._spent_last[0] = 0.0
+        with mock.patch("subprocess.run", side_effect=self.run_hc):
+            herdr_wiring.close_spent_hires(self.now + at)
+        return [a for a in self.ran if a[0] in ("kill", "rm")]
+
+    def test_a_bare_shell_left_by_a_gone_hire_is_closed_on_the_second_look(self):
+        self.term("t1", fg="-zsh")
+        self.assertEqual(self.sweep(0), [])
+        self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [["kill", "t1"], ["rm", "t1"]])
+
+    def test_claude_or_another_program_in_front_is_left_alone(self):
+        self.term("t1", fg="claude")
+        self.term("t2", fg="vim")
+        self.sweep(0)
+        self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
+
+    def test_a_terminal_peerlink_did_not_start_is_left_alone(self):
+        self.term("t1", spawn="")
+        self.sweep(0)
+        self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
+
+    def test_a_hire_whose_agent_is_live_or_that_just_started_is_left_alone(self):
+        d.sessions["x"] = {"id": "x", "agent": "a7", "last_seen": time.time(), "terminal": ""}
+        self.term("t1")
+        d.spawns["s8"] = {"id": "s8", "status": "started", "updated": self.now}
+        self.term("t2", spawn="s8")
+        d.sessions["y"] = {"id": "y", "agent": "a9", "last_seen": time.time(), "terminal": "hc:t3@1"}
+        self.term("t3", spawn="s9")
+        self.sweep(0)
+        self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
+
+    def test_a_shell_used_in_between_is_left_alone(self):
+        self.term("t1", turn=3)
+        self.sweep(0)
+        self.term("t1", turn=4)
+        self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
+        self.assertEqual(self.sweep(2 * herdr_wiring.SPENT_IDLE_S), [["kill", "t1"], ["rm", "t1"]])
+
+
 if __name__ == "__main__":
     unittest.main()
 
