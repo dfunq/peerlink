@@ -573,6 +573,10 @@ plugin/hooks/hooks.json           points at the hooks module
 plugin/hooks/register.tsx         tools, /peerlink, polling, delivery, summaries, guidance, chat rows
 plugin/hooks/register.test.tsx    tests (claude plugin test plugin)
 plugin/daemon/peerlinkd.py        daemon, CLI and web UI
+plugin/daemon/tasks.py           tasks: open, update, close, the tree below one, stale-task nudges
+plugin/daemon/schedules.py       schedules: create, edit, fire, and the agent each one starts
+plugin/daemon/chatbridge.py      the daemon's side of the chat bridges: bots, channel mappings, slash commands
+plugin/daemon/daemon_patch.py    for tests: patch a daemon name in every module that binds it
 plugin/daemon/delivery.py         session socket delivery, with the MCP inbox as the fallback
 plugin/daemon/cursor_agents.py    Cursor agents: the launch argv and the nudge that wakes one
 plugin/daemon/test_cursor_agents.py  its tests (no real Cursor, herdr or agent process)
