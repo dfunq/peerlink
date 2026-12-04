@@ -2263,16 +2263,16 @@ def expire(box):
         append_log({"id": m["id"], "status": "expired"})
 
 
-from chatbridge import (ACTIVITY_EMOJI, ACTIVITY_MAX_AGE_S, AGENTS, CHAT_LINKS, ChatError, DISCORD_FILES,
-    PENDING_MAX, QUIET_NOTE, REGISTRATION_TTL_S, SLACK, TEAMS, TELEGRAM, agents_admin, agents_api, agents_bot,
-    agents_register, agents_view, channel_agent, chat_answer_press, chat_bot, chat_clear_buttons, chat_configured,
-    chat_download, chat_link, chat_post, chat_react, chat_ready, chat_seen, chat_stranger, chat_target, chat_token,
-    chat_via, chats_matching, choices, clean_route, clean_stale_reactions, deliver_from_chat, discord,
-    discord_activity, discord_bot, discord_channel_label, discord_pending, discord_turn_done, entry_agent, entry_is,
-    entry_label, external, folder_name, live_pending, load_discord, on_clear_all_press, on_discord, on_slash,
-    on_slash_typing, post_to_discord, reaction_jobs, reaction_posts, reaction_wake, reaction_worker, reactions,
-    receivers, routes_for, save_discord, save_discord_files, send_discord, set_reaction, slack_bot, start_agents,
-    start_discord, start_slack, start_teams, start_telegram, teams_bot, teams_browser_sign_in, teams_refreshed,
+from chatbridge import (ACTIVITY_EMOJI, ACTIVITY_MAX_AGE_S, AGENTS, CHAT_LINKS, ChatError, DISCORD_FILES,  # noqa: E402,F401
+    PENDING_MAX, QUIET_NOTE, REGISTRATION_TTL_S, SLACK, TEAMS, TELEGRAM, agents_admin, agents_api, agents_bot,  # noqa: E402,F401
+    agents_register, agents_view, channel_agent, chat_answer_press, chat_bot, chat_clear_buttons, chat_configured,  # noqa: E402,F401
+    chat_download, chat_link, chat_post, chat_react, chat_ready, chat_seen, chat_stranger, chat_target, chat_token,  # noqa: E402,F401
+    chat_via, chats_matching, choices, clean_route, clean_stale_reactions, deliver_from_chat, discord,  # noqa: E402,F401
+    discord_activity, discord_bot, discord_channel_label, discord_pending, discord_turn_done, entry_agent, entry_is,  # noqa: E402,F401
+    entry_label, external, folder_name, live_pending, load_discord, on_clear_all_press, on_discord, on_slash,  # noqa: E402,F401
+    on_slash_typing, post_to_discord, reaction_jobs, reaction_posts, reaction_wake, reaction_worker, reactions,  # noqa: E402,F401
+    receivers, routes_for, save_discord, save_discord_files, send_discord, set_reaction, slack_bot, start_agents,  # noqa: E402,F401
+    start_discord, start_slack, start_teams, start_telegram, teams_bot, teams_browser_sign_in, teams_refreshed,  # noqa: E402,F401
     teams_sign_in, teams_signed_in, teams_signin, teams_watch, telegram_bot, telegram_migrate)  # noqa: E402,F401
 
 
@@ -4755,8 +4755,8 @@ def take_inbox(sid, track=False):
         return box + again
 
 
-from tasks import (NUDGE_EVERY_S, TASK_CLOSED, TASK_LOG_MAX, TASK_OPEN, about_task, last_nudge, load_tasks, new_task,
-    nudge_stale_tasks, on_task_tree, save_tasks, task_below, task_brief, task_chain, task_closed, task_fan_out,
+from tasks import (NUDGE_EVERY_S, TASK_CLOSED, TASK_LOG_MAX, TASK_OPEN, about_task, last_nudge, load_tasks, new_task,  # noqa: E402,F401
+    nudge_stale_tasks, on_task_tree, save_tasks, task_below, task_brief, task_chain, task_closed, task_fan_out,  # noqa: E402,F401
     task_log, task_message, task_note, task_party, task_view, update_task, user_answered)  # noqa: E402,F401
 
 
@@ -6327,10 +6327,10 @@ def on_spawn_press(press, decide=None, items=None):
     decide(sid, idx == "0", chat_via(press["channel_id"], press["author"]))
 
 
-from schedules import (PLAYBOOK_MAX, cancel_schedule, create_schedule, decide_schedule, edit_schedule,
-    enable_schedule, fire_schedule, follow_agent, held_schedule_runs, keep_agent, load_schedules, name_claims,
-    open_in_terminal, parse_at, playbook_path, read_playbook, runs_claude, save_schedules, sched_view,
-    schedule_agent, schedule_agent_id, schedule_shown, schedule_target, schedule_told, schedule_when, start_due,
+from schedules import (PLAYBOOK_MAX, cancel_schedule, create_schedule, decide_schedule, edit_schedule,  # noqa: E402,F401
+    enable_schedule, fire_schedule, follow_agent, held_schedule_runs, keep_agent, load_schedules, name_claims,  # noqa: E402,F401
+    open_in_terminal, parse_at, playbook_path, read_playbook, runs_claude, save_schedules, sched_view,  # noqa: E402,F401
+    schedule_agent, schedule_agent_id, schedule_shown, schedule_target, schedule_told, schedule_when, start_due,  # noqa: E402,F401
     start_for_schedule, start_note, starting, when_text, within)  # noqa: E402,F401
 
 
