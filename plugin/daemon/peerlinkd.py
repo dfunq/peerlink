@@ -4298,7 +4298,7 @@ def send(body):
             "id": f"m{next_msg[0]}",
             "ts": now,
             "from": sender,
-            "from_name": body.get("from_name") or (display_name(sender_rec) if sender_rec else sender),
+            "from_name": display_name(sender_rec) if sender_rec else remote_name(body),
             "from_host": body.get("from_host", HOSTNAME),
             "to": target["id"],
             "to_name": display_name(target),
@@ -4764,6 +4764,29 @@ def name_poses(name):
     return ""
 
 
+def remote_name(body):
+    """The from-name of a message another machine forwards: its agent's name, made plainly an agent's if it poses
+    (safe_name), then @ and the host. Never the user, a chat or a bare name that reads as a local agent's."""
+    sent = str(body.get("from_name") or "")
+    name, at, host = sent.rpartition("@")
+    if not at:
+        name, host = sent, ""
+    host = re.sub(r"[^A-Za-z0-9_.-]", "", str(host or body.get("from_host") or ""))[:64] or "remote"
+    return f"{safe_name(name.strip()) if name.strip() else 'agent'}@{host}"
+
+
+def poses_as_id(name):
+    """Why `name` would pass for an agent's id: it looks like one (hex and dashes, eight hex digits or more), or is
+    the start of a known one, 8 characters or more. resolve() matches a name before an id prefix, so such a name could
+    take messages meant for the agent whose id it is."""
+    low = str(name or "").strip().lower()
+    if re.fullmatch(r"[0-9a-f-]+", low) and len(low.replace("-", "")) >= 8:
+        return f"'{low}' reads as an agent id"
+    if len(low) >= 8 and any(str(sid).lower().startswith(low) for sid in list(sessions)):
+        return f"'{low}' is an agent's id"
+    return ""
+
+
 def name_refused(name):
     """Why an agent can't take `name` when one is chosen for it (a rename, a nickname, a spawn's name): name_poses, or
     a word peerlink routes by (peerlink, space, lead, everyone, a chat's name...). '' when it can."""
@@ -4774,6 +4797,8 @@ def name_refused(name):
         return "a name has no invisible characters (zero-width, bidi controls, fillers)"
     if name_poses(name):
         return name_poses(name)
+    if poses_as_id(name):
+        return poses_as_id(name)
     return f"'{low}' is a word peerlink routes by" if low in NOT_SESSION_WORDS or low in agentfiles.RESERVED else ""
 
 

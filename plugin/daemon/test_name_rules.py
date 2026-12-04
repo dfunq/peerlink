@@ -68,6 +68,46 @@ class NameRules(unittest.TestCase):
             with self.subTest(control=name):
                 self.assertEqual(self.session(name)[2].lower(), name.lower())
 
+    def test_a_sender_never_writes_its_own_from_name(self):
+        """The daemon names a local sender from its record: a from_name in the request is dropped, and a renamed
+        session can't come out as the user or the user's words."""
+        boss = self.rig.agent("boss")
+        sid, secret, _ = self.session("shop")
+        for name in ("user", USER, f"{USER} (web UI)", "discord:1", "peerlink"):
+            with self.subTest(name=name):
+                self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})[0], 400)
+                code, out = self.rig.call("POST", "/api/messages", {"from": sid, "to": boss.sid, "text": "hi", "secret": secret,
+                                                                    "from_name": name, "from_host": "elsewhere"})
+                self.assertEqual(code, 200, out)
+                m = boss.poll()[-1]
+                self.assertEqual(m["from_name"], "shop")
+                self.assertNotEqual(m.get("from_host"), "elsewhere")
+
+    def test_a_name_never_passes_for_an_agent_id(self):
+        """resolve() matches a name before an id prefix: a session named like another's id would take its mail."""
+        boss = self.rig.agent("boss")
+        victim = "0a1b2c3d-4e5f-6789-abcd-ef0123456789"
+        code, out = self.rig.call("POST", "/api/sessions", {"id": victim, "name": "victim", "cwd": self.folder, "plugin": "rig",
+                                                           "pid": self.pid, "secret": ""})
+        self.assertEqual(code, 200, out)
+        self.rig.call("POST", f"/api/sessions/{victim}/heartbeat", {"busy": False, "ack": [], "secret": out["secret"]})
+        sid, secret, _ = self.session("shop")
+        for name in (victim, victim[:8], victim[:13], victim.upper(), "deadbeef", "12345678-90ab"):
+            with self.subTest(name=name):
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})
+                self.assertEqual(code, 400, out)
+                code, out = self.rig.call("POST", f"/api/sessions/{sid}/config", {"nickname": name, "secret": secret})
+                self.assertEqual(code, 400, out)
+                self.assertEqual(self.name_of(sid), "shop")
+        # Addressed by its id or the start of it, the message reaches the agent that has the id.
+        for to in (victim, victim[:8]):
+            with self.subTest(to=to):
+                out = boss.send(to=to, text=f"for {to}")
+                self.assertEqual(out["to"], "victim", out)
+        for name in ("cafe", "decaf-bot", "build-2024"):
+            with self.subTest(control=name):
+                self.assertEqual(self.rig.call("POST", f"/api/sessions/{sid}/rename", {"name": name})[0], 200)
+
     def test_a_rename_or_nickname_never_takes_a_posing_or_routed_name(self):
         sid, secret, _ = self.session("shop")
         for name in self.POSING + self.ROUTED + ("", "  "):
