@@ -158,6 +158,7 @@ class DeliveryMarkTest(unittest.TestCase):
         msg = {"id": "m1", "to": "s1", "text": "hi", "from_name": "x"}
         with mock.patch.object(d, "key", ["k1"]), mock.patch.dict(d.config, {"socket_delivery": True}), \
                 mock.patch.dict(d.messaging_endpoints, {"s1": {"messaging_socket": "/x.sock", "messaging_token": "t"}}), \
+                mock.patch.dict(d.mark_held, {"s1": True}), \
                 mock.patch.object(d, "limit_for", return_value=None), \
                 mock.patch.object(d._socket_delivery, "deliver", return_value=True) as sock:
             self.assertTrue(d.deliver({"id": "s1"}, msg))
@@ -175,6 +176,44 @@ class DeliveryMarkTest(unittest.TestCase):
                 marks.append(out["config"]["delivery_mark"])
         self.assertTrue(all(m.startswith("pl-") for m in marks))
         self.assertNotEqual(*marks)
+
+    @unittest.skipUnless(hasattr(__import__("socket"), "AF_UNIX"), "unix sockets")
+    def test_the_socket_waits_until_the_session_holds_its_mark(self):
+        # A session's hook refuses a socket delivery without its mark, and it has no mark until its config loads. So a
+        # message sent between register and then goes to the inbox, and the socket only once the session echoes it.
+        import socket
+        import threading
+        from rig import Rig
+        folder = tempfile.mkdtemp(prefix="pl-", dir="/tmp")
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        path = os.path.join(folder, "s")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(4)
+        self.addCleanup(srv.close)
+        got = []
+
+        def accept():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                with conn:
+                    got.append(conn.recv(65536).decode())
+
+        threading.Thread(target=accept, daemon=True).start()
+        with Rig(config={"socket_delivery": True}) as rig:
+            to, sender = rig.agent("to"), rig.agent("sender")
+            out = to.register(messaging_socket=path, messaging_token="tok")
+            mark = out["config"]["delivery_mark"]
+            sender.send(to=to.sid, text="early")
+            self.assertIn("early", to.texts() + [m["text"] for m in to.poll()])
+            self.assertEqual(got, [])
+            rig.call("POST", f"/api/sessions/{to.sid}/heartbeat", {"busy": False, "marked": mark, "inbox": False, "secret": to.secret})
+            sender.send(to=to.sid, text="late")
+            rig.wait(lambda: any("late" in g for g in got), "the socket delivery")
+            self.assertIn(f"[{mark}]", got[-1])
 
 if __name__ == "__main__":
     unittest.main()

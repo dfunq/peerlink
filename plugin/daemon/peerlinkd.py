@@ -304,7 +304,9 @@ def deliver(agent, msg):
     Off, the inbox only, the same queue as before. True when the socket took it or the inbox queued it."""
     sock = messaging_endpoints.get(agent.get("id")) if isinstance(agent, dict) else None
     # While the usage limit holds this agent, the inbox keeps the message: a socket would start a turn it can't take.
-    if sock and config.get("socket_delivery") and not limit_for(agent.get("id")) and _socket_delivery.deliver(sock, marked(agent, msg)):
+    # Only to a session that holds its mark: before its config loads, its hook would refuse the delivery and drop it.
+    ready = sock and mark_held.get(agent.get("id")) and config.get("socket_delivery")
+    if ready and not limit_for(agent.get("id")) and _socket_delivery.deliver(sock, marked(agent, msg)):
         # Aimed at this session: it's delivered. One message shared across a space (an announcement) stays
         # queued, because another recipient may still be reading it from the inbox.
         if isinstance(agent, dict) and msg.get("to") == agent.get("id"):
@@ -326,6 +328,23 @@ def note_messaging_socket(rec, body):
     path, token = body.get("messaging_socket"), body.get("messaging_token")
     if isinstance(path, str) and isinstance(token, str) and path.strip() and token:
         messaging_endpoints[rec["id"]] = {"messaging_socket": path.strip(), "messaging_token": token}
+
+
+mark_held = {}  # session id -> True once the session has said it holds its current delivery mark
+
+
+def note_mark_held(rec, body, registering=False):
+    """Whether the session holds its delivery mark, from the one it echoes. Until it does, its hook would refuse a
+    socket delivery as a stranger's (it has no config yet, so no mark), so the inbox carries its messages. A register
+    without the echo starts over; a heartbeat without one leaves it as it was."""
+    if not isinstance(rec, dict) or not isinstance(body, dict) or not rec.get("id"):
+        return
+    sid, echo = rec["id"], body.get("marked")
+    if isinstance(echo, str):
+        mark = delivery_mark(sid)
+        mark_held[sid] = bool(mark) and hmac.compare_digest(echo.encode(), mark.encode())
+    elif registering:
+        mark_held.pop(sid, None)
 
 
 # Messages handed to an agent that hasn't said they reached its session yet: id -> {message id: (message, when handed)}.
@@ -9585,6 +9604,7 @@ class Handler(BaseHTTPRequestHandler):
                     if b.get(k) is not None:
                         rec[k] = b[k]
                 note_messaging_socket(rec, b)
+                note_mark_held(rec, b, registering=True)
                 # A plugin just reloaded comes back with no summary: the one this agent last had in its folder stays.
                 known = dir_summaries.get(rec.get("cwd") or "") or {}
                 if not rec.get("summary") and known.get("summary") and known.get("name") == display_name(rec) and not agent_of.get(b.get("succeeds") or sid):
@@ -9697,6 +9717,7 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(b.get(k), str) and b[k]:
                         rec[k] = b[k][:80]
                 note_messaging_socket(rec, b)
+                note_mark_held(rec, b)
                 # When it queued /reload-plugins for a newer peerlink that hasn't run yet; 0 once none is waiting.
                 if isinstance(b.get("reload_queued"), (int, float)):
                     rec["reload_queued"] = b["reload_queued"] / 1000 if b["reload_queued"] else None

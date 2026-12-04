@@ -537,6 +537,9 @@ async function announce($: EngineInterface, succeeds?: string) {
     // Claude Code's own session socket, for socket_delivery. The daemon keeps it in memory only.
     messaging_socket: (await $.env.get('CLAUDE_CODE_MESSAGING_SOCKET')) || undefined,
     messaging_token: (await $.env.get('CLAUDE_CODE_MESSAGING_TOKEN')) || undefined,
+    // The delivery mark this session holds: until it holds one, the daemon writes to the inbox, not the socket,
+    // because session.receive would refuse a socket delivery without it.
+    marked: cfg?.delivery_mark || undefined,
     cwd,
     repo: repo?.remote ?? repo?.root ?? '',
     branch,
@@ -988,7 +991,7 @@ async function poll($: EngineInterface) {
     unacked = []
     // What's here on purpose, waiting for the next turn: the daemon needn't hand it out again while this says so.
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
-    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
+    res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, marked: cfg?.delivery_mark || undefined, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
     if (!res.ok) unacked.push(...ack)
   } catch {
     await ensureDaemon($)

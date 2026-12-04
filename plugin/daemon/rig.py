@@ -209,9 +209,11 @@ class Agent:
         self.declares = None
         self.secret = ""    # what the daemon gave it to prove it's this session
 
-    def register(self, succeeds=None):
+    def register(self, succeeds=None, **extra):
+        """extra: more of what a plugin sends, such as its session socket."""
         code, out = self.rig.call("POST", "/api/sessions", {"id": self.sid, "name": self.name, "had_name": self.name if succeeds else None,
-                                                             "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds, "agent": self.declares, "secret": self.secret})
+                                                             "cwd": self.cwd, "plugin": "rig", "succeeds": succeeds, "agent": self.declares,
+                                                             "secret": self.secret, **extra})
         self.secret = out.get("secret", self.secret)
         if code != 200:
             raise AssertionError(f"{self.name} couldn't register: {code} {out}")
