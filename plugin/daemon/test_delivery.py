@@ -237,6 +237,7 @@ class DeliveryTest(unittest.TestCase):
         self.assertIsNotNone(d.config_value("socket_delivery_agents", [1])[1])
         self.assertIsNotNone(d.config_value("socket_delivery_agents", {"a": 1})[1])
         self.assertIn("socket_delivery_agents", d.BROWSER_ONLY_SETTINGS)
+        self.assertIn("socket_delivery", d.BROWSER_ONLY_SETTINGS)
 
     def test_the_usage_limit_keeps_messages_in_the_inbox(self):
         d.config["socket_delivery"] = True

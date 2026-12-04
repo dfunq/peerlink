@@ -814,8 +814,8 @@ CONFIG_MIN_1 = {"poll_interval_ms", "peer_ttl_s", "max_hops", "rate_limit_per_mi
 # What no agent changes for itself: who starts agents without asking, and how many workers run when.
 BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_spawns", "night_guard", "herdr_mods_source", "rules_lead",
                          "start_at_login", "resume_after_reboot", "worktree_root", "lead_only_spaces",
-                         # who gets socket delivery: an agent never puts itself on the list
-                         "socket_delivery_agents",
+                         # socket delivery, and who gets it: an agent never switches it on or puts itself on the list
+                         "socket_delivery", "socket_delivery_agents",
                          # what every agent is told, and who can reach this daemon: an agent never widens either
                          "guidance", "listen_host", "token", "remotes")
 
