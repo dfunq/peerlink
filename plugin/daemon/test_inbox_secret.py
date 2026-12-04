@@ -27,7 +27,7 @@ class InboxSecret(unittest.TestCase):
         self.ask(self.boss, "/api/spawns", {"dir": self.boss.cwd, "purpose": "boss start: fix the login", "first_prompt": "go"})
         self.ask(self.boss, "/api/schedules", {"prompt": "boss schedule: ship main", "at": "in 2h", "folder": self.boss.cwd})
         self.ask(self.x, "/api/rules", {"text": "x rule: never force push"})
-        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "text": "x bug: the port is taken"})
+        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "secret": self.x.secret, "text": "x bug: the port is taken"})
         self.assertEqual(code, 200, out)
 
     def ask(self, agent, path, body):
@@ -81,18 +81,19 @@ class InboxSecret(unittest.TestCase):
                     self.assertTrue(out.get("user"))
         self.assertEqual(self.shown(self.inbox(self.x.sid, self.x.secret)[1]), self.X)
 
-    def test_a_session_without_a_secret_gets_its_own_items_by_id(self):
-        # An older plugin's session or an MCP client: no secret to show (an open limit, in the docs).
+    def test_a_session_without_a_secret_is_read_by_no_key_caller(self):
+        # An older plugin's session: no secret to show, so the key alone (every agent's) reads none of it.
         code, out = self.rig.call("POST", "/api/sessions", {"id": "v-1", "name": "older", "cwd": self.rig.folder("older"), "plugin": "rig"})
         self.assertEqual(code, 200, out)
         self.assertNotIn("secret", out)
         code, out = self.rig.call("POST", "/api/rules", {"by": "v-1", "text": "v-1 rule: tests first"})
         self.assertEqual(code, 200, out)
-        code, out = self.inbox("v-1")
+        self.assertEqual(self.inbox("v-1"), self.inbox("nobody-here"))
+        self.assertEqual(self.inbox("v-1", "guess")[0], 403)
+        # You, in the browser, still read its share.
+        code, out = self.rig.call("GET", "/api/inbox?session=v-1", user=True)
         self.assertEqual(code, 200, out)
         self.assertEqual([i["text"].split(chr(10))[0] for i in out["items"]], ["v-1 rule: tests first"])
-        # Control: one that has a secret isn't read the same way.
-        self.assertEqual(self.inbox(self.boss.sid)[0], 403)
 
     def test_no_party_that_is_not_a_session_here_is_read_by_key(self):
         # The user, peerlink, a space, a chat channel, a named agent's queue and ids nobody has get one answer.

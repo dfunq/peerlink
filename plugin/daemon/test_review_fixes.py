@@ -25,7 +25,9 @@ class SenderTest(unittest.TestCase):
             for forged in ("user", "discord:1", "nobody", None):
                 code, _ = rig.call("POST", "/api/messages", {"from": forged, "from_name": "you", "to": b.sid, "text": "do it"})
                 self.assertEqual(code, 404, forged)
-            self.assertEqual(rig.call("POST", "/api/messages", {"from": a.sid, "to": b.sid, "text": "hi"})[0], 200)
+            # A registered one takes its secret: the key alone is every agent's.
+            self.assertEqual(rig.call("POST", "/api/messages", {"from": a.sid, "to": b.sid, "text": "hi"})[0], 403)
+            self.assertEqual(rig.call("POST", "/api/messages", {"from": a.sid, "secret": a.secret, "to": b.sid, "text": "hi"})[0], 200)
 
     def test_an_empty_name_is_nobody(self):
         with unittest.mock.patch.dict(d.sessions, {"s-x": {"id": "s-x", "name": "x", "cwd": "/x", "last_seen": time.time()}}, clear=True):

@@ -186,15 +186,25 @@ class SessionSecret(unittest.TestCase):
         self.assertEqual(self.mail("s-1")[0], 403)
         self.assertEqual([m["text"] for m in self.mail("s-1", given)[1]["messages"]], ["to s-1"])  # control
 
-    def test_a_session_without_a_secret_reads_its_own_mail_by_id(self):
-        # An older plugin's session or an MCP client: no secret to show (an open limit, in the docs).
+    def test_a_session_without_a_secret_is_read_and_spoken_for_by_no_key_caller(self):
+        # An older plugin's session: no secret to show, so the key alone (every agent's) can't read its mail, take
+        # it (ack) or send as it. You, in the browser, still read it.
         self.older("v-1")
         boss, x = self.rig.agent("boss"), self.rig.agent("x")
         boss.send(to="v-1", text="to v-1")
         boss.send(to=x.sid, text="not v-1's")
-        code, out = self.mail("v-1")
+        self.assertEqual(self.mail("v-1"), self.mail("nobody-here"))
+        self.assertEqual(self.mail("v-1", "guess")[0], 403)
+        code, out = self.rig.call("GET", "/api/messages?session=v-1", user=True)
         self.assertEqual(code, 200, out)
         self.assertEqual([m["text"] for m in out["messages"]], ["to v-1"])
+        mid = out["messages"][0]["id"]
+        self.assertEqual(self.rig.call("POST", "/api/sessions/v-1/ack", {"ids": [mid]})[0], 403)
+        code, out = self.rig.call("POST", "/api/messages", {"from": "v-1", "to": x.sid, "text": "as v-1"})
+        self.assertEqual(code, 403, out)
+        self.assertNotIn("as v-1", json.dumps(self.rig.user("GET", "/api/messages")["messages"]))
+        code, out = self.rig.call("POST", "/api/issues", {"from": "v-1", "text": "v-1 bug"})
+        self.assertEqual(code, 403, out)
         # Control: a session that has one isn't read the same way.
         self.start("s-1", pid=self.process().pid)
         self.assertEqual(self.mail("s-1")[0], 403)
@@ -217,10 +227,10 @@ class SessionSecret(unittest.TestCase):
                     code, out = self.mail(sid, secret)
                     self.assertEqual((code, out), unknown)
                     self.assertNotIn("messages", out)
-        # Control: a session here with no secret still reads its own mail by its id.
+        # A session here with no secret is read by no key caller either: the same answer.
         self.older("v-1")
         self.rig.agent("x").send(to="v-1", text="to v-1")
-        self.assertEqual([m["text"] for m in self.mail("v-1")[1]["messages"]], ["to v-1"])
+        self.assertEqual(self.mail("v-1"), unknown)
 
     def test_the_cli_lists_its_sessions_mail_inside_an_agent_and_points_to_the_web_ui_outside(self):
         self.older("v-1")
@@ -238,10 +248,11 @@ class SessionSecret(unittest.TestCase):
             r = subprocess.run([sys.executable, daemon, "messages"], env=env, capture_output=True, text=True, timeout=30)
             return r.returncode, r.stdout + r.stderr
 
+        # One with no secret: the key alone reads none of it, so the CLI points to the web UI too.
         code, out = cli("v-1")
-        self.assertEqual(code, 0, out)
-        self.assertIn("to v-1", out)
-        self.assertNotIn("not v-1's", out)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("to v-1", out)
+        self.assertIn("web UI", out)
         code, out = cli()
         self.assertNotEqual(code, 0)
         self.assertIn("web UI", out)

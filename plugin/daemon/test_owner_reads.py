@@ -28,7 +28,7 @@ class OwnerReads(unittest.TestCase):
         self.ask(self.x, "/api/rules", {"text": "x rule: never force push"})
         self.ask(self.x, "/api/spawns", {"dir": self.x.cwd, "purpose": "x start: tidy the docs", "first_prompt": "go"})
         self.ask(self.x, "/api/schedules", {"prompt": "x schedule: nightly tests", "at": "in 3h", "folder": self.x.cwd})
-        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "text": "x bug: the port is taken"})
+        code, out = self.rig.call("POST", "/api/issues", {"from": self.x.sid, "secret": self.x.secret, "text": "x bug: the port is taken"})
         self.assertEqual(code, 200, out)
         out = self.boss.send(to=self.x.name, kind="task", text="boss task: review the PR")
         self.task = out.get("task") or next(t["id"] for t in self.rig.user("GET", "/api/tasks")["tasks"] if "boss task" in t["text"])
@@ -106,8 +106,8 @@ class OwnerReads(unittest.TestCase):
                         self.assertEqual(self.get(path, sid, secret), unknown)
             self.assertEqual(self.get(path, self.boss.sid, self.boss.secret)[0], 200, path)  # control
 
-    def test_a_session_without_a_secret_gets_its_own_share_by_id(self):
-        # An older plugin's session or an MCP client: no secret to show (an open limit, in the docs).
+    def test_a_session_without_a_secret_is_read_by_no_key_caller(self):
+        # An older plugin's session: no secret to show, so the key alone (every agent's) reads none of its share.
         code, out = self.rig.call("POST", "/api/sessions", {"id": "v-1", "name": "older", "cwd": self.rig.folder("older"), "plugin": "rig"})
         self.assertEqual(code, 200, out)
         self.assertNotIn("secret", out)
@@ -115,10 +115,9 @@ class OwnerReads(unittest.TestCase):
         self.assertEqual(code, 200, out)
         for path in ("/api/decide", "/api/rules"):
             code, out = self.get(path, "v-1")
-            self.assertEqual(code, 200, out)
-            self.assertIn("v-1 rule", json.dumps(out))
-            self.assertEqual(self.shown(out), set())
-        # Control: one that has a secret isn't read by id alone.
+            self.assertEqual(code, 403, out)
+            self.assertNotIn("v-1 rule", json.dumps(out))
+        # Control: one that has a secret isn't read by id alone either.
         self.assertEqual(self.get("/api/decide", self.boss.sid)[0], 403)
 
     def test_a_task_record_needs_the_askers_secret(self):

@@ -3910,13 +3910,12 @@ def safe_name(name):
 def mail_readable(sid, secret):
     """Whether a key caller may read session `sid`'s mail. Only a session this daemon knows has mail of its own: the
     user, a space, a chat channel or a named agent's queue ("user", "space:*", "discord:*", "agent:*") is none, and
-    is read only in the browser. Stricter than secret_ok: a session that was ever given a secret is read only with
-    it, also before it was shown back and after its process ended, since reading takes nothing away from anyone.
-    Called with the lock held."""
+    is read only in the browser. A session's mail is read only with its secret, also before it was shown back and
+    after its process ended, since reading takes nothing away from anyone. One running with no secret (an older
+    plugin's) is read by no key caller: the key is every agent's. Called with the lock held."""
     if reserved_id(sid) or (sid not in sessions and sid not in session_secrets):
         return False  # one kept from before ids were checked is no session either
-    s = session_secrets.get(sid) or {}
-    return not s.get("hash") or hmac.compare_digest(s["hash"], secret_hash(secret))
+    return secret_proved(sid, secret)
 
 
 # One answer for every refused read, so a caller can't tell an id that exists from one that doesn't.
@@ -7513,12 +7512,18 @@ class Handler(BaseHTTPRequestHandler):
         return bool(given) and hmac.compare_digest(given, key[0])
 
     def own_share(self, q):
-        """The session whose own share a key caller reads: ?session=<id> (or by=<id>), shown with that session's
-        secret when it has one (X-Peerlink-Secret, or secret= in the query). None when it may read none."""
+        """The session whose own share a caller reads: ?session=<id> (or by=<id>), shown with that session's secret
+        (X-Peerlink-Secret, or secret= in the query), or by you. None when it may read none."""
         sid = (q.get("session") or q.get("by") or [""])[0]
         given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
         with lock:
+            if self.is_you() and not reserved_id(sid) and (sid in sessions or sid in session_secrets):
+                return sid
             return sid if mail_readable(sid, given) else None
+
+    def is_you(self):
+        """Your browser, or a device you paired, without the key beside it."""
+        return self.is_local() and not self.key_ok() and bool(self.web_session() or getattr(self, "owner", None))
 
     def remote_ok(self):
         token = config.get("token", "")
@@ -7532,7 +7537,7 @@ class Handler(BaseHTTPRequestHandler):
     def acts_as(self, sid):
         """Whether this caller may act as session `sid`: you (your browser, or a device you paired), or a key caller
         showing that session's secret (X-Peerlink-Secret, or secret in the body). The daemon key alone is any agent's."""
-        if self.is_local() and not self.key_ok() and (self.web_session() or getattr(self, "owner", None)):
+        if self.is_you():
             return True
         given = self.headers.get("X-Peerlink-Secret") or self.body().get("secret") or ""
         with lock:
@@ -8087,9 +8092,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"spawns": [x for x in sorted(spawns.values(), key=lambda x: -x["created"]) if sid is None or asked_by(sid, x)]})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "ack" and method == "POST":
             b = self.body()
-            with lock:
-                if not secret_ok(rest[1], b.get("secret")):
-                    return self.reply(403, NOT_THAT_SESSION)
+            # Acking takes mail away from the session: only it (its secret) or you. The key alone is every agent's.
+            if not self.acts_as(rest[1]):
+                return self.reply(403, NOT_THAT_SESSION)
             ack(rest[1], b.get("ids"))
             return self.reply(200, {"ok": True})
         if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "limit" and method == "POST":
@@ -8290,9 +8295,9 @@ class Handler(BaseHTTPRequestHandler):
                     if "session" not in q:  # the browser's, checked above
                         return self.reply(200, {"messages": messages[-limit:]})
                     sid = q["session"][0]
-                    given = self.headers.get("X-Peerlink-Secret") or q.get("secret", [""])[0]
-                    if not mail_readable(sid, given):
-                        return self.reply(403, NOT_YOUR_MAIL)
+                if self.own_share({"session": [sid], "secret": q.get("secret", [""])}) is None:
+                    return self.reply(403, NOT_YOUR_MAIL)
+                with lock:
                     return self.reply(200, {"messages": session_mail(sid, limit)})
             if method == "POST":
                 b = self.body()
@@ -8303,9 +8308,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.via_remote and (b.get("from") not in sessions or reserved_id(b.get("from"))):
                     return self.reply(404, {"error": "unknown agent; register again"})
                 if not self.via_remote:
-                    with lock:
-                        if not secret_ok(b["from"], b.get("secret")):
-                            return self.reply(403, NOT_THAT_SESSION)
+                    # Speaking as a session takes its secret (or you): the key alone is every agent's, so a session
+                    # running with none (an older plugin's) is spoken for by no key caller.
+                    if not self.acts_as(b["from"]):
+                        return self.reply(403, NOT_THAT_SESSION)
                     # Who it comes from is the daemon's to say: send() names a local sender from its own record.
                     for k in ("from_name", "from_host", "origin_id", "space", "spaces"):
                         b.pop(k, None)
@@ -8372,10 +8378,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {"error": f"{forged} is reserved: a report's writer is a session "
                                                      "id, with no ':', '@' or '#', and isn't user, peerlink, space, lead or a chat's name"})
                 # A report names its writer: one naming a session here shows that session's secret, as a send does.
+                # Also while the session is between registrations (a daemon restart): its secret still counts.
                 with lock:
-                    # Also while the session is between registrations (a daemon restart): its secret still counts.
-                    if b.get("from") and not secret_ok(str(b["from"]), b.get("secret")):
-                        return self.reply(403, NOT_THAT_SESSION)
+                    named = str(b.get("from") or "")
+                    named = named in sessions or named in session_secrets
+                if named and not self.acts_as(str(b["from"])):
+                    return self.reply(403, NOT_THAT_SESSION)
                 b.pop("secret", None)
                 code, res = report_issue(b)
                 return self.reply(code, res)
