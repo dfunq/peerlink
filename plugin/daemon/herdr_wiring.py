@@ -642,3 +642,52 @@ def key_pid(terminal_key):
     """The pid of the terminal's top shell in a terminal key ('hc:t7@123' -> 123), 0 when it has none."""
     m = re.search(r"@(\d+)$", terminal_key or "")
     return int(m.group(1)) if m else 0
+
+
+# ~/.peerlink/herdr-tree.json: what the herdr app's agent list shows beside each terminal (the peerlink-agents mod
+# reads it): models {terminal address: [model, effort]}, e.g. ["Opus 5.5", "med"], and names {address: peerlink name}.
+# Written only while hc is installed, and only when it changes.
+EFFORT_TAGS = {"low": "low", "medium": "med", "high": "high", "xhigh": "xhigh", "max": "max"}
+_tree_text = [""]
+
+
+def model_tag(model, effort=None):
+    """[model, effort] as an agent's row shows them: "Sonnet 5.5", "med". A model peerlink can't name, or none,
+    gives None; an effort it doesn't know is left off."""
+    m = re.search(r"(opus|sonnet|haiku|fable)(?:[-_ ]?(\d+)(?:[-.](\d+))?)?", str(model or "").lower())
+    if not m:
+        return None
+    label = m.group(1).capitalize() + (" " + m.group(2) + ("." + m.group(3) if m.group(3) else "") if m.group(2) else "")
+    return [label, EFFORT_TAGS.get(str(effort or "").lower(), "")]
+
+
+def herdr_tree():
+    """The tree file's content from the live sessions in hc terminals. Called with the lock held."""
+    models, names = {}, {}
+    for r in pl.sessions.values():
+        addr = hc_address(r.get("terminal") or "")
+        if not addr or not pl.is_live(r):
+            continue
+        names[addr] = pl.display_name(r)
+        tag = model_tag(r.get("model"), r.get("effort"))
+        if tag:
+            models[addr] = tag
+    return {"models": dict(sorted(models.items())), "names": dict(sorted(names.items()))}
+
+
+def write_herdr_tree():
+    if not pl.find_hc():
+        return
+    with pl.lock:
+        text = json.dumps(herdr_tree(), sort_keys=True, indent=1) + "\n"
+    if text == _tree_text[0]:
+        return
+    path = os.path.join(pl.HOME, "herdr-tree.json")
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        _tree_text[0] = text
+    except OSError:
+        pass
