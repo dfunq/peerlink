@@ -1013,7 +1013,9 @@ document.addEventListener('click',e=>{const t=e.target.closest('#navtoggle'),n=d
 // A right-click opens the menu where you clicked (kebabAt), kept there across a refresh; the ⋮ button opens it below itself.
 var kebabAt=null;
 const placeKebab=k=>{const m=k.querySelector('.kmenu');if(!m)return;m.classList.toggle('at',!!kebabAt);m.style.left=m.style.top='';
-  if(kebabAt){const w=m.offsetWidth,h=m.offsetHeight;m.style.left=Math.max(4,Math.min(kebabAt.x,innerWidth-w-4))+'px';m.style.top=Math.max(4,Math.min(kebabAt.y,innerHeight-h-4))+'px'}};
+  if(kebabAt){const w=m.offsetWidth,h=m.offsetHeight,x=Math.max(4,Math.min(kebabAt.x,innerWidth-w-4)),y=Math.max(4,Math.min(kebabAt.y,innerHeight-h-4));m.style.left=x+'px';m.style.top=y+'px';
+    // The table's container query makes it the box a fixed menu is placed in: shift by where the menu actually landed.
+    const r=m.getBoundingClientRect();if(Math.abs(r.left-x)>1||Math.abs(r.top-y)>1){m.style.left=(2*x-r.left)+'px';m.style.top=(2*y-r.top)+'px'}}};
 document.addEventListener('toggle',e=>{const k=e.target.closest?.('details.kebab');if(!k)return;if(k.open){openKebab=k.dataset.k;document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k)o.open=false});placeKebab(k)}else if(openKebab===k.dataset.k){openKebab='';kebabAt=null}},true);
 const kebabOf=t=>t.closest?.('.lrow[data-sel],.lspace-h,.unit-h')?.querySelector('details.kebab');
 const openMenu=(k,at,focus)=>{kebabAt=at;k.open=true;placeKebab(k);if(focus)k.querySelector('.kmenu button:not(:disabled)')?.focus()};
