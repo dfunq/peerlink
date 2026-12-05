@@ -15,6 +15,7 @@ import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-hiring-test-"))
 
 import peerlinkd  # noqa: E402
@@ -943,6 +944,32 @@ class HerdrLaunchTest(unittest.TestCase):
                     command = f"{quote(word)} 'end'"
                     real = self.received([ps, "-NoProfile", "-Command", f"& {d.ps_quote(sys.executable)} {d.ps_quote(show)} {command}"])[1]
                     self.assertEqual(real, self.native_args(command, True))
+
+    def test_a_test_daemon_finds_no_real_claude_or_hc_and_starts_nothing(self):
+        """With PEERLINK_NO_LAUNCH (the rig sets it), claude and hc on PATH are never found, launch() runs no program,
+        and a reboot's resume types nothing into a herdr terminal: only the stubs the environment names are found."""
+        bin_dir = tempfile.mkdtemp(prefix="peerlink-path-")
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        for name in ("claude", "hc", "tmux"):
+            with open(os.path.join(bin_dir, name), "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(os.path.join(bin_dir, name), 0o755)
+        stub = os.path.join(bin_dir, "claude")
+        ran = []
+        env = {"PEERLINK_NO_LAUNCH": "1", "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""), "PEERLINK_TEST_LAUNCH": ""}
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.dict(d.config, {"use_herdr": True}), \
+                unittest.mock.patch.object(d.subprocess, "run", lambda argv, **kw: ran.append(argv)), \
+                unittest.mock.patch.object(d.subprocess, "Popen", lambda argv, **kw: ran.append(argv)):
+            os.environ.pop("PEERLINK_CLAUDE", None)
+            os.environ.pop("PEERLINK_HC", None)
+            self.assertEqual((d.find_claude(), d.find_hc()), ("", ""))
+            how, err = d.launch({"id": "s9", "dir": bin_dir, "name": "web"})
+            self.assertEqual(how, "")
+            self.assertIn("starts no real agents", err)
+            self.assertEqual(d.resume_in_terminal({"terminal": "hc:t1@1", "cwd": bin_dir, "sid": "abc"})[0], "")
+            os.environ["PEERLINK_CLAUDE"] = stub
+            self.assertEqual(d.find_claude(), stub)
+        self.assertEqual(ran, [])
 
     def test_an_agent_starts_in_a_herdr_terminal_that_outlives_the_daemons(self):
         sp = {"id": "s9", "dir": "/x/api", "name": "shop-client", "space": "shopfront"}

@@ -6,12 +6,14 @@ import json
 import os
 import sys
 import tempfile
+
 import time
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 if "peerlinkd" not in sys.modules:
     os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-herdr-sync-test-")
 
@@ -435,7 +437,7 @@ class HerdrSyncRigTest(unittest.TestCase):
     """The real daemon with a fake hc (fake_hc.py): the herdr-app document is a file, and changing it is a doc event."""
 
     def fake_hc(self, first):
-        """A PATH with the fake hc on it, and write(document) to change what it serves."""
+        """The fake hc for a rig's daemon, and write(document) to change what it serves."""
         bin_dir = tempfile.mkdtemp(prefix="peerlink-fake-hc-")
         doc_path = os.path.join(bin_dir, "herdr-app.json")
         hc = os.path.join(bin_dir, "hc")
@@ -449,7 +451,8 @@ class HerdrSyncRigTest(unittest.TestCase):
             os.replace(doc_path + ".tmp", doc_path)
 
         write(first)
-        return {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""), "FAKE_HC_DOC": doc_path}, write
+        # A rig's daemon finds no hc on PATH: only the one PEERLINK_HC names.
+        return {"PEERLINK_HC": hc, "FAKE_HC_DOC": doc_path}, write
 
     def test_spaces_tabs_and_names_follow_herdr(self):
         from rig import Rig

@@ -12,6 +12,7 @@ import unittest
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 
 from rig import DAEMON, Agent, Rig, end  # noqa: E402
 
@@ -80,6 +81,24 @@ class ScenarioTest(unittest.TestCase):
         code, out = lead.call("POST", "/api/spawns", {"dir": shared, "purpose": "smoke", "first_prompt": "Hi.", "name": "web", "worker": True})
         self.assertNotEqual(out.get("status"), "started", out)
         self.assertIn("starts no real agents", json.dumps(out))
+        self.assertEqual(rig.real_claude_runs(), [])
+
+    def test_a_rig_daemon_runs_no_real_claude_even_out_of_test_mode_with_herdr_on(self):
+        """The rig itself, not only PEERLINK_TEST, keeps its daemon from a real claude, hc, tmux or Terminal: with test
+        mode off, no launch file and use_herdr on, a hire still starts nothing (test_hiring covers a reboot's resume)."""
+        rig = Rig(env={"PEERLINK_TEST": "0", "PEERLINK_TEST_LAUNCH": ""})
+        # Test mode off gives no web sign-in, so the settings go in config.json before the daemon starts.
+        rig.config.update({"auto_approve_folders": [os.path.join(rig.work, "lead")], "night_guard": "", "max_live_spawns": 0,
+                           "use_herdr": True})
+        rig.__enter__()
+        self.addCleanup(rig.__exit__, None, None, None)
+        lead = rig.agent("lead", space="qa")
+        shared = rig.folder("web", space="qa")
+        code, out = lead.call("POST", "/api/spawns", {"dir": shared, "purpose": "smoke", "first_prompt": "Hi.", "name": "web", "worker": True})
+        self.assertNotEqual(out.get("status"), "started", out)
+        self.assertIn("starts no real agents", json.dumps(out))
+        self.assertEqual(rig.real_claude_runs(), [], "the daemon ran the claude it was given")
+        self.assertNotIn("hc ", rig.output())
 
     def test_the_rig_records_launches_by_default(self):
         rig = self.rig()

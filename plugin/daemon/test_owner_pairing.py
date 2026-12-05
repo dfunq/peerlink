@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-owner-pairing-test-"))
 
 import owner_pairing as op  # noqa: E402

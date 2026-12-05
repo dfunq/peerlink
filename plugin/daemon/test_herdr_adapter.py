@@ -8,6 +8,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 if "peerlinkd" not in sys.modules:
     os.environ.setdefault("PEERLINK_HOME", tempfile.mkdtemp(prefix="peerlink-herdr-test-"))
 

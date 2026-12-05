@@ -45,12 +45,21 @@ class Rig:
         self.home = tempfile.mkdtemp(prefix="peerlink-rig-")
         self.work = os.path.realpath(tempfile.mkdtemp(prefix="peerlink-rig-work-"))
         self.port = free_port()
-        # What a spawn would start goes to a file, never to a real terminal (the daemon refuses one in test mode too).
-        self.env = {**os.environ, "PEERLINK_HOME": self.home, "PEERLINK_PORT": str(self.port), "PEERLINK_REDELIVER_S": "1",
-                    "PYTHONUNBUFFERED": "1", "PEERLINK_TEST": "1",
-                    "PEERLINK_TEST_LAUNCH": os.path.join(self.home, "launched.jsonl"), **(env or {})}
+        # The only claude this daemon can find: a stub that notes it ran and fails, so a test sees any real start.
+        self.claude_runs = os.path.join(self.home, "claude-runs.log")
+        self.claude = os.path.join(self.home, "claude")
+        with open(self.claude, "w") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{self.claude_runs}"\nexit 1\n')
+        os.chmod(self.claude, 0o755)
+        # The terminal the tests run in (herdr, tmux) isn't the daemon's: hc and tmux would act on it.
+        inherited = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "HC_SCOPE", "TMUX", "TMUX_PANE")}
+        # What a spawn would start goes to a file, never to a real terminal. PEERLINK_NO_LAUNCH comes last, so no test's
+        # env turns it off: with it the daemon starts no real claude, and finds hc only where PEERLINK_HC points.
+        self.env = {**inherited, "PEERLINK_HOME": self.home, "PEERLINK_PORT": str(self.port), "PEERLINK_REDELIVER_S": "1",
+                    "PYTHONUNBUFFERED": "1", "PEERLINK_TEST": "1", "PEERLINK_CLAUDE": self.claude,
+                    "PEERLINK_TEST_LAUNCH": os.path.join(self.home, "launched.jsonl"), **(env or {}), "PEERLINK_NO_LAUNCH": "1"}
         # Fast enough that a scenario doesn't wait on wall-clock defaults; nothing here is what a scenario is about.
-        self.config = {"rate_limit_per_min": 1000, "wake_for": "needed", "peer_ttl_s": 30, **(config or {})}
+        self.config = {"rate_limit_per_min": 1000, "wake_for": "needed", "peer_ttl_s": 30, "use_herdr": False, **(config or {})}
         self.proc = self.cookie = None
         self.agents = []
         # Its folders go when the rig does, or when the test process ends, even if a test never left the `with`.
@@ -71,7 +80,13 @@ class Rig:
         return p
 
     def __enter__(self):
-        self.start()
+        try:
+            self.start()
+        except BaseException:
+            # A daemon that didn't answer may still be running, and __exit__ isn't called for a failed __enter__.
+            self.stop()
+            self._cleanup()
+            raise
         return self
 
     def __exit__(self, *exc):
@@ -125,6 +140,14 @@ class Rig:
         self.proc = None
         self.log.close()
         self.start()
+
+    def real_claude_runs(self):
+        """Every time anything ran the claude this daemon was given (none, unless a launch slipped past its guard)."""
+        try:
+            with open(self.claude_runs) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
 
     def output(self):
         try:

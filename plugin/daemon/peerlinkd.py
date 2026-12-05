@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.4"
+VERSION = "0.12.5"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -97,7 +97,7 @@ for _name in CODE_FILES:
 CODE = _h.hexdigest()[:16]
 # The daemon runs from HOME, so a relative path it was given is pinned here, also for the processes it starts. A bare
 # program name is left for PATH.
-for _name in ("PEERLINK_HOME", "HERDR_APP_HOME", "PEERLINK_PYTHON", "PEERLINK_CLAUDE"):
+for _name in ("PEERLINK_HOME", "HERDR_APP_HOME", "PEERLINK_PYTHON", "PEERLINK_CLAUDE", "PEERLINK_HC"):
     _value = os.environ.get(_name)
     if _value and (_name.endswith("_HOME") or os.path.dirname(_value)):
         os.environ[_name] = os.path.abspath(_value)
