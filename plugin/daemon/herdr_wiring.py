@@ -418,13 +418,21 @@ def place(doc, cause=""):
             # stays with its terminal: closing one renumbers none of the others.
             mine = {a: s["n"] for a, s in slots.items() if s.get("tab") == tab_id}
             order = [p["terminal"] for p in members[0][2]["panes"]]
-            for rec, addr, tab, info, why in sorted(members, key=lambda m: order.index(m[1])):
+            members = sorted(members, key=lambda m: order.index(m[1]))
+            # A tab name the agents in it can't take refuses tab-2, tab-3 too: naming a tab `tools` must not make a
+            # `tools-2` beside the live tools. One of them going by it already is fine.
+            base = members[0][2]["name"]
+            ours = base and any(pl.display_name(m[0]).lower() == base.lower() for m in members)
+            base_why = "" if not base or ours else why_not(members[0][0], base)
+            for rec, addr, tab, info, why in members:
                 if addr not in mine:
                     n = next(i for i in range(1, 1000) if i not in mine.values())
                     mine[addr] = n
                     slots[addr] = {"tab": tab_id, "n": n}
                 n = mine[addr]
                 label = str((info.get("labels") or {}).get("peerlink.agent") or "")
+                if n > 1 and base_why and not why:
+                    why = f"the tab's name: {base_why}"
                 wants.append((rec, addr, (tab["name"] if n == 1 else f"{tab['name']}-{n}") if tab["name"] else label, why))
         for rec, addr, want, why in wants:
             if not why:

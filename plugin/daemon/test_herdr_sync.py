@@ -230,6 +230,16 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertEqual(note["seq"], 2)
         self.assertIn("ada", note["body"])
 
+    def test_a_refused_tab_name_refuses_its_numbered_names_too(self):
+        self.session("x", "t9", name="ada")  # a live agent outside herdr goes by ada
+        self.session("a", "t1", name="g1")
+        self.session("b", "t2", name="g2")
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "fix", pane("t1"), pane("t2")))))
+        self.assertEqual([d.display_name(d.sessions[s]) for s in "ab"], ["fix", "fix-2"])
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ada", pane("t1"), pane("t2")))))
+        self.assertEqual([d.display_name(d.sessions[s]) for s in "ab"], ["fix", "fix-2"])  # no ada-2 beside the live ada
+        self.assertEqual(d.display_name(d.sessions["x"]), "ada")
+
     def test_named_agent_keeps_its_name_and_space(self):
         self.session("a", "t1", name="boss", declared="boss")
         self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ceo", pane("t1")))))
