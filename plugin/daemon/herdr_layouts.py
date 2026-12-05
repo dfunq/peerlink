@@ -10,7 +10,8 @@ step not yet applied here is applied to your copy. Steps are data, never code: n
 - insert adds `block` under `parent` (before or after a sibling id, else last), only if no block with its id exists
   anywhere: a block you moved is left where you put it.
 - remove drops the block with that id. A stack showing it shows its first remaining block instead.
-- option adds a layout option only if the layout doesn't have one of that name.
+- option adds a layout option only if the layout doesn't have one of that name; with `replace: true` it replaces
+  the one it has.
 
 A step whose parent or sibling is missing is skipped with a note and tried again next time. Every other step, including
 one with nothing left to do, is recorded as applied, so a block you removed after it was added stays removed."""
@@ -86,7 +87,9 @@ def apply_step(layout, step):
         options = layout.setdefault("options", {})
         if not isinstance(options, dict):
             return "skipped", "the layout's options aren't a list of named options"
-        if key in options:
+        # replace: true swaps in this value even when the layout has the option (a step runs once, so a later change
+        # you make to it stays).
+        if key in options and not step.get("replace"):
             return "already"
         options[key] = copy.deepcopy(step["value"])
         return "applied"

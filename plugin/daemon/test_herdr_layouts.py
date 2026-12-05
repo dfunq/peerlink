@@ -225,3 +225,11 @@ class Install(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OptionReplace(unittest.TestCase):
+    def test_replace_swaps_an_option_the_layout_has(self):
+        layout = {"options": {"m": {"label": "old"}}, "children": []}
+        self.assertEqual(hl.apply_step(layout, {"name": "a", "op": "option", "key": "m", "value": {"label": "new"}}), "already")
+        self.assertEqual(hl.apply_step(layout, {"name": "b", "op": "option", "key": "m", "value": {"label": "new"}, "replace": True}), "applied")
+        self.assertEqual(layout["options"]["m"]["label"], "new")
