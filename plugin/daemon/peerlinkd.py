@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.12"
+VERSION = "0.12.13"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -2042,11 +2042,15 @@ def remote_call(base, path, body=None, timeout=2):
 
 
 REMOTE_CACHE_S = 5
-remote_cache = {}  # base -> (when, peers): another machine is asked at most every 5 s, however many browsers and agents ask
+REMOTE_RETRY_S = 30  # a remote that didn't answer is asked again this often, not at every refresh
+REMOTE_WAIT_S = 1.5  # the longest a reader waits for a remote nothing is known of yet
+remote_cache = {}  # base -> (when, peers, ok): another machine is asked at most every 5 s, however many browsers and agents ask
 remote_lock = threading.Lock()
+remote_asking = {}  # base -> the thread asking it now, so a slow machine is asked once at a time
 
 
 def one_remote(base):
+    """(the remote's live agents, whether it answered)."""
     found = []
     try:
         for p in remote_call(base, "/api/peers?local=1").get("peers", []):
@@ -2061,30 +2065,43 @@ def one_remote(base):
             found.append(p)
     except Exception as err:  # a remote being down is normal
         log("remote", base, "unreachable:", err)
-    return found
+        return found, False
+    return found, True
+
+
+def _ask_remote(base):
+    found, ok = one_remote(base)
+    with remote_lock:
+        remote_cache[base] = (time.time(), found, ok)
+        remote_asking.pop(base, None)
 
 
 def remote_peers(max_age=REMOTE_CACHE_S):
-    """The live agents on every remote, asked all at once (one slow machine costs its own timeout, not the sum), and
-    kept max_age seconds."""
+    """The live agents on every remote. A reader never waits on a machine already asked: an old answer is given at
+    once while a fresh one is fetched in the background, and a machine that didn't answer is asked again only every
+    REMOTE_RETRY_S. Only a machine nothing is known of yet, or max_age 0 (a send that needs it now), is waited for:
+    all at once, and at most REMOTE_WAIT_S (or the call's own timeout for max_age 0)."""
     bases = list(config.get("remotes", []))
-    now = time.time()
+    now, wait = time.time(), []
     with remote_lock:
-        stale = [b for b in bases if b not in remote_cache or now - remote_cache[b][0] > max_age]
-    if stale:
-        got = {}
-        threads = [threading.Thread(target=lambda b=b: got.__setitem__(b, one_remote(b)), daemon=True) for b in stale]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        with remote_lock:
-            for b in stale:
-                remote_cache[b] = (now, got.get(b, []))
+        for b in bases:
+            entry = remote_cache.get(b) or (0, [])
+            when, ok, known = entry[0], entry[2] if len(entry) > 2 else True, b in remote_cache
+            if known and now - when <= (max_age if ok else max(max_age, REMOTE_RETRY_S)) and max_age:
+                continue
+            t = remote_asking.get(b)
+            if t is None:
+                t = remote_asking[b] = threading.Thread(target=_ask_remote, args=(b,), daemon=True)
+                t.start()
+            if not known or not max_age:
+                wait.append(t)
+    deadline = time.time() + (REMOTE_WAIT_S if max_age else 10)
+    for t in wait:
+        t.join(max(0, deadline - time.time()))
     with remote_lock:
         for b in [b for b in remote_cache if b not in bases]:
             remote_cache.pop(b)
-        return [dict(p) for b in bases for p in remote_cache.get(b, (0, []))[1]]
+        return [dict(p) for b in bases for p in (remote_cache.get(b) or (0, []))[1]]
 
 
 def append_log(entry):
