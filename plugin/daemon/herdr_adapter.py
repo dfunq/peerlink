@@ -266,6 +266,8 @@ class HcConnect:
                     continue
                 if isinstance(msg, dict):
                     self._incoming(msg)
+        except (ValueError, OSError):
+            pass  # close() closed the pipe under us
         finally:
             self._events.put(None)
             for slot in list(self._wait.values()):
