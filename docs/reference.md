@@ -506,6 +506,8 @@ Requires Python 3 (`python3` on your `PATH`). The daemon runs on the newest Pyth
 **Your own herdr mods.** Settings → **herdr app** has a folder for a clone of your mods repo, such as [herdr-mods](https://github.com/dfunq/herdr-mods) (`herdr_mods_source`), and an **Install herdr mods** button, both usable only from your browser.
 - The button copies `mods/<name>/` into the herdr app's mods and `_home/` into your home folder.
 - It adds a layout from `layouts/` only if you don't have that layout yet.
+- A layout you have gets the upgrades in the folder's `layouts/upgrades.json` instead: named steps that add a block (only if no block with its id exists, so one you moved stays put), remove one, or add a layout option you don't have. Each step runs once per machine, recorded in `~/.peerlink/herdr-layout-upgrades.json`, so a block you remove after it was added stays removed. A step whose anchor block is gone is skipped with a note and tried again next time. Steps are data: nothing in the folder is run. Restart the herdr app to see an upgraded layout.
+- It reports the folder's `VERSION`, and warns when the clone isn't at `origin`'s copy of its branch as of its last fetch (it doesn't fetch).
 - Replaced files are first copied to `~/.peerlink/backups/herdr-mods-<time>/`.
 - It never copies `tokens.json`, `app.json`, logs or `jsconfig.json`, and it never replaces peerlink's own panel.
 
@@ -582,6 +584,7 @@ plugin/daemon/chatbridge.py      the daemon's side of the chat bridges: bots, ch
 plugin/daemon/spawns.py          starting agents: spawn requests, worktrees, folder trust, the launchers
 plugin/daemon/approvals.py       your answer to a spawn or a rule, Approve/Deny buttons, worker cap, night guard
 plugin/daemon/herdr_wiring.py    the daemon's side of herdr: hc terminals, the adapter's spaces and agents
+plugin/daemon/herdr_layouts.py   Install herdr mods' layout upgrades (layouts/upgrades.json)
 plugin/daemon/auth.py            who a caller is: web sessions, the Host check, the key, session secrets, owner checks
 plugin/daemon/registry.py        sessions and agents: names and name rules, resolving an address, an agent's identity
 plugin/daemon/router.py          Handler.route: the HTTP route dispatch, each path behind its checks
