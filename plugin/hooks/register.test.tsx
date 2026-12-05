@@ -28,6 +28,8 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
       return { value: { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: 'unknown agent; register again' }) } }
     }
     if (path === '/api/sessions') return ok({ ...(config.secret ? { secret: config.secret } : {}), id: body.id, name: body.name, config: { poll_interval_ms: 600000, ...config }, previous })
+    if (path.endsWith('/config') && body?.nickname === 'billing-api')
+      return { value: { status: 409, ok: false, headers: {}, text: JSON.stringify({ error: "'billing-api' is the name of a live agent in ~/r/billing, the terminal tty:/dev/ttys004" }) } }
     if (path === '/api/peers') return ok({ peers })
     if (path.endsWith('/threads')) return ok(state.threads)
     if (path === '/api/web/link') return ok({ url: 'http://127.0.0.1:7899/login?t=x', expires_in_s: 60 })
@@ -1745,6 +1747,18 @@ test('/peerlink approvals lists what waits, and approve or deny asks on screen, 
   expect(denied.text).toContain('Not denied: nothing waits for your approval as s9')
   const bare: any = await $.command.run({ command: 'peerlink', args: 'approve' })
   expect(bare.text).toContain('Usage: /peerlink approve <id>')
+})
+
+test('/peerlink-agent name shows why the daemon refused a name another agent has', async ($, on) => {
+  engine(on)
+  const daemon = fakeDaemon(on)
+  await $.session.start(START)
+  const taken: any = await $.command.run({ command: 'peerlink-agent', args: 'name billing-api' } as any)
+  expect(taken.text).toBe("Not renamed: 'billing-api' is the name of a live agent in ~/r/billing, the terminal tty:/dev/ttys004")
+  expect(taken.text).not.toContain('This agent is now')
+  expect(daemon.posted.find(p => p.path.endsWith('/config'))?.body).toEqual({ nickname: 'billing-api' })
+  const free: any = await $.command.run({ command: 'peerlink-agent', args: 'name invoices' } as any)
+  expect(free.text).toContain('This agent is now')
 })
 
 test('plain /peerlink shows status, not the web UI', async ($, on) => {

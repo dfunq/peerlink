@@ -439,6 +439,13 @@ def route(self, method):
                 pl.name_refused(b["nickname"]) if isinstance(b["nickname"], str) else "a nickname is text")
             if why:
                 return self.reply(400, {"error": why})
+            # Nor one another agent has (a live one, the rules lead, one given up less than a day ago), as a rename
+            # refuses it: the nickname reclaim at registration would push the live one that has it aside.
+            taken = b.get("nickname") and b["nickname"] != cur.get("nickname") and pl.name_holder(
+                b["nickname"], was or {"id": sid, "agent": pl.agent_of.get(sid, "")})
+            if taken:
+                pl.log("agent", sid, "nickname refused:", taken)
+                return self.reply(409, {"error": taken})
             for k in ("nickname", "muted", "auto_wake"):
                 if k in b:
                     cur[k] = b[k]
@@ -497,6 +504,12 @@ def route(self, method):
 
     if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "link" and method == "POST":
         return self.reply(*pl.broker_link(rest[1], self.body()))
+
+    if len(rest) == 2 and rest[0] == "names" and method == "GET":
+        # For `peerlink agent new` and `peerlink start`: whether a name is someone else's, and where it runs now.
+        with pl.lock:
+            live = pl.running_as(rest[1])
+            return self.reply(200, {"name": rest[1], "held": pl.name_holder(rest[1]), "running": pl.runs_where(live) if live else ""})
 
     if len(rest) == 3 and rest[0] == "sessions" and rest[2] == "rename" and method == "POST":
         return self.reply(*pl.rename_self(rest[1], self.body().get("name")))

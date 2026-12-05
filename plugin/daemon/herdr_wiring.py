@@ -279,18 +279,7 @@ def why_not(rec, name):
     why = pl.name_refused(name)
     if why:
         return why
-    low = name.lower()
-    if pl.named_agent(low) and rec.get("declared") != low:
-        return f"'{name}' is a named agent's name"
-    if low == str(pl.config.get("rules_lead") or "").strip().lower() and rec.get("agent") != pl.config.get("rules_lead_agent"):
-        return f"'{name}' is the rules lead's name"
-    held = (pl.config.get("name_holds") or {}).get(low) or {}
-    if held.get("until", 0) > time.time() and held.get("agent") != identity(rec):
-        return f"'{name}' was given up less than a day ago and is kept for the agent that had it"
-    for r in pl.sessions.values():
-        if r["id"] != rec["id"] and pl.is_live(r) and pl.display_name(r).lower() == low:
-            return f"'{name}' is already {pl.display_name(r)}'s name, a live agent's"
-    return ""
+    return pl.name_holder(name, rec)
 
 
 def locked(rec, owner):

@@ -1742,7 +1742,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return runCommand($, `space ${arg}`)
     case 'name': {
       if (!arg) return 'Usage: /peerlink-agent name <name>'
-      await setAgentConfig($, sessionId, { nickname: arg })
+      const res = await setAgentConfig($, sessionId, { nickname: arg })
+      if (!res.ok) return `Not renamed: ${res.data.error ?? res.status}`
       await poll($)
       return `This agent is now "${myName}".`
     }

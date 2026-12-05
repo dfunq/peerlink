@@ -1835,9 +1835,9 @@ def forget_spaces():
 
 from registry import (adopt, agent_for, agent_kept, agent_number, agent_seen, agent_session,  # noqa: E402,F401
     continuation, declare, display_name, drop_invisible, holds_name, invisible, known_pid,  # noqa: E402,F401
-    known_record, load_agents, name_folder, name_key, name_poses, name_refused, named_record,  # noqa: E402,F401
+    known_record, load_agents, name_folder, name_holder, name_key, name_poses, name_refused, named_record,  # noqa: E402,F401
     new_agent_id, other_agent_stays, poses_as_id, post_split, record_holder, remote_name,  # noqa: E402,F401
-    reserved_id, resolve, restart_notice, running_elsewhere, safe_name, same_folder, save_agents,  # noqa: E402,F401
+    reserved_id, resolve, restart_notice, running_as, running_elsewhere, runs_where, safe_name, same_folder, save_agents,  # noqa: E402,F401
     spawn_of, split_warning, successor, tell_split, unique_name)  # noqa: E402,F401
 
 
@@ -4041,20 +4041,15 @@ def rename_self(sid, name, hold=False):
             return 404, {"error": "unknown agent; register again"}
         if rec.get("declared"):
             return 409, {"error": f"you are {rec['declared']}, as ~/.peerlink/agents/{rec['declared']}/AGENT.md says: a named agent keeps its name"}
-        if named_agent(name):
-            return 409, {"error": f"{name} is a named agent's"}
-        if any(r["id"] != sid and is_live(r) and display_name(r).lower() == name.lower() for r in sessions.values()):
-            return 409, {"error": f"another running agent is called {name}"}
         now, holds = time.time(), config.setdefault("name_holds", {})
         for k in [k for k, v in holds.items() if v.get("until", 0) < now]:
             holds.pop(k)
+        taken = name_holder(name, rec)
+        if taken:
+            log("agent", sid, "rename refused:", taken)
+            return 409, {"error": taken}
         lead = str(config.get("rules_lead") or "").strip().lower()
         is_lead = bool(lead) and rec.get("agent") == config.get("rules_lead_agent")
-        if lead == name.lower() and not is_lead:
-            return 409, {"error": f"{name} is the rules lead's name; your user changes that in Settings"}
-        held = holds.get(name.lower())
-        if held and held.get("agent") != (rec.get("agent") or sid):
-            return 409, {"error": f"{name} was given up less than a day ago and is still kept for the agent that had it"}
         was = display_name(rec)
         if hold and was.lower() != name.lower():
             holds[was.lower()] = {"agent": rec.get("agent") or sid, "until": now + NAME_HOLD_S}
@@ -6138,6 +6133,22 @@ def cli_start(args):
     detach()
 
 
+def name_in_use(name):
+    """For the CLI: {held: who else has `name` and where, running: where an agent going by it runs}, '' each when
+    nobody. From the daemon when it's up (it alone knows who is live), else from the files: named agents, the rules
+    lead's name and the names given up less than a day ago."""
+    if health():
+        try:
+            got = local_call("GET", "/api/names/" + quote(name, safe=""))
+            if "held" in got:
+                return {"held": got.get("held") or "", "running": got.get("running") or ""}
+        except Exception:
+            pass  # an older daemon without /api/names: what the files say
+    load_config(save=False)
+    with lock:
+        return {"held": name_holder(name), "running": ""}
+
+
 def run_agent(name, extra):
     """`peerlink start <name>`: Claude Code here in this terminal, as that agent. With herdr_first on, as its Claude
     Code definition (`claude --agent <name>`), in a new herdr tab when hc is installed."""
@@ -6149,6 +6160,9 @@ def run_agent(name, extra):
     cwd = own["cwd"] or os.getcwd()
     if not os.path.isdir(cwd):
         sys.exit(f"peerlink: {name} works in {cwd}, which isn't there: fix cwd in {tilde_path(agentfiles.registry_path(HOME) if own.get('definition') else agentfiles.path(HOME, name))}")
+    running = name_in_use(name)["running"]
+    if running:
+        sys.exit(f"peerlink: {name} is already running {running}: go to it there, or close it before starting it again")
     claude = find_claude()
     if not claude:
         sys.exit("peerlink: Claude Code (claude) isn't on PATH")
@@ -6224,6 +6238,9 @@ def cli_agent(args):
             front[rest[0][2:]], rest = rest[1], rest[2:]
         if rest or not agentfiles.valid(name) or name_refused(name):
             sys.exit("peerlink: an agent's name is lowercase letters, digits and dashes, and not a reserved word" if not rest else f"peerlink: what is {rest[0]}?")
+        taken = name_in_use(name)["held"]
+        if taken:
+            sys.exit(f"peerlink: {taken}: pick another name")
         front["cwd"] = tilde_path(os.path.abspath(os.path.expanduser(front.get("cwd") or os.getcwd())))
         if not agentfiles.write(HOME, name, front):
             sys.exit(f"peerlink: {name} already has a file: {tilde_path(agentfiles.path(HOME, name))}")
