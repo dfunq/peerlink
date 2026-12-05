@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.5"
+VERSION = "0.12.6"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -4552,7 +4552,7 @@ def tilde_path(p):
 IS_WINDOWS = os.name == "nt"
 
 
-from herdr_wiring import (close_spent_hires, hc_address, herdr_retry, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
+from herdr_wiring import (close_spent_hires, hc_address, herdr_retry, write_herdr_tree, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
     lead_terminal, name_herdr_tab, note_herdr_agent, note_herdr_space, start_herdr, sync_doc, sync_soon)  # noqa: E402,F401
 
 
@@ -5693,6 +5693,7 @@ def reap():
     if queued:
         start_queued()
     herdr_retry(now)
+    write_herdr_tree()
     save_running(now)
 
 

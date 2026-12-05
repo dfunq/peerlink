@@ -428,6 +428,32 @@ class SpentHireTest(unittest.TestCase):
         self.assertEqual(self.sweep(2 * herdr_wiring.SPENT_IDLE_S), [["kill", "t1"], ["rm", "t1"]])
 
 
+class HerdrTreeTest(unittest.TestCase):
+    """~/.peerlink/herdr-tree.json: each live agent's model, effort and name, by its hc terminal."""
+
+    def setUp(self):
+        scratch_home()
+        kept = dict(d.sessions)
+        self.addCleanup(lambda: (d.sessions.clear(), d.sessions.update(kept)))
+        d.sessions.clear()
+
+    def test_model_tag(self):
+        self.assertEqual(herdr_wiring.model_tag("claude-opus-5-5", "medium"), ["Opus 5.5", "med"])
+        self.assertEqual(herdr_wiring.model_tag("sonnet", "xhigh"), ["Sonnet", "xhigh"])
+        self.assertEqual(herdr_wiring.model_tag("claude-haiku-5-5", "weird"), ["Haiku 5.5", ""])
+        self.assertIsNone(herdr_wiring.model_tag("gpt-9"))
+
+    def test_tree_has_live_agents_in_hc_terminals_only(self):
+        now = time.time()
+        d.sessions["a"] = {"id": "a", "name": "ada", "terminal": "hc:t7@12", "model": "claude-opus-5-5", "effort": "high", "last_seen": now}
+        d.sessions["b"] = {"id": "b", "name": "bo", "terminal": "tty:/dev/ttys001", "model": "claude-opus-5-5", "last_seen": now}
+        d.sessions["c"] = {"id": "c", "name": "cy", "terminal": "hc:t9@3", "last_seen": now}
+        d.sessions["g"] = {"id": "g", "name": "gone", "terminal": "hc:t2@1", "model": "sonnet", "last_seen": now - 10 ** 6}
+        tree = herdr_wiring.herdr_tree()
+        self.assertEqual(tree["models"], {"t7": ["Opus 5.5", "high"]})
+        self.assertEqual(sorted(tree["names"]), ["t7", "t9"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
