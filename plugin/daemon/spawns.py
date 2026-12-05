@@ -341,7 +341,22 @@ def request_spawn(body):
     return 200, {"id": sp["id"], "status": "pending", "note": note, **launch_opts(sp)}
 
 
+def launches_off():
+    """A test's daemon (the rig sets PEERLINK_NO_LAUNCH; PEERLINK_TEST on a scratch home) starts no real Claude Code
+    and touches no real herdr, tmux or Terminal: what it started would outlive the test in your own terminals. Read at
+    each call, so a daemon's environment decides, not a module imported before it was set."""
+    return bool(pl.TEST_MODE) or os.environ.get("PEERLINK_NO_LAUNCH") == "1"
+
+
+def test_program(var):
+    """In a test's daemon, the only program it may name: the stub or fake its environment gives, never one on PATH."""
+    p = os.environ.get(var) or ""
+    return p if p and os.access(p, os.X_OK) else ""
+
+
 def find_claude():
+    if launches_off():
+        return test_program("PEERLINK_CLAUDE")
     found = os.environ.get("PEERLINK_CLAUDE") or shutil.which("claude")
     for p in ([found] if found else []) + [os.path.expanduser("~/.local/bin/claude"), os.path.expanduser("~/.claude/local/claude"),
                                             "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]:
@@ -440,7 +455,10 @@ def best_python():
 
 
 def find_hc():
-    """herdr's hc, which runs programs in terminals the herdr app shows; '' when it isn't installed."""
+    """herdr's hc, which runs programs in terminals the herdr app shows; '' when it isn't installed. A test's daemon
+    gets only the fake one PEERLINK_HC names: the real one would type into, start or close your own terminals."""
+    if launches_off():
+        return test_program("PEERLINK_HC")
     return shutil.which("hc") or next((p for p in (os.path.expanduser("~/.local/bin/hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc") if os.access(p, os.X_OK)), "")
 
 
@@ -551,7 +569,7 @@ def launch(sp):
         with open(sink, "a") as f:
             f.write(json.dumps({"dir": sp["dir"], "args": launch_args(sp), "agent": sp.get("declares") or ""}) + "\n")
         return "in the test's launch file", ""
-    if pl.TEST_MODE:  # a test's daemon never starts a real Claude Code: it would outlive the test in your herdr or tmux
+    if launches_off():  # a test's daemon never starts a real Claude Code: it would outlive the test in your herdr or tmux
         return "", "a test daemon starts no real agents (set PEERLINK_TEST_LAUNCH to record what would start)"
     if pl.config.get("cursor_agents") and (cursor_agents.is_cursor(sp.get("runtime")) or cursor_agents.is_cursor(sp.get("harness"))):
         return launch_cursor(sp)

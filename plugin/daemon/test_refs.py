@@ -10,6 +10,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 # Never an inherited home: these tests write state files and delete a space. When another test module has
 # already imported the daemon, its paths are what they are, and scratch_home() below refuses anything that
 # isn't a fresh temporary folder.

@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 import agentfiles  # noqa: E402
 import peerlinkd as d  # noqa: E402
 from daemon_patch import patched  # noqa: E402
