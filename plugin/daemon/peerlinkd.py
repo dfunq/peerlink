@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.8"
+VERSION = "0.12.9"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -84,13 +84,14 @@ import reboot  # noqa: E402
 import delivery  # noqa: E402
 import cursor_agents  # noqa: E402
 import owner_pairing  # noqa: E402
+import herdr_layouts  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
-              "spawns.py", "approvals.py", "herdr_wiring.py", "auth.py", "registry.py", "router.py")
+              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -727,7 +728,8 @@ def herdr_mods_files(root):
 
 def install_herdr_mods(source=None):
     """Copy your mods from herdr_mods_source (or `source`, which is then saved as it): mods/<name>/ into herdr-app's
-    mods, layouts/*.json into its layouts when you don't have that layout yet, and _home/.herdr-*/ into your home folder (nothing else there). What it replaces is first copied to
+    mods, layouts/*.json into its layouts when you don't have that layout yet (one you have gets the steps in
+    layouts/upgrades.json instead: see herdr_layouts.py), and _home/.herdr-*/ into your home folder (nothing else there). What it replaces is first copied to
     ~/.peerlink/backups/herdr-mods-<time>/, not beside it, since herdr-app runs every folder in mods/. The repo's
     mods/peerlink is the peerlink mod, copied like any other (peerlink stopped making a panel of that name in 0.10.0)."""
     if source is not None:
@@ -753,7 +755,7 @@ def install_herdr_mods(source=None):
     # A layout is yours to arrange once it's there (herdr-app saves it as you do), so it's only added, never replaced.
     layouts, layouts_kept = os.path.join(src, "layouts"), []
     for f in sorted(os.listdir(layouts)) if os.path.isdir(layouts) else []:
-        if f.endswith(".json") and os.path.isfile(os.path.join(layouts, f)):
+        if f.endswith(".json") and f != "upgrades.json" and os.path.isfile(os.path.join(layouts, f)):
             if os.path.exists(os.path.join(app, "layouts", f)):
                 layouts_kept.append(f)
             else:
@@ -794,9 +796,22 @@ def install_herdr_mods(source=None):
             f.write(data)
         os.replace(tmp, dest)
         copied.append(tilde_path(dest))
-    log("herdr", "installed", len(copied), "mod files from", tilde_path(src), f"(backup {tilde_path(backup)})" if kept else "")
+    # A layout you have gets the steps in layouts/upgrades.json that haven't run here yet, after a backup.
+    def back_up_layout(path):
+        rel = os.path.join("herdr-app", os.path.relpath(path, app))
+        os.makedirs(os.path.dirname(os.path.join(backup, rel)), exist_ok=True)
+        shutil.copy2(path, os.path.join(backup, rel))
+        kept.append(rel)
+    upgrades = herdr_layouts.upgrade_layouts(src, os.path.join(app, "layouts"), os.path.join(HOME, "herdr-layout-upgrades.json"),
+                                             back_up_layout)
+    version, clone = herdr_layouts.source_version(src), herdr_layouts.clone_state(src)
+    behind = bool(clone and clone["head"] != clone["origin"])
+    log("herdr", "installed", len(copied), "mod files", f"and {len(upgrades['ran'])} layout upgrades" if upgrades["ran"] else "",
+        "from", tilde_path(src), f"version {version}" if version else "", f"(backup {tilde_path(backup)})" if kept else "")
     return 200, {"mods": names, "copied": copied, "unchanged": len(plan) - len(copied),
-                 "backup": tilde_path(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped}
+                 "backup": tilde_path(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped,
+                 "layout_upgrades": upgrades["ran"], "layout_notes": upgrades["notes"], "version": version,
+                 "clone": clone, "clone_differs": behind}
 
 
 # Settings that must be at least 1: zero would reap every agent at once or block every message.
