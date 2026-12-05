@@ -39,6 +39,58 @@ def unique_name(name, sid):
     return candidate
 
 
+def runs_where(rec):
+    """Where a live session runs, for an error that has to say: its folder, and its herdr tab or terminal."""
+    spot, term = rec.get("herdr") or {}, str(rec.get("terminal") or "")
+    if spot.get("terminal"):
+        how = f"a herdr tab (hc attach {spot['terminal']})"
+    elif term.startswith("hc:"):
+        how = f"a herdr terminal (hc attach {term[3:].split('@')[0]})"
+    elif term:
+        how = f"the terminal {term}"
+    else:
+        how = f"process {rec.get('pid') or '?'}"
+    return f"in {pl.tilde_path(rec['cwd'])}, {how}" if rec.get("cwd") else f"in {how}"
+
+
+def name_holder(name, rec=None):
+    """Who else has `name`, and where, so whatever would give it to another agent (a rename, a nickname, a herdr tab's
+    name, a new named agent) can refuse and say: a named agent's, the rules lead's, one given up less than a day ago
+    (name_holds) or a live agent's. rec: the agent taking it, None for a new one. '' when nobody else has it. Called
+    with the lock held."""
+    rec = rec or {}
+    low = str(name or "").strip().lower()
+    if not low:
+        return ""
+    me = rec.get("agent") or rec.get("id") or ""
+    own = pl.named_agent(low)
+    if own and rec.get("declared") != low:
+        live = pl.live_named(low)
+        return (f"'{name}' is a named agent's name ({pl.tilde_path(own.get('definition') or agentfiles.path(pl.HOME, low))}), "
+                + (f"and it is running {runs_where(live)}" if live else "running or not"))
+    lead, lead_agent = str(pl.config.get("rules_lead") or "").strip().lower(), pl.config.get("rules_lead_agent") or ""
+    if lead == low and not (lead_agent and rec.get("agent") == lead_agent):
+        live = agent_session(lead_agent)
+        return f"'{name}' is the rules lead's name, set in Settings" + (f": it is running {runs_where(live)}" if live else "")
+    held = (pl.config.get("name_holds") or {}).get(low) or {}
+    if held.get("until", 0) > time.time() and held.get("agent") != me:
+        live = agent_session(held.get("agent")) or pl.sessions.get(held.get("agent") or "")
+        live = live if live and pl.is_live(live) else None
+        return (f"'{name}' was given up less than a day ago and is kept for the agent that had it"
+                + (f", now {display_name(live)} {runs_where(live)}" if live else "") + f", until {time.strftime('%H:%M', time.localtime(held['until']))}")
+    for r in pl.sessions.values():
+        if r["id"] != rec.get("id") and pl.is_live(r) and display_name(r).lower() == low:
+            return f"'{name}' is the name of a live agent {runs_where(r)}"
+    return ""
+
+
+def running_as(name):
+    """The live session going by `name` (a named agent's, a nickname, its folder's name), or None. With the lock held."""
+    low = str(name or "").strip().lower()
+    live = [r for r in pl.sessions.values() if low and pl.is_live(r) and (r.get("declared") == low or display_name(r).lower() == low)]
+    return max(live, key=lambda r: r["last_seen"]) if live else None
+
+
 def resolve(to, spaces=None, sender=None):
     """Find a live local agent by id, name or id prefix; only one that shares one of `spaces` when given, or that
     you linked with `sender`.
