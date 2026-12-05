@@ -489,6 +489,34 @@ class RemotesTest(unittest.TestCase):
             peerlinkd.remote_peers(0)
             self.assertEqual(len(calls), 6)
 
+    def test_a_remote_that_doesnt_answer_never_holds_up_a_reader_again(self):
+        peerlinkd.config["remotes"] = ["http://r1"]
+        calls = []
+
+        def call(base, path, body=None, timeout=2):
+            calls.append(base)
+            peerlinkd.time.sleep(0.5)
+            raise OSError("no such host")
+
+        with patched("remote_call", call), patched("REMOTE_WAIT_S", 0.2):
+            t = peerlinkd.time.time()
+            self.assertEqual(peerlinkd.remote_peers(), [])
+            self.assertLess(peerlinkd.time.time() - t, 0.4)  # the first wait is capped
+            peerlinkd.time.sleep(0.5)
+            # Its answer is old and it failed: readers get the old answer at once, and it isn't asked again yet.
+            peerlinkd.remote_cache["http://r1"] = (peerlinkd.time.time() - 10, [], False)
+            t = peerlinkd.time.time()
+            peerlinkd.remote_peers()
+            self.assertLess(peerlinkd.time.time() - t, 0.1)
+            self.assertEqual(len(calls), 1)
+            # Once REMOTE_RETRY_S has passed it's asked again, in the background.
+            peerlinkd.remote_cache["http://r1"] = (peerlinkd.time.time() - peerlinkd.REMOTE_RETRY_S - 1, [], False)
+            t = peerlinkd.time.time()
+            peerlinkd.remote_peers()
+            self.assertLess(peerlinkd.time.time() - t, 0.1)
+            peerlinkd.time.sleep(0.7)
+            self.assertEqual(len(calls), 2)
+
     def test_a_send_that_fails_is_tried_again_and_one_refused_is_not(self):
         peerlinkd.config["remotes"] = ["http://r1"]
         peerlinkd.remote_cache["http://r1"] = (peerlinkd.time.time(), [{"id": "p-bob", "name": "bob", "host": "r1", "remote": "http://r1"}])
