@@ -214,7 +214,12 @@ details.plat .pbody h2{font-size:var(--t-md);margin:16px 0 8px}.pill.warn{color:
 .rule{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;background:var(--card)}.rule.off{opacity:.6}.rule input[type=text]{flex:1;min-width:220px}.rule select{width:152px}.task .tact{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.task .tact select{width:auto}
 .task.sub{margin-left:24px}button.danger{color:var(--bad);border-color:var(--bad)}nav .count.hot:not(:empty){background:var(--acc);color:var(--on-acc);border-radius:999px;padding:0 8px;font-weight:600}.ititle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.task .ftext{margin-top:8px;overflow-wrap:anywhere;font-size:var(--t-sm);max-height:16em;overflow:auto}
 .task .tact input{flex:1;min-width:160px}.tchip.new,.tchip.bug{color:var(--warn);border-color:var(--warn)}.tchip.accepted,.tchip.idea{color:var(--acc);border-color:var(--acc)}.tchip{font-size:var(--t-xs);border-radius:999px;padding:0 8px;border:1px solid var(--line);color:var(--mut)}
-.fl[hidden]{display:none}.seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:var(--r-sm) 0 0 var(--r-sm)}.seg button:last-child{border-radius:0 var(--r-sm) var(--r-sm) 0;margin-left:-1px}.seg button.on,.seg button.on:hover:not(:disabled){background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.fl[hidden]{display:none}/* A segmented control: one well the height of a field, the chosen segment raised in it. */
+.seg{display:inline-flex;align-items:stretch;gap:2px;height:var(--ctl);padding:2px;background:var(--well);border:1px solid var(--line);border-radius:var(--r);flex:none}
+.seg button,.seg button.small{min-height:0;height:100%;padding:0 12px;border:0;border-radius:calc(var(--r) - 3px);background:transparent;color:var(--mut);font-weight:500;box-shadow:none}
+.seg button:hover:not(:disabled):not(.on){background:var(--hover);color:var(--fg-hi)}
+.seg button.on,.seg button.on:hover:not(:disabled){background:var(--card);color:var(--fg-hi);font-weight:600;box-shadow:0 0 0 1px var(--line),0 1px 2px var(--shadow)}
+.seg button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:12px;align-items:start;margin-bottom:16px}
 .lane-h{font-size:var(--t-sm);font-weight:600;color:var(--mut);margin:8px 0}
 .col{background:var(--well);border:1px solid var(--line-2);border-radius:var(--r-lg);padding:8px;min-height:80px;display:flex;flex-direction:column;gap:8px}
@@ -867,7 +872,7 @@ async function refresh(force,snap){
   const emptyTail=seen=>{const tops=empties.filter(n=>!seen.has(n)&&!placed.has(n)),rest=()=>empties.filter(n=>!seen.has(n));
     const out=tops.map(n=>lspace(n,seen)).join('')+rest().map(n=>lspace(n,seen)).join('');
     return out?`<div class="lgroup-h">Spaces with no agent running</div>${out}`:''};
-  document.querySelectorAll('[data-alayout]').forEach(b=>b.classList.toggle('on',b.dataset.alayout===aLayout));
+  document.querySelectorAll('[data-alayout]').forEach(b=>{b.classList.toggle('on',b.dataset.alayout===aLayout);b.setAttribute('aria-pressed',b.dataset.alayout===aLayout)});
   $('#peers').classList.toggle('charts',aLayout==='chart'&&!($('#asearch').value||'').trim());
   // A search shows the matching agents as a flat list, whichever view is on.
   const aq=($('#asearch').value||'').trim().toLowerCase();
@@ -1161,7 +1166,7 @@ function renderTasks(){
   const st=$('#tstatus').value,ow=$('#towner').value,rq=$('#treq').value,sp=$('#tspace').value,grp=$('#tgroup').value;
   const picked=allTasks.filter(t=>(!ow||t.owner===ow)&&(!rq||reqName(t)===rq)&&(!sp||t.space===sp));
   $('#n-tasks').textContent=allTasks.filter(isLive).length||'';
-  document.querySelectorAll('[data-tlayout]').forEach(b=>b.classList.toggle('on',b.dataset.tlayout===tLayout));
+  document.querySelectorAll('[data-tlayout]').forEach(b=>{b.classList.toggle('on',b.dataset.tlayout===tLayout);b.setAttribute('aria-pressed',b.dataset.tlayout===tLayout)});
   $('#tstatusw').hidden=tLayout!=='list';$('#tgroupw').hidden=tLayout!=='board';
   // Never redraw under an open reassign menu or a card being dragged.
   if(dragging||document.activeElement?.matches?.('#tasklist [data-treassign]'))return;
