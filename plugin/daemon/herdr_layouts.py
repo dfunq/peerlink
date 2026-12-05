@@ -5,11 +5,14 @@ step not yet applied here is applied to your copy. Steps are data, never code: n
     {"layouts": {"herdr-work.json": [
         {"name": "git-side", "op": "insert", "parent": "root", "before": "work-panel", "block": {"id": "side-git", ...}},
         {"name": "no-changes", "op": "remove", "id": "changes"},
+        {"name": "bar-under-header", "op": "move", "id": "work-panel", "from": "root", "parent": "work-main", "after": "work-body"},
         {"name": "sysmon", "op": "option", "key": "system_monitor", "value": {...}}]}}
 
 - insert adds `block` under `parent` (before or after a sibling id, else last), only if no block with its id exists
   anywhere: a block you moved is left where you put it.
 - remove drops the block with that id. A stack showing it shows its first remaining block instead.
+- move takes the block with that id out of `from` and puts it under `parent` (before or after a sibling id, else
+  last), only while it's still in `from`: a block you moved somewhere else stays there.
 - option adds a layout option only if the layout doesn't have one of that name; with `replace: true` it replaces
   the one it has.
 
@@ -21,7 +24,7 @@ import os
 import re
 
 UPGRADES = "layouts/upgrades.json"  # as named in notes; joined per platform where it's read
-OPS = ("insert", "remove", "option")
+OPS = ("insert", "remove", "move", "option")
 
 
 def _children(node):
@@ -42,6 +45,28 @@ def find(node, ident, parent=None):
     return None, None
 
 
+def _drop(parent, node):
+    """Takes node out of parent's children; a stack showing it shows its first remaining block instead."""
+    parent["children"] = [c for c in parent["children"] if c is not node]
+    if parent.get("active") == node.get("id"):
+        rest = [c.get("id") for c in parent["children"] if isinstance(c, dict) and c.get("id")]
+        if rest:
+            parent["active"] = rest[0]
+        else:
+            parent.pop("active")
+
+
+def _place(step, kids):
+    """Where in kids a step's before/after puts a block: (index, None), or (None, why) when the sibling is missing."""
+    for side, shift in (("before", 0), ("after", 1)):
+        if step.get(side) is not None:
+            ids = [c.get("id") if isinstance(c, dict) else None for c in kids]
+            if step[side] not in ids:
+                return None, f"{step.get('parent')!r} has no block {step[side]!r} to put it {side}"
+            return ids.index(step[side]) + shift, None
+    return len(kids), None
+
+
 def apply_step(layout, step):
     """Applies one step to the layout in place: 'applied', 'already' (nothing to do), or ('skipped', why)."""
     root = layout.get("root", layout) if isinstance(layout.get("root"), dict) else layout
@@ -55,16 +80,10 @@ def apply_step(layout, step):
         parent = find(root, step.get("parent"))[0]
         if parent is None or not isinstance(parent.get("children"), list):
             return "skipped", f"there's no block {step.get('parent')!r} to put it in"
-        kids = parent["children"]
-        at = len(kids)
-        for side, shift in (("before", 0), ("after", 1)):
-            if step.get(side) is not None:
-                ids = [c.get("id") if isinstance(c, dict) else None for c in kids]
-                if step[side] not in ids:
-                    return "skipped", f"{step.get('parent')!r} has no block {step[side]!r} to put it {side}"
-                at = ids.index(step[side]) + shift
-                break
-        kids.insert(at, copy.deepcopy(block))
+        at, why = _place(step, parent["children"])
+        if why:
+            return "skipped", why
+        parent["children"].insert(at, copy.deepcopy(block))
         return "applied"
     if op == "remove":
         node, parent = find(root, step.get("id"))
@@ -72,13 +91,29 @@ def apply_step(layout, step):
             return "already"
         if parent is None:
             return "skipped", "the layout's outermost block can't be removed"
-        parent["children"] = [c for c in parent["children"] if c is not node]
-        if parent.get("active") == step.get("id"):
-            rest = [c.get("id") for c in parent["children"] if isinstance(c, dict) and c.get("id")]
-            if rest:
-                parent["active"] = rest[0]
-            else:
-                parent.pop("active")
+        _drop(parent, node)
+        return "applied"
+    if op == "move":
+        node, parent = find(root, step.get("id"))
+        if node is None:
+            return "already"
+        target = find(root, step.get("parent"))[0]
+        if parent is not None and target is parent:
+            return "already"
+        # Somewhere other than `from`: you put it there, so it stays.
+        if parent is None or parent.get("id") != step.get("from"):
+            return "already"
+        if target is None or not isinstance(target.get("children"), list):
+            return "skipped", f"there's no block {step.get('parent')!r} to put it in"
+        if find(node, step.get("parent"))[0] is not None:
+            return "skipped", f"{step.get('parent')!r} is inside {step.get('id')!r}"
+        at, why = _place(step, target["children"])
+        if why:
+            return "skipped", why
+        _drop(parent, node)
+        # Placed by sibling id, so taking it out of the same list first can't shift the spot.
+        at, _ = _place(step, target["children"])
+        target["children"].insert(at, node)
         return "applied"
     if op == "option":
         key = step.get("key")

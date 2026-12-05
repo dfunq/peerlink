@@ -73,6 +73,50 @@ class Steps(unittest.TestCase):
         self.assertEqual(hl.apply_step(layout, STEPS[2]), "already")
         self.assertEqual(layout["options"]["system_monitor"], {"mine": 1})
 
+    def test_move_puts_a_block_under_another_parent(self):
+        layout = old_layout()
+        layout["children"][1]["children"].insert(0, {"id": "header"})
+        steps = [
+            {"name": "row", "op": "insert", "parent": "work", "after": "header",
+             "block": {"id": "work-main", "type": "row", "children": []}},
+            {"name": "body", "op": "move", "id": "panel-body", "from": "work", "parent": "work-main"},
+            {"name": "bar", "op": "move", "id": "work-panel", "from": "root", "parent": "work-main", "after": "panel-body"}]
+        self.assertEqual([hl.apply_step(layout, s) for s in steps], ["applied"] * 3)
+        self.assertEqual(ids(layout), ["sidebar", "work"])
+        self.assertEqual(ids(hl.find(layout, "work")[0]), ["header", "work-main"])
+        self.assertEqual(ids(hl.find(layout, "work-main")[0]), ["panel-body", "work-panel"])
+        before = json.dumps(layout)
+        self.assertEqual([hl.apply_step(layout, s) for s in steps], ["already"] * 3)
+        self.assertEqual(json.dumps(layout), before)
+
+    def test_move_leaves_a_block_you_put_elsewhere(self):
+        layout = old_layout()
+        bar = layout["children"].pop()
+        layout["children"][0]["children"].append(bar)  # work-panel in the sidebar
+        step = {"name": "bar", "op": "move", "id": "work-panel", "from": "root", "parent": "work"}
+        self.assertEqual(hl.apply_step(layout, step), "already")
+        self.assertEqual(ids(layout["children"][0]), ["brand", "spaces", "work-panel"])
+
+    def test_move_out_of_a_stack_shows_its_next_block(self):
+        layout = old_layout()
+        step = {"name": "c", "op": "move", "id": "changes", "from": "panel-body", "parent": "root", "before": "work-panel"}
+        self.assertEqual(hl.apply_step(layout, step), "applied")
+        body = hl.find(layout, "panel-body")[0]
+        self.assertEqual((ids(body), body["active"]), (["files"], "files"))
+        self.assertEqual(ids(layout), ["sidebar", "work", "changes", "work-panel"])
+
+    def test_move_skips_a_missing_parent_or_sibling_or_a_parent_inside_it(self):
+        for step in ({"name": "a", "op": "move", "id": "work-panel", "from": "root", "parent": "nowhere"},
+                     {"name": "b", "op": "move", "id": "work-panel", "from": "root", "parent": "work", "before": "nope"},
+                     {"name": "c", "op": "move", "id": "work", "from": "root", "parent": "panel-body"}):
+            layout = old_layout()
+            before = json.dumps(layout)
+            self.assertEqual(hl.apply_step(layout, step)[0], "skipped", step["name"])
+            self.assertEqual(json.dumps(layout), before, step["name"])
+        layout = old_layout()
+        self.assertEqual(hl.apply_step(layout, {"name": "d", "op": "move", "id": "gone", "from": "root", "parent": "work"}),
+                         "already")
+
     def test_a_missing_anchor_skips_with_a_note(self):
         layout = old_layout()
         layout["children"].pop()  # no work-panel
