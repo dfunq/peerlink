@@ -6,11 +6,11 @@ UI_HTML = r"""<!doctype html>
 <title>Peerlink</title><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23c96442'/><path d='M7 11.5h17M19.5 7l4.5 4.5-4.5 4.5M25 20.5H8M12.5 16 8 20.5l4.5 4.5' fill='none' stroke='%23fff' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <style>
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: brand, Ink material (dealt 3/3, seed local-dashboard-where-one-2983·d87f924f·2026-12-02·r0) · redesign: full
- * paper: #282c34 dark (an Atom One Dark mid-gray: panels #21252b/#2c313a, text #abb2bf, accent #61afef blue), oklch(99% 0.002 100) light · accent: blue in dark, oklch(50% .15 38) coral in light · display: system sans · body: system sans
+ * paper: #191816 dark (warm near-black: panels #141311/#22211e, accent #e3825f coral), oklch(99% 0.002 100) light · accent: coral in both, oklch(50% .15 38) in light · display: system sans · body: system sans
  * nav: kept, the sidebar · signature: the agent roster as one table, a status column and a row per agent under its space's header · states: live, working, stuck, offline, empty, offline daemon, signed out
  * axes: hueless/system-sans/coral · posture: restrained · contrast: pass · built: the project · scope: app · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H3 E4 S4 R4 V3 · weakest: hierarchy, the page heads stay small because the tool, not the title, is the content */
-/* Hallmark · waive 22 · light neutrals have chroma 0; dark ones are Atom One Dark's blue-gray, asked for by the user, so the accent and the state colours carry the hue */
+/* Hallmark · waive 22 · light neutrals have chroma 0; dark ones are the warm greys the coral accent was made for */
 /* Hallmark · waive 72 · the crowded div.small is a script-rendered hint line · its padding belongs to the parent the script builds, outside this redesign's reach */
 /* Hallmark · kept: the coral brand mark, the shell, every id, class, handler and string · faces: the system stack, no web font, since the daemon serves offline · copy: verbatim */
 :root{color-scheme:light dark;
@@ -25,12 +25,12 @@ UI_HTML = r"""<!doctype html>
 --t-xs:12px;--t-sm:13px;--t-md:14px;--t-lg:16px;--t-xl:20px;
 --field:oklch(55% 0 0);--r:8px;--r-sm:6px;--r-lg:10px;--ctl:32px;--dur:.12s}
 @media (prefers-color-scheme:dark){:root{
---bg:#282c34;--side:#21252b;--card:#2c313a;--well:#252931;--hover:#323842;
---line:#3e4451;--line-2:#353b45;--rule:#5c6370;
---fg:#abb2bf;--fg-hi:#d7dae0;--fg-2:#abb2bf;--mut:#9da5b4;
---acc:#61afef;--acc-soft:rgb(97 175 239 / .14);--on-acc:#1e2127;
---ok:#98c379;--ok-soft:rgb(152 195 121 / .14);--warn:#e5c07b;--warn-soft:rgb(229 192 123 / .12);--bad:#e87983;--bad-soft:rgb(232 121 131 / .14);
---shadow:rgb(0 0 0 / .3);--shadow-hi:rgb(0 0 0 / .45);--scrim:rgb(20 22 27 / .6);--knob:#d7dae0;--field:#7f8796}}
+--bg:#191816;--side:#141311;--card:#22211e;--well:#1d1c19;--hover:#2a2825;
+--line:#36332e;--line-2:#2a2825;--rule:#57534b;
+--fg:#e4e2de;--fg-hi:#f3f2ef;--fg-2:#cfccc6;--mut:#a29e96;
+--acc:#e3825f;--acc-soft:rgb(227 130 95 / .13);--on-acc:#1a1310;
+--ok:#5cb57f;--ok-soft:rgb(92 181 127 / .14);--warn:#e0b04a;--warn-soft:rgb(224 176 74 / .12);--bad:#e5675a;--bad-soft:rgb(229 103 90 / .14);
+--shadow:rgb(0 0 0 / .35);--shadow-hi:rgb(0 0 0 / .5);--scrim:rgb(10 9 8 / .6);--knob:#ecebe8;--field:#8a857c}}
 *{box-sizing:border-box}html,body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--fg);font:var(--t-md)/1.5 var(--font);-webkit-font-smoothing:antialiased;caret-color:var(--acc)}
 ::selection{background:var(--acc-soft);color:var(--fg)}
@@ -49,31 +49,35 @@ body.wide main{max-width:none}
 
 /* The roster, as a table: column heads, a header row per space, one row per agent. */
 #peers.charts{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}#peers.charts>.chart{margin:0;max-width:100%}
-.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,3fr) 80px 48px 120px}
+.ltree{display:flex;flex-direction:column;--lcols:minmax(216px,1.3fr) minmax(120px,.7fr) minmax(0,3fr) 80px 48px 32px}
 .lhead{display:grid;grid-template-columns:var(--lcols);gap:0 16px;padding:0 12px 8px;font-size:var(--t-xs);color:var(--mut);border-bottom:1px solid var(--rule)}
-.lspace-h{display:flex;gap:8px;align-items:baseline;font-size:var(--t-sm);font-weight:600;color:var(--fg);padding:20px 12px 8px calc(12px + var(--d,0) * 20px);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cnt{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.lspace-h .small{font-weight:400;color:var(--mut)}
+.lspace-h{display:flex;gap:8px;align-items:baseline;font-size:var(--t-sm);font-weight:600;color:var(--fg);padding:20px 12px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cnt{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}.lspace-h .small{font-weight:400;color:var(--mut)}
 .lsub,.lflat{display:block;margin:0;border:0;padding:0}.lsub>.lspace,.lflat>.lspace{margin:0}
 .lrow{display:grid;grid-template-columns:var(--lcols);gap:0 16px;align-items:start;width:100%;min-height:40px;background:transparent;border:0;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .lrow:hover{background:var(--hover)}.lrow.sel{background:var(--acc-soft);box-shadow:inset 2px 0 0 var(--acc)}.lrow.off{color:var(--mut);cursor:default}.lrow.off:hover{background:transparent}
-.lrow .lid{min-width:0;padding-left:calc(var(--d,0) * 20px);display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:4px;align-items:center}.lrow .ln{font-weight:600;min-width:0;overflow-wrap:anywhere}/* Two lines a row: the name over its chips; what it's doing over its folder, the folder in line with the chips. */.lrow .lid{grid-column:1;grid-row:1/span 2}.lrow .lst{grid-column:2;grid-row:1}.lrow .lw{grid-column:3;grid-row:1}.lrow .lctx{grid-column:4;grid-row:1}.lrow .ltasks{grid-column:5;grid-row:1}.lrow .lacts{grid-column:6;grid-row:1}.lrow .lwhere{grid-column:3;grid-row:2;line-height:18px;margin-top:4px}.lrow .lst,.lrow .lctx,.lrow .ltasks{min-height:28px}.lrow .ltasks{display:flex;align-items:center}.lrow .lw{line-height:28px}.lrow .ln{line-height:28px}.lrow .lstar{height:28px}.lrow .lbadges{grid-column:2;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.lrow .lbadges:empty{display:none}.lstar{width:24px;height:24px;display:grid;place-items:center;color:var(--mut)}.lstar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.lstar.on{color:var(--acc)}.lstar.on svg{fill:currentColor}.lstar.only svg{fill-opacity:.45}button.ghost.lstar{min-height:24px;padding:0;border-color:transparent;background:transparent}button.lstar svg{stroke-dasharray:1.6 2.2}button.ghost.lstar:hover:not(:disabled){color:var(--acc);border-color:var(--line);background:var(--card)}button.lstar:hover svg{stroke-dasharray:none}
+.lrow .lid{min-width:0;display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:4px;align-items:center}.lrow .ln{font-weight:600;min-width:0;overflow-wrap:anywhere}/* Two lines a row: the name over its chips; what it's doing over its folder, the folder in line with the chips. */.lrow .lid{grid-column:1;grid-row:1/span 2}.lrow .lst{grid-column:2;grid-row:1}.lrow .lw{grid-column:3;grid-row:1}.lrow .lctx{grid-column:4;grid-row:1}.lrow .ltasks{grid-column:5;grid-row:1}.lrow .lacts{grid-column:6;grid-row:1}.lrow .lwhere{grid-column:3;grid-row:2;line-height:18px;margin-top:4px}.lrow .lst,.lrow .lctx,.lrow .ltasks{min-height:28px}.lrow .ltasks{display:flex;align-items:center}.lrow .lw{line-height:28px}.lrow .ln{line-height:28px}.lrow .lstar{height:28px}.lrow .lbadges{grid-column:2;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.lrow .lbadges:empty{display:none}.lstar{width:24px;height:24px;display:grid;place-items:center;color:var(--mut)}.lstar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.lstar.on{color:var(--acc)}.lstar.on svg{fill:currentColor}.lstar.only svg{fill-opacity:.45}button.ghost.lstar{min-height:24px;padding:0;border-color:transparent;background:transparent}button.lstar svg{stroke-dasharray:1.6 2.2}button.ghost.lstar:hover:not(:disabled){color:var(--acc);border-color:var(--line);background:var(--card)}button.lstar:hover svg{stroke-dasharray:none}
 .lrow .lst{display:flex;align-items:center;gap:4px;min-width:0;font-size:var(--t-sm);color:var(--fg-2);white-space:nowrap;font-variant-numeric:tabular-nums}.lrow .lidle{color:var(--mut)}
 .lrow .lw{font-size:var(--t-sm);color:var(--fg-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lrow .lw.old{color:var(--mut)}
 .lrow .lctx{display:flex;align-items:center;gap:8px;font-size:var(--t-xs);color:var(--mut);font-variant-numeric:tabular-nums}.lrow .ltasks{font-size:var(--t-xs)}
 .lrow .lwhere{display:flex;align-items:center;gap:8px;min-width:0;font-size:var(--t-xs);color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A narrow table (a small window, or the drawer open): four columns, context and open tasks under the status, so
+   what each agent is doing keeps its room. The phone layout below still wins on a phone. */
+.ltree{container-type:inline-size}
+@container (max-width:860px){.lhead,.lrow{grid-template-columns:minmax(144px,1fr) minmax(112px,auto) minmax(0,2.4fr) 32px}.lhead>span:nth-child(4),.lhead>span:nth-child(5){display:none}.lhead>span:nth-child(6){grid-column:4}.lrow .lctx{grid-column:2;grid-row:2;min-height:0;margin-top:4px;line-height:18px}.lrow .ltasks{grid-column:2;grid-row:2;min-height:0;margin-top:4px;justify-self:end;align-self:start}.lrow .lacts{grid-column:4}}
 .lspace-h{flex-wrap:wrap;justify-content:space-between;align-items:center;margin-top:16px;padding-top:8px!important;padding-bottom:8px!important;background:var(--side);border-top:1px solid var(--line);border-bottom:1px solid var(--line)!important;border-radius:var(--r-sm) var(--r-sm) 0 0}.lspace-h>span:first-child{display:flex;gap:8px;align-items:center;font-size:var(--t-md)}.lspace-h .sic{width:16px;height:16px;flex:none;color:var(--acc);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.lspace-h .kind{font-size:var(--t-xs);font-weight:400;color:var(--mut);text-transform:lowercase}
 .sacts{display:flex;gap:4px;flex-wrap:wrap;font-weight:400}.sacts button.small,.unit-h .sacts button.small{min-height:24px;padding:0 8px;font-size:var(--t-xs)}
 .unit-h{display:flex;flex-direction:column;align-items:center;gap:8px;white-space:normal}.unit-h .sacts{justify-content:center}
 .lgroup-h{font-size:var(--t-xs);color:var(--mut);padding:28px 12px 0}
-.lacts{display:grid;grid-template-columns:repeat(4,28px);gap:2px;justify-content:end}
-button.ract{min-height:28px;width:28px;padding:0;display:grid;place-items:center;border-color:transparent;background:transparent;color:var(--mut)}
-.kebab{display:none;position:relative}.kebab>summary{list-style:none;width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:var(--r-sm);color:var(--mut);cursor:pointer}.kebab>summary::-webkit-details-marker{display:none}
+.lacts{display:flex;justify-content:end}
+.kebab{display:block;position:relative}.kebab>summary{list-style:none;width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:var(--r-sm);color:var(--mut);cursor:pointer}.kebab>summary::-webkit-details-marker{display:none}
 .kebab>summary svg{width:16px;height:16px;fill:currentColor}.kebab>summary:hover,.kebab[open]>summary{color:var(--fg-hi);border-color:var(--line);background:var(--card)}
 .kmenu{position:absolute;right:0;top:32px;z-index:20;min-width:176px;display:flex;flex-direction:column;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.35)}
 button.ghost.kitem{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 8px;border-color:transparent;background:transparent;text-align:left;font-size:var(--t-sm)}button.kitem svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mut)}
 button.ghost.kitem:hover:not(:disabled){background:var(--hover)}button.kitem.danger{color:var(--bad)}button.kitem.danger svg{color:var(--bad)}
-@media (max-width:720px){.lacts>button,.lacts>span,.sacts>button{display:none}.kebab{display:block}.lrow .lacts{display:flex}}
-button.ract svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-button.ract:hover:not(:disabled){color:var(--fg-hi);border-color:var(--line);background:var(--card)}button.ract.danger:hover:not(:disabled){color:var(--bad);border-color:var(--bad)}
+.kmenu.at{position:fixed;right:auto;top:auto}.kmenu .khead{padding:4px 8px 6px;font-size:var(--t-xs);color:var(--mut);border-bottom:1px solid var(--line-2);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.ghost.kitem:focus-visible{background:var(--hover);outline:2px solid var(--acc);outline-offset:-2px}
+/* A member's outline star (make it lead) shows on hover or focus only; the menu has the same action with its label. */
+@media (hover:hover){.lrow button.lstar{opacity:0}.lrow:hover button.lstar,.lrow:focus-within button.lstar,.lrow button.lstar:focus-visible{opacity:1}}
 .lrow .lbusy{color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:0 8px;font-variant-numeric:tabular-nums}.pill.acc{color:var(--acc);border-color:var(--acc)}
 
 /* The agent drawer. */
@@ -316,7 +320,7 @@ input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:32p
 :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--acc);outline-offset:2px;transition:none}
 .lrow:focus-visible{outline-offset:-2px}
 /* Nesting in the list is shown by indentation alone: no guide or elbow lines. */
-.ltree .lspace-h{padding-left:calc(16px + var(--d,0) * 20px)}.ltree .lrow{position:relative}
+.ltree .lspace-h{padding-left:16px}.ltree .lrow{position:relative}
 @media (max-width:720px){.ltree .lspace-h{padding-left:12px;padding-right:8px}}
 .badge.named{color:var(--fg-2);background:transparent;border-color:var(--line)}
 code,.mono,pre{font-family:var(--mono)}
@@ -346,7 +350,7 @@ b,strong{font-weight:600}
 </nav>
 <main><div id="limitbar" style="display:none" class="small"></div><div id="stalebar" style="display:none" class="small"></div><div id="offline"><span id="offwhy">Can't reach the peerlink daemon. This page reconnects once it's back.</span></div><div id="signedout">Signed out. Run <span class="mono">/peerlink web</span> in any agent to sign in again.</div>
 
-<section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Each row's buttons act on it at once; click a row to see the rest. A space's header changes its lead, adds a space inside it, or deletes it.</p>
+<section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Click a row for details; right-click it, or use its ⋮ button, for its actions.</p>
 <div class="msgbar"><span class="seg" role="group" aria-label="Layout"><button class="ghost small" data-alayout="chart">Chart</button><button class="ghost small" data-alayout="list">List</button></span>
 <input id="asearch" class="search" type="search" placeholder="Search agents" title="Search by name, folder, branch or summary" aria-label="Search agents"></div>
 <details class="how"><summary>How it works</summary><ul>
@@ -816,9 +820,9 @@ async function refresh(force,snap){
   allSpaces=[...new Set([...names,...empties])].filter(n=>n&&n!=='default').sort();spaceGroups=groups;spaceUp=upOf;
   // A space's header acts on the space: its lead, a new space inside it, where it sits, deleting it. Spaces have no rename.
   const spaceActs=n=>{if(n==='default')return '';const l=leadOf[n],live=(groups[n]||[]).some(x=>!x.remote&&!x.offline);
-    return acts('sacts','s:'+n,`Actions for the ${n} space`,[live&&['pick',l?`Change the lead of ${n}`:`Pick the agent that leads ${n}`,`data-sact="lead" data-space="${esc(n)}"`,l?'Change lead':'Pick lead'],
-      l&&['unlead',`Remove ${l.name} as lead of ${n}`,`data-clearlead="${esc(n)}"`,'Remove lead'],['sub',`Add a space inside ${n}`,`data-sact="sub" data-space="${esc(n)}"`,'Add subspace'],
-      ['parent',`Move ${n} inside another space`,`data-sact="parent" data-space="${esc(n)}"`,'Move'],['del',`Delete the ${n} space`,`data-delspace="${esc(n)}"`,'Delete',1]].filter(a=>a!==false&&a!==undefined&&a!==null))};
+    return acts('sacts','s:'+n,`Actions for the ${n} space`,[live&&['pick',l?`Change the lead of ${n}`:`Pick the agent that leads ${n}`,`data-sact="lead" data-space="${esc(n)}"`,l?'Change lead…':'Pick lead…'],
+      l&&['unlead',`Remove ${l.name} as lead of ${n}`,`data-clearlead="${esc(n)}"`,'Remove lead'],['sub',`Add a space inside ${n}`,`data-sact="sub" data-space="${esc(n)}"`,'Add space inside…'],
+      ['parent',`Move ${n} inside another space`,`data-sact="parent" data-space="${esc(n)}"`,'Move to space…'],['del',`Delete the ${n} space`,`data-delspace="${esc(n)}"`,'Delete space',1]].filter(a=>a!==false&&a!==undefined&&a!==null),`${lbl(n)} space`)};
   // An agent's row acts on the agent with one click: message, move, rename, terminate (the star makes it lead). A slot an agent
   // can't use stays empty, so the buttons line up down the table.
   const I=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -827,17 +831,18 @@ async function refresh(force,snap){
     pick:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'),unlead:I('M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7zM4 4l16 16'),
     sub:I('M3 7l9-4 9 4-9 4zM3 12l5 2.2M3 17l9 4 3-1.3M18 13v8M14 17h8'),parent:I('M4 6h6l2 2h8v11H4zM10 14h7M14 11l3 3-3 3'),
     del:I('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3')};
-  // Each action is [icon, tooltip, data attributes, menu label, danger]; null keeps an empty slot so the columns line up.
-  // On a phone the buttons fold into a vertical-dots menu that lists the same actions with their labels.
-  const acts=(cls,key,menu,items)=>{const btn=(a,full)=>`<button type="button" class="ghost ${full?'kitem':'ract'}${a[4]?' danger':''}" ${a[2]} title="${esc(a[1])}"${full?'':` aria-label="${esc(a[1])}"`}>${ICON[a[0]]}${full?`<span>${esc(a[3])}</span>`:''}</button>`;
-    const live=items.filter(Boolean);
-    return `<span class="${cls}">${items.map(a=>a?btn(a):'<span></span>').join('')}${live.length?`<details class="kebab" data-k="${esc(key)}"${openKebab===key?' open':''}><summary title="${esc(menu)}" aria-label="${esc(menu)}">${KEBAB}</summary><div class="kmenu" role="menu">${live.map(a=>btn(a,1)).join('')}</div></details>`:''}</span>`};
-  const rowActs=x=>x.offline||x.remote?'<span class="lacts"></span>':acts('lacts','a:'+x.id,`Actions for ${x.name}`,[['msg',`Message ${x.name}`,`data-ract="msg" data-id="${esc(x.id)}"`,'Message'],
-    ['move',`Move ${x.name} to another space`,`data-ract="move" data-id="${esc(x.id)}"`,'Move'],x.declared?null:['name',`Rename ${x.name}`,`data-ract="rename" data-id="${esc(x.id)}"`,'Rename'],
-    ['end',x.terminating?`${x.name} is ending`:`Terminate ${x.name}`,`data-terminate="${esc(x.id)}"${x.terminating?' disabled':''}`,x.terminating?'Ending':'Terminate',1]]);
+  // Each action is [icon, tooltip, data attributes, menu label, danger]. They live in one vertical-dots menu, each with
+  // its label; right-clicking the row or the space's header opens the same menu where you clicked.
+  const acts=(cls,key,menu,items,title)=>{const live=items.filter(Boolean);
+    const btn=a=>`<button type="button" role="menuitem" class="ghost kitem${a[4]?' danger':''}" ${a[2]} title="${esc(a[1])}">${ICON[a[0]]}<span>${esc(a[3])}</span></button>`;
+    return `<span class="${cls}">${live.length?`<details class="kebab" data-k="${esc(key)}"${openKebab===key?' open':''}><summary title="${esc(menu)}" aria-label="${esc(menu)}" aria-haspopup="menu">${KEBAB}</summary><div class="kmenu" role="menu" aria-label="${esc(menu)}"><div class="khead" aria-hidden="true">${esc(title)}</div>${live.map(btn).join('')}</div></details>`:''}</span>`};
+  const rowActs=x=>x.offline||x.remote?'<span class="lacts"></span>':acts('lacts','a:'+x.id,`Actions for ${x.name}`,[['msg',`Message ${x.name}`,`data-ract="msg" data-id="${esc(x.id)}"`,'Message…'],
+    x.leads||!x.space||x.space==='default'?null:['pick',`Make ${x.name} lead of ${x.space}`,`data-makelead="${esc(x.space)}" data-cwd="${esc(x.cwd)}" data-id="${esc(x.id)}"`,`Make lead of ${x.space}`],
+    ['move',`Move ${x.name} to another space`,`data-ract="move" data-id="${esc(x.id)}"`,'Move to space…'],x.declared?null:['name',`Rename ${x.name}`,`data-ract="rename" data-id="${esc(x.id)}"`,'Rename…'],
+    ['end',x.terminating?`${x.name} is ending`:`Terminate ${x.name}`,`data-terminate="${esc(x.id)}"${x.terminating?' disabled':''}`,x.terminating?'Ending':'Terminate',1]],x.name);
   // The list view: the same tree as the chart, one row per agent, each space indented under the lead that speaks for it.
-  // The list view: one table. Each space is a header row; its lead and members are rows under it, a space inside it
-  // indented one step. Columns: agent, status, what it's doing, context, open tasks, folder.
+  // The list view: one table. Each space is a header row; its lead and members are rows under it, with no indent: a
+  // space inside another says so in its header, and the lead has the filled star. Columns: agent, status, what it's doing, context, open tasks, folder.
   const lrow=(x,d=0)=>{const where=[short(x.cwd),x.branch?'⎇ '+x.branch:''].filter(Boolean).map(esc).join(' ');
     const st=x.offline?'<span class="mut">offline</span>':x.stuck?`<span class="lbusy" style="color:var(--warn)" title="Claude Code refuses to start its turns: type a prompt in its terminal">${state(x)}</span>`:x.busy?`<span class="lbusy">${state(x)}</span>`:`<span class="lidle">${state(x)}</span>`;
     return `<div class="lrow${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}" role="button" tabindex="0" aria-label="${esc(x.name)}, show details"`} style="--d:${d}">
@@ -847,7 +852,7 @@ async function refresh(force,snap){
       <span class="lctx">${x.context==null?'':`${ctx(x)}<span>${x.context}%</span>`}</span>
       <span class="ltasks">${x.open_tasks?`<span class="pill acc" title="${x.open_tasks} open task${x.open_tasks>1?'s':''}">${x.open_tasks}</span>`:''}</span>
       <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${offBtn(x)}</span>${rowActs(x)}</div>`};
-  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span>Actions</span></div>';
+  const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Doing now</span><span>Context</span><span>Tasks</span><span></span></div>';
   const lspace=(n,seen,d=0)=>{if(seen.has(n))return '';seen.add(n);
     const nested=inside[n]&&inside[n].parent!==n;
     const head=nested?(leads[n]||[]):tops(n);
@@ -1005,7 +1010,26 @@ var openKebab='';
 document.addEventListener('click',e=>{const t=e.target.closest('#navtoggle'),n=document.querySelector('nav');if(!n)return;
   const open=t?!n.classList.contains('open'):false;if(!t&&!(n.classList.contains('open')&&(e.target.closest('#navlinks a')||!e.target.closest('nav'))))return;
   n.classList.toggle('open',open);document.getElementById('navtoggle').setAttribute('aria-expanded',String(open))});
-document.addEventListener('toggle',e=>{const k=e.target.closest?.('details.kebab');if(!k)return;if(k.open){openKebab=k.dataset.k;document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k)o.open=false})}else if(openKebab===k.dataset.k)openKebab=''},true);
+// A right-click opens the menu where you clicked (kebabAt), kept there across a refresh; the ⋮ button opens it below itself.
+var kebabAt=null;
+const placeKebab=k=>{const m=k.querySelector('.kmenu');if(!m)return;m.classList.toggle('at',!!kebabAt);m.style.left=m.style.top='';
+  if(kebabAt){const w=m.offsetWidth,h=m.offsetHeight;m.style.left=Math.max(4,Math.min(kebabAt.x,innerWidth-w-4))+'px';m.style.top=Math.max(4,Math.min(kebabAt.y,innerHeight-h-4))+'px'}};
+document.addEventListener('toggle',e=>{const k=e.target.closest?.('details.kebab');if(!k)return;if(k.open){openKebab=k.dataset.k;document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k)o.open=false});placeKebab(k)}else if(openKebab===k.dataset.k){openKebab='';kebabAt=null}},true);
+const kebabOf=t=>t.closest?.('.lrow[data-sel],.lspace-h,.unit-h')?.querySelector('details.kebab');
+const openMenu=(k,at,focus)=>{kebabAt=at;k.open=true;placeKebab(k);if(focus)k.querySelector('.kmenu button:not(:disabled)')?.focus()};
+document.addEventListener('click',e=>{if(e.target.closest('details.kebab>summary'))kebabAt=null},true);
+document.addEventListener('contextmenu',e=>{if(e.target.closest('input,textarea,a'))return;const k=kebabOf(e.target);if(!k)return;e.preventDefault();openMenu(k,{x:e.clientX,y:e.clientY},false)});
+// Keyboard: Enter or Space on ⋮ opens the menu on its first action; the menu key or Shift+F10 on a row does too.
+// Arrows, Home and End move through the actions; Escape or Tab closes it and Escape returns to the ⋮ button.
+document.addEventListener('keydown',e=>{const s=e.target.closest?.('details.kebab>summary');
+  if(s&&(e.key==='Enter'||e.key===' '||e.key==='ArrowDown')&&!s.parentElement.open){e.preventDefault();openMenu(s.parentElement,null,true);return}
+  if((e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))&&!e.target.closest('.kmenu')){const k=kebabOf(e.target);if(k){e.preventDefault();const r=e.target.getBoundingClientRect();openMenu(k,{x:r.left+24,y:r.top+r.height/2},true)}return}
+  const m=e.target.closest?.('.kmenu');if(!m)return;const items=[...m.querySelectorAll('button:not(:disabled)')],i=items.indexOf(e.target),k=m.closest('details.kebab');
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();items[(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus()}
+  else if(e.key==='Home'||e.key==='End'){e.preventDefault();items[e.key==='Home'?0:items.length-1]?.focus()}
+  else if(e.key==='Escape'){e.preventDefault();k.open=false;k.querySelector('summary').focus()}
+  else if(e.key==='Tab')k.open=false});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const k=document.querySelector('details.kebab[open]');if(k&&!e.target.closest?.('.kmenu')){k.open=false}});
 document.addEventListener('click',e=>{const k=e.target.closest('details.kebab');document.querySelectorAll('details.kebab[open]').forEach(o=>{if(o!==k||e.target.closest('.kmenu button'))o.open=false})});
 document.addEventListener('click',e=>{const r=e.target.closest('.lrow[data-sel]');if(!r||e.target.closest('button,a,input,select,details'))return;
   sel=sel===r.dataset.sel?'':r.dataset.sel;editing=false;refresh(true)});

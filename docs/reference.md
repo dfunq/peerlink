@@ -66,7 +66,7 @@ An agent's space belongs to its folder, so every agent opened there is in it, ac
 
 **Links leads broker.** A [space lead](#space-leads) can link one of its agents (in its space or a space inside it) with an agent in another space, using the `link` tool. The other agent's lead agrees by calling `link` from its side, and only then are the two linked. A lead over both links them at once. Both agents are told who the other is and why, and a short line is posted to your channel. A link made for a task ends when that task closes, and either lead can remove one with `remove: true`. A link you set in the web UI stays yours: leads can't remove it, and you can remove any link there. An ask nobody agrees to lapses after a day, or when the daemon restarts.
 
-**Deleting a space.** Press **Delete** on its header on the Agents page. A space that no agent runs in, but that a setting still names (a lead, a folder, an Inside), gets a header too, under the space it sits inside or under **Spaces with no agent running**, with its own **Delete**. Every setting that names it goes: its folders and agents fall back to their `.peerlink` space, else unassigned, its lead is cleared, and spaces inside it move to the top. A running agent whose `.peerlink` still names the space stays in it, and you're told which folders those are.
+**Deleting a space.** Choose **Delete space** in its header's menu on the Agents page (right-click the header, or press its ⋮ button). A space that no agent runs in, but that a setting still names (a lead, a folder, an Inside), gets a header too, under the space it sits inside or under **Spaces with no agent running**, with its own **Delete space**. Every setting that names it goes: its folders and agents fall back to their `.peerlink` space, else unassigned, its lead is cleared, and spaces inside it move to the top. A running agent whose `.peerlink` still names the space stays in it, and you're told which folders those are.
 
 Space names are lowercased. Linked daemons on other machines only connect agents whose spaces have the same name.
 
@@ -87,16 +87,16 @@ parent: acme
 - **Guidance follows the shape.** The lead is told to delegate work from the parent to the agent in its space that owns it, and to report the outcome back. Members are told to report to the lead. A parent's agents are told to hand the lead an outcome, not instructions for each agent.
 - In the peer list a lead shows as `storefront [leads storefront]`. On the web UI's Agents page each space is a box: a lead sits in its parent's box, with its own space beneath it. Top-level spaces sit side by side across the window. The page opens in **List**, the same tree as nested rows, one per agent. Switch to **Chart** for the org chart, and each browser remembers your choice. `/peerlink-spaces` prints the same chart in the terminal.
 
-Spaces can nest to any depth: **Move** on a space's header on the Agents page sets where it sits, and **Add subspace** makes a new one inside it. A loop is refused.
+Spaces can nest to any depth: **Move to space** in a space's header menu on the Agents page sets where it sits, and **Add space inside** makes a new one inside it. A loop is refused.
 
 ### Space leads
 
 Any named space can have a lead, nested or not. Work sent to the space, with `send_message` to `space:<name>` (or `space` for an agent's own space), goes to the lead. The lead decides who owns the work and delegates it.
 
 - **An agent alone in a space leads it.** In the web UI its Lead badge is dashed, and hovering it says "Lead (only agent)". It stays lead when other agents join, so work sent to the space doesn't move around, until you pick another lead. The `default` space has no lead.
-- **You pick a lead in the web UI,** with **Change lead** on the space's header on the Agents page, **Make lead** on an agent's row, or **Make lead** on its Controls tab. **Remove lead** on the header clears it. Only you can do this, from the browser: an agent or bot holding the key is refused. A lead you pick wins over one that was alone. The old lead and the new one are both told.
+- **You pick a lead in the web UI,** with **Change lead** in the space's header menu on the Agents page, **Make lead** in an agent's row menu (or its outline star), or **Make lead** on its Controls tab. **Remove lead** in the header menu clears it. Only you can do this, from the browser: an agent or bot holding the key is refused. A lead you pick wins over one that was alone. The old lead and the new one are both told.
 - **The lead belongs to a folder,** so it survives `/clear` and restarts. While it's offline it stays pinned at the top of its space, greyed. Work sent to the space waits for the next agent in that folder.
-- On the Agents page the lead is pinned at the top of its space with a Lead badge, and its members are indented beneath it. A nested space hangs under its lead. Peers see the lead as `name [leads <space>]`.
+- On the Agents page the lead is pinned at the top of its space with a filled star, and its members are listed beneath it. A nested space's header says which space it sits inside. Right-click any agent row or space header, or press its ⋮ button, for its actions. Peers see the lead as `name [leads <space>]`.
 - Each card and agent panel shows the agent's git branch: the branch name, plus the worktree's name in a linked worktree, or `detached @ <sha>`. It's re-read every 10 seconds, so a branch switch shows up. Folders that aren't git repos show none.
 
 ## What you see in the chat
