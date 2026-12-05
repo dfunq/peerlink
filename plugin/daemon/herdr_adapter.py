@@ -315,6 +315,12 @@ class HcConnect:
                 proc.wait(5)
             except (OSError, subprocess.SubprocessError):
                 pass
+            for pipe in (proc.stdin, proc.stdout):
+                try:
+                    if pipe:
+                        pipe.close()
+                except OSError:
+                    pass
 
     def events(self):
         while True:

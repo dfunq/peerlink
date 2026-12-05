@@ -482,7 +482,10 @@ def start_herdr():
             pl.herdr_warned[0] = True
             pl.log("herdr", "herdr_first is on and hc isn't installed")
         return
-    pl.herdr_started[0] = True
+    with _herdr_start:  # the reaper and a config save can both get here
+        if pl.herdr_started[0]:
+            return
+        pl.herdr_started[0] = True
     _herdr_tried[0] = time.time()
     stream, reader = herdr_adapter.HcConnect([hc, "connect"]), herdr_adapter.HcConnect([hc, "connect"])
     adapter = herdr_adapter.HerdrAdapter(stream, on_space=note_herdr_space, on_agent=note_herdr_agent, on_doc=doc_changed,
@@ -503,6 +506,7 @@ def start_herdr():
 
 HERDR_RETRY_S = 60
 _herdr_tried = [0.0]
+_herdr_start = threading.Lock()
 
 
 def herdr_retry(now):
