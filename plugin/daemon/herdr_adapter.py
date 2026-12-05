@@ -143,10 +143,13 @@ class HerdrAdapter:
     change is joined or left; agent is {id, name, space, labels} and id is the herdr terminal address. on_doc(doc, cause)
     gets the whole herdr-app document after each read, its spaces, tabs and panes, once the space changes are told; cause
     is the event that made it read the document (compact JSON), or 'snapshot' for the first read.
+    reader answers doc.get: hc (0.1.23) stops answering requests on a connection once it has subscribed, so the daemon
+    reads the document over a second connection. Without one, the stream's own connection is used (tests).
     """
 
-    def __init__(self, transport, on_space=None, on_agent=None, on_doc=None):
+    def __init__(self, transport, on_space=None, on_agent=None, on_doc=None, reader=None):
         self.transport = transport
+        self.reader = reader or transport
         self.on_space = on_space or (lambda change, space: None)
         self.on_agent = on_agent or (lambda change, agent: None)
         self.on_doc = on_doc or (lambda doc, cause: None)
@@ -157,7 +160,7 @@ class HerdrAdapter:
         """Subscribe once, take the doc snapshot, then follow the stream until it ends."""
         params = {"labels": dict(SUBSCRIBE["labels"]), "docs": list(SUBSCRIBE["docs"])}
         result = self.transport.call("events.subscribe", params)
-        self._apply_doc(self.transport.call("doc.get", {"name": DOC}), "snapshot")
+        self._apply_doc(self.reader.call("doc.get", {"name": DOC}), "snapshot")
         for rec in terminals_of(result):
             self._see(rec)
         for event in self.transport.events():
@@ -171,7 +174,7 @@ class HerdrAdapter:
         if kind == "doc":
             if str(data.get("name") or "") != DOC:
                 return
-            self._apply_doc(self.transport.call("doc.get", {"name": DOC}), json.dumps(event, sort_keys=True, default=str)[:400])
+            self._apply_doc(self.reader.call("doc.get", {"name": DOC}), json.dumps(event, sort_keys=True, default=str)[:400])
             return
         if kind == "labels":
             self._labels(event)
@@ -263,6 +266,8 @@ class HcConnect:
                     continue
                 if isinstance(msg, dict):
                     self._incoming(msg)
+        except (ValueError, OSError):
+            pass  # close() closed the pipe under us
         finally:
             self._events.put(None)
             for slot in list(self._wait.values()):
@@ -302,6 +307,22 @@ class HcConnect:
         if slot["msg"].get("error"):
             raise RuntimeError(str(slot["msg"]["error"])[:300])
         return slot["msg"].get("result")
+
+    def close(self):
+        """End the hc connect process, if one was started."""
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.wait(5)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            for pipe in (proc.stdin, proc.stdout):
+                try:
+                    if pipe:
+                        pipe.close()
+                except OSError:
+                    pass
 
     def events(self):
         while True:

@@ -482,9 +482,14 @@ def start_herdr():
             pl.herdr_warned[0] = True
             pl.log("herdr", "herdr_first is on and hc isn't installed")
         return
-    pl.herdr_started[0] = True
-    adapter = herdr_adapter.HerdrAdapter(
-        herdr_adapter.HcConnect([hc, "connect"]), on_space=note_herdr_space, on_agent=note_herdr_agent, on_doc=doc_changed)
+    with _herdr_start:  # the reaper and a config save can both get here
+        if pl.herdr_started[0]:
+            return
+        pl.herdr_started[0] = True
+    _herdr_tried[0] = time.time()
+    stream, reader = herdr_adapter.HcConnect([hc, "connect"]), herdr_adapter.HcConnect([hc, "connect"])
+    adapter = herdr_adapter.HerdrAdapter(stream, on_space=note_herdr_space, on_agent=note_herdr_agent, on_doc=doc_changed,
+                                         reader=reader)
 
     def run():
         try:
@@ -492,9 +497,23 @@ def start_herdr():
         except Exception as err:  # the stream ending, or hc failing, must not stop the daemon
             pl.log("herdr", "adapter stopped:", repr(err))
         finally:
-            pl.herdr_started[0] = False  # the next start_herdr (a config save or restart) can try again
+            stream.close()
+            reader.close()
+            pl.herdr_started[0] = False  # the reaper (herdr_retry), a config save or a restart tries again
 
     threading.Thread(target=run, name="herdr", daemon=True).start()
+
+
+HERDR_RETRY_S = 60
+_herdr_tried = [0.0]
+_herdr_start = threading.Lock()
+
+
+def herdr_retry(now):
+    """Start the adapter again when herdr_first is on and it has stopped (hc restarted or wasn't up yet), once a
+    minute at most."""
+    if pl.config.get("herdr_first") and not pl.herdr_started[0] and now - _herdr_tried[0] >= HERDR_RETRY_S:
+        start_herdr()
 
 
 def lead_terminal(terminal_key):

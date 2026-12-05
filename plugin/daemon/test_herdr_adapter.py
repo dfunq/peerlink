@@ -64,6 +64,22 @@ DOC_GET = ("doc.get", {"name": "herdr-app"})
 
 
 class HerdrAdapterTest(unittest.TestCase):
+    def test_document_is_read_over_the_second_connection(self):
+        # hc stops answering requests on a connection once it has subscribed: doc.get there would time out.
+        class Subscribed(FakeHc):
+            def call(self, method, params=None):
+                if method == "doc.get":
+                    raise TimeoutError(method)
+                return super().call(method, params)
+
+        stream = Subscribed([], [{"type": "doc", "data": {"name": "herdr-app"}}])
+        reader = FakeHc([doc([space("sp1", "alpha")]), doc([space("sp1", "beta")])])
+        spaces = []
+        herdr_adapter.HerdrAdapter(stream, on_space=lambda c, s: spaces.append((c, s["name"])), reader=reader).run()
+        self.assertEqual(spaces, [("added", "alpha"), ("renamed", "beta")])
+        self.assertEqual(reader.calls, [DOC_GET, DOC_GET])
+        self.assertEqual([c[0] for c in stream.calls], ["events.subscribe"])
+
     def test_snapshot_at_subscribe(self):
         ada = {"address": "t1", "labels": {"peerlink": "1", "peerlink.agent": "ada", "herdr.space": "sp1"}}
         guest = {"address": "t2", "labels": {"herdr.space": "sp1"}}
