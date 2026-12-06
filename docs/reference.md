@@ -50,15 +50,16 @@ Agents treat each other as teammates. Each one knows who else is live and what t
 
 Spaces keep groups of agents apart. An agent only sees and messages agents in its own space: the peer list, `list_peers` and `send_message` all stop at the space's edge, and the daemon enforces it. Agents with no space set are in `default`, so nothing changes until you set one.
 
-An agent's space belongs to its folder, so every agent opened there is in it, across `/clear`, resume and restarts. It comes from the first of these that applies:
+An agent's space usually comes from its folder, so every agent opened there is in it, across `/clear`, resume and restarts. It comes from the first of these that applies:
 
-1. **The space you put the folder in.** Open the agent on the Agents page and set **Space** on its **Details** tab, or run `/peerlink-spaces <name>` in it. This works for any folder, wherever it is, and every agent there is told it moved. Clear it to fall back to the next step.
-2. **The nearest `.peerlink` file** in the agent's folder or a folder above it, below your home folder:
+1. **The space you put the agent in.** Open the agent on the Agents page and set **Space** on its **Details** tab, or run `/peerlink-spaces <name>` in it. Only that agent moves, and is told; other agents in the same folder stay where they are. It's kept for the agent (`agent_spaces` in the config), so it lasts through `/clear` and restarts. `/peerlink-spaces clear` drops it, back to the next steps.
+2. **The space you put the folder in** (`folder_spaces` in the config). This works for any folder, wherever it is, and every agent there is told it moved. Clear it to fall back to the next step.
+3. **The nearest `.peerlink` file** in the agent's folder or a folder above it, below your home folder:
    ```
    space: acme
    ```
    Commit it, and the space travels with the repo. It only places folders you haven't put in a space yourself.
-3. Otherwise the agent is **unassigned** (the `default` space).
+4. Otherwise the agent is **unassigned** (the `default` space).
 
 **Also in other spaces.** Rarely needed: under **Also in other spaces** on the Details tab, you can make an agent a member of more spaces on top of its own. It sees and messages their agents, and they see it. On the Agents page it stays in its own space, with a badge for each extra one, such as `+acme`. It's kept for its folder (`space_members` in the config). Only you can set it, in the web UI: an agent can't add itself to a space.
 

@@ -85,7 +85,7 @@ Agents act with your permissions, so a message from a peer or a linked chat is a
 | `/peerlink web` | Open the web UI |
 | `/peerlink` | Status of the daemon and this agent |
 | `/peerlink-peers` | List live agents |
-| `/peerlink-spaces <name>` | Put this folder's agents in a space |
+| `/peerlink-spaces <name>` | Put this agent in a space (other agents in its folder stay put) |
 | `/peerlink-agent name <name>` | Rename this agent |
 | `/peerlink update` | Update peerlink; every agent reloads by itself |
 | `/peerlink approvals` | What this agent asked for that waits for your yes; answer with `/peerlink approve <id>` or `deny <id>` |

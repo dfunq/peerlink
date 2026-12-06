@@ -473,9 +473,10 @@ def route(self, method):
             rec = pl.sessions.get(rest[1])
         if rec is None:
             return self.reply(404, {"error": "unknown agent"})
-        # From /peerlink-spaces in that agent: its folder's space, or the parent of the space it's in.
+        # From /peerlink-spaces in that agent: its own space (other agents in its folder stay put), or the parent of the
+        # space it's in.
         b = self.body()
-        code, out = pl.set_parent(pl.space_of(rec)[0], b.get("parent")) if "parent" in b else pl.set_folder_space(rec.get("cwd", ""), b.get("space"))
+        code, out = pl.set_parent(pl.space_of(rec)[0], b.get("parent")) if "parent" in b else pl.set_agent_space(rec["id"], b.get("space"))
         with pl.lock:
             return self.reply(code, {**out, "config": pl.client_config(rec["id"])})
 

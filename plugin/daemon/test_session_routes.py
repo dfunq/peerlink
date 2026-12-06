@@ -1,5 +1,5 @@
 """Every /api/sessions/<id>/* route acts as that one session, so it takes that session's secret, not just the daemon's
-key: any agent holds the key, and with it alone could move another's folder to a new space, rename, retire or steer
+key: any agent holds the key, and with it alone could move another agent to a new space, rename, retire or steer
 it, or read back its settings (its delivery mark among them). You, in the browser, may act on any agent."""
 import json
 import os
@@ -47,7 +47,7 @@ class SessionRoutes(unittest.TestCase):
         self.b.poll()
         self.assertEqual(self.b.name, "beta")
 
-    def test_the_session_itself_moves_its_own_folder(self):
+    def test_the_session_itself_moves_itself(self):
         code, out = self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "mine"})
         self.assertEqual(code, 200, out)
         self.assertIn("delivery_mark", out["config"])
@@ -56,6 +56,31 @@ class SessionRoutes(unittest.TestCase):
         code, out = self.rig.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "again", "secret": self.b.secret})
         self.assertEqual(code, 200, out)
         self.assertEqual(self.space_of(self.b), "again")
+
+    def test_the_command_moves_only_its_own_agent_not_the_folder(self):
+        """/peerlink-spaces <name> in one of two agents sharing a folder moves that one; clear drops only its entry."""
+        c = self.rig.agent("gamma", folder=self.b.cwd)
+        c.poll()
+        before = self.space_of(c)
+        code, out = self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "solo"})
+        self.assertEqual(code, 200, out)
+        self.assertEqual((self.space_of(self.b), self.space_of(c)), ("solo", before))
+        self.assertNotIn(self.b.cwd, self.config().get("folder_spaces") or {})
+        # The other one moves on its own; the old space-file route does the same.
+        code, out = c.call("POST", f"/api/sessions/{c.sid}/space-file", {"space": "duo"})
+        self.assertEqual(code, 200, out)
+        self.assertEqual((self.space_of(self.b), self.space_of(c)), ("solo", "duo"))
+        kept = self.config()["agent_spaces"]
+        self.assertEqual(len(kept), 2)
+        # clear: only b's entry goes, and b falls back to its folder's space.
+        code, out = self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": ""})
+        self.assertEqual(code, 200, out)
+        self.assertEqual(list(self.config()["agent_spaces"].values()), ["duo"])
+        self.assertEqual((self.space_of(self.b), self.space_of(c)), (before, "duo"))
+
+    def config(self):
+        with open(os.path.join(self.rig.home, "config.json")) as f:
+            return json.load(f)
 
     def test_the_browser_moves_any_agent(self):
         code, out = self.rig.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "yours"}, user=True)

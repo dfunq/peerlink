@@ -175,7 +175,7 @@ that isn't a registered session.
 | `POST /sessions/{sid}/ack` | messages that reached the session |
 | `POST /sessions/{sid}/exiting`, `DELETE /sessions/{sid}` | the session is ending |
 | `POST /sessions/{sid}/config` | its own settings (nickname, mute, auto wake) |
-| `POST /sessions/{sid}/space`, `/space-file` | move it, or write its folder's `.peerlink` |
+| `POST /sessions/{sid}/space`, `/space-file` | `{space}` moves only that agent (`""` clears it); `{parent}` sets the parent of the space it's in |
 | `POST /sessions/{sid}/role`, `/rename`, `/goal`, `/retire`, `/link` | the tools of the same names |
 | `GET /sessions/{sid}/threads`, `POST /sessions/{sid}/threads/close` | its open threads |
 | `POST /sessions/{sid}/limit` | it hit, or got past, a usage limit |
