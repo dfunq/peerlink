@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for herdr's hc, for scenario tests: `hc connect` serves the herdr-app document from the file
-FAKE_HC_DOC and sends a doc event each time that file changes; `hc get` knows no terminal and `hc ls` lists none.
+FAKE_HC_DOC and sends a doc event each time that file changes; `hc get` answers from that file's "fake_hc_get"
+(terminal address -> what hc get says, such as its pid), and `hc ls` lists none.
 Stdlib only. Never use it outside tests."""
 import json
 import os
@@ -63,6 +64,11 @@ if __name__ == "__main__":
     cmd = sys.argv[1:2]
     if cmd == ["connect"]:
         connect()
+    elif cmd == ["get"] and len(sys.argv) > 2:
+        known = (read_doc().get("fake_hc_get") or {}).get(sys.argv[2])
+        if known is None:
+            sys.exit(1)
+        print(json.dumps(known))
     elif cmd == ["ls"]:
         print(json.dumps({"terminals": []}))
     else:
