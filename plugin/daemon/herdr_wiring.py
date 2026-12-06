@@ -710,6 +710,7 @@ def herdr_parents():
 
 NEST_KEY = "peerlink.nest"
 NEST_MAX_AGE_S = 600  # an older request (a shared.json left from long ago) is never replayed
+NEST_SKEW_S = 60  # a request stamped further ahead is dropped: it would raise herdr_nest_at and block every later one
 _nest_seen = [None]  # (mtime, size) of shared.json last read
 
 
@@ -801,7 +802,7 @@ def read_nest_requests(now=None):
             if not isinstance(req, dict) or not isinstance(req.get("at"), (int, float)):
                 continue
             at, parent = float(req["at"]), req.get("parent")
-            if at > done and at / 1000 > now - NEST_MAX_AGE_S and (parent is None or isinstance(parent, str)):
+            if at > done and now - NEST_MAX_AGE_S < at / 1000 < now + NEST_SKEW_S and (parent is None or isinstance(parent, str)):
                 todo.append((at, str(hid), parent or None))
         if not todo:
             return

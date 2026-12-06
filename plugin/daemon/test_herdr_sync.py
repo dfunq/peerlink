@@ -519,6 +519,14 @@ class HerdrNestTest(unittest.TestCase):
         self.ask(sp2="sp1")
         self.assertNotIn("beta", self.parents())
 
+    def test_a_future_stamp_is_dropped_and_blocks_nothing(self):
+        self.at += (herdr_wiring.NEST_SKEW_S + 3600) * 1000
+        self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+        self.at -= (herdr_wiring.NEST_SKEW_S + 3600) * 1000
+        self.ask(sp2="sp1")  # a later honest request still applies
+        self.assertEqual(self.parents()["beta"], "alpha")
+
     def test_no_cycles_or_self(self):
         self.ask(sp2="sp1")
         self.ask(sp1="sp2")  # alpha is herdr-made too, but beta sits inside it
