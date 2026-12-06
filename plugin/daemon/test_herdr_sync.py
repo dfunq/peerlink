@@ -346,10 +346,28 @@ class HerdrSyncTest(unittest.TestCase):
         rec.pop("_space", None)
         self.assertEqual(d.space_of(rec)[0], "elsewhere")
 
-    def test_no_tab_renames_with_herdr_first(self):
-        with mock.patch("subprocess.run") as run, mock.patch("shutil.which", return_value="/bin/herdr-app"):
+    def test_a_hires_tab_is_named_with_herdr_first(self):
+        done = mock.Mock(returncode=0)
+        with mock.patch("subprocess.run", return_value=done) as run, mock.patch("shutil.which", return_value="/bin/herdr-app"), \
+                mock.patch("time.sleep"):
             herdr_wiring.name_herdr_tab("tb1", "ada")
-        run.assert_not_called()
+        run.assert_called_once()
+        self.assertEqual(run.call_args[0][0], ["/bin/herdr-app", "do", "tab.rename", "--id", "tb1", "--name", "ada"])
+
+    def test_a_tab_named_for_its_locked_agent_sends_no_notice(self):
+        """The hire's tab, renamed to the hire's name, comes back in the doc: neither a named agent nor one whose space
+        peerlink set is told it kept its name."""
+        self.session("a", "t1", name="ada", declared="ada")
+        self.session("b", "t2", name="bee", agent="agB")
+        d.config["agent_spaces"]["agB"] = "elsewhere"
+        with mock.patch.object(herdr_wiring, "herdr_notify") as notify:
+            self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ada", pane("t1")), tab("tb2", "bee", pane("t2")))))
+        notify.assert_not_called()
+        self.assertEqual([d.display_name(d.sessions[s]) for s in "ab"], ["ada", "bee"])
+        self.assertTrue(all(d.sessions[s]["herdr"].get("locked") for s in "ab"))
+        with mock.patch.object(herdr_wiring, "herdr_notify") as notify:  # another name still gets its notice
+            self.sync(doc(hspace("sp1", "alpha", tab("tb1", "other", pane("t1")), tab("tb2", "bee", pane("t2")))))
+        notify.assert_called_once()
 
 
 class SpentHireTest(unittest.TestCase):

@@ -462,6 +462,21 @@ def find_hc():
     return shutil.which("hc") or next((p for p in (os.path.expanduser("~/.local/bin/hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc") if os.access(p, os.X_OK)), "")
 
 
+def asker_space(hc, rec, cwd):
+    """The herdr app space a hire goes in: that of the asking agent's own terminal (the herdr.space label of its hc
+    terminal, else of the terminal running its process). Its folder picks a terminal only when neither is known: the
+    folder it registered in may be another agent's now. '' when it isn't in one."""
+    addr = pl.hc_address(rec.get("terminal") or "")
+    if addr:
+        space = (pl.hc_terminal(addr).get("labels") or {}).get("herdr.space") or ""
+        if space:
+            return space
+    pid = int(rec.get("pid") or 0)
+    if pid:
+        return pl.hc_app_space(hc, "", pid)
+    return "" if addr or not cwd else pl.hc_app_space(hc, cwd)
+
+
 def launch_hc(hc, claude, sp):
     """Start the agent in a herdr terminal: (how, "") or ("", why not). It outlives the terminal the daemon was
     started from, and is removed once it exits, so a retired agent's terminal doesn't linger. Any agent that won't lead
@@ -473,7 +488,6 @@ def launch_hc(hc, claude, sp):
     asker = sp.get("requester") or {}
     with pl.lock:
         hirer = pl.sessions.get(asker.get("id") or "") or {}
-        pid = int(hirer.get("pid") or 0)
         pspace = sp.get("space") or (pl.space_of(hirer)[0] if hirer else "")
         head = pl.lead_rec(pspace) if pspace and pspace != pl.DEFAULT_SPACE else None
         leads_it = bool(pspace) and not sp.get("worker") and pl.space_lead(pspace)[0] == sp["dir"]
@@ -486,7 +500,7 @@ def launch_hc(hc, claude, sp):
         # The herdr adapter follows terminals by this exact-match marker; peerlink.agent names the agent in it.
         argv += ["--label", "peerlink=1", "--label", f"peerlink.agent={sp.get('name') or os.path.basename(sp['dir'])}"]
     # The herdr app shows a terminal only once it's in one of its spaces: a hire goes in its lead's, as a new tab.
-    space = pl.hc_app_space(hc, asker.get("cwd") or "", pid) if asker.get("cwd") else ""
+    space = asker_space(hc, hirer, asker.get("cwd") or "")
     tab = ""
     if space:
         # A tab id the app doesn't know yet becomes a new tab with that id, so it can be named after the agent.
@@ -533,14 +547,13 @@ def launch_cursor(sp):
     asker = sp.get("requester") or {}
     with pl.lock:
         hirer = pl.sessions.get(asker.get("id") or "") or {}
-        pid = int(hirer.get("pid") or 0)
         pspace = sp.get("space") or (pl.space_of(hirer)[0] if hirer else "")
         head = pl.lead_rec(pspace) if pspace and pspace != pl.DEFAULT_SPACE else None
         leads_it = bool(pspace) and not sp.get("worker") and pl.space_lead(pspace)[0] == sp["dir"]
     under = None if leads_it else head or (hirer if sp.get("worker") else None)
     parent = pl.lead_terminal((under or {}).get("terminal") or "")
     # The herdr app shows the terminal in the asking agent's space, as a new tab. No --bg: the tab is visible.
-    space = pl.hc_app_space(hc, asker.get("cwd") or "", pid) if asker.get("cwd") else ""
+    space = asker_space(hc, hirer, asker.get("cwd") or "")
     tab = "tb" + secrets.token_hex(16) if space else ""
     try:
         argv = cursor_agents.hc_run_argv(hc, {**sp, "hc_name": name[:32]}, command, parent=parent, space=space, tab=tab)

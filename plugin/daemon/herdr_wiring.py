@@ -39,23 +39,27 @@ def hc_pid(address):
 
 
 def hc_app_space(hc, cwd, pid=0):
-    """The herdr app space (its herdr.space label) of the terminal an agent runs in, found by its folder and, when
-    known, its process; '' when it isn't in one or hc can't say."""
+    """The herdr app space (its herdr.space label) of the terminal an agent runs in, '' when it isn't in one or hc
+    can't say. With its process known, only the terminal running that process counts: never another one in the same
+    folder. Without it, the first live terminal in `cwd`."""
     try:
         r = subprocess.run([hc, "ls", "--json"], timeout=10, capture_output=True, text=True)
         terms = json.loads(r.stdout).get("terminals") or [] if r.returncode == 0 else []
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
         return ""
-    found = ""
     for t in terms:
-        if t.get("cwd") != cwd or t.get("state") != "live":
+        if t.get("state") != "live" or (not pid and t.get("cwd") != cwd):
             continue
         info = hc_terminal(t.get("address", ""))
         space = (info.get("labels") or {}).get("herdr.space") or ""
-        if space and pid and (info.get("foreground") or {}).get("pid") == pid:
+        if not space:
+            continue
+        if not pid:
             return space
-        found = found or space
-    return found
+        top = int(info.get("pid") or 0)
+        if (info.get("foreground") or {}).get("pid") == pid or (top and pl.descends_from(pid, top)):
+            return space
+    return ""
 
 
 def note_herdr_space(change, space):
@@ -426,7 +430,7 @@ def place(doc, cause=""):
         for rec, addr, want, why in wants:
             if not why:
                 apply_name(rec, addr, want, cause)
-            elif want and want != (rec.get("herdr_name") or ""):
+            elif want and want != (rec.get("herdr_name") or "") and want.lower() != pl.display_name(rec).lower():
                 tell_once(addr, want, why, f"peerlink kept the name {pl.display_name(rec)}", f"Not {want}: {why}.")
                 if (addr, want, "logged") not in _told:
                     _told.add((addr, want, "logged"))
@@ -621,9 +625,8 @@ def close_spent_hires(now):
 
 def name_herdr_tab(tab, name):
     """Name a hire's tab in the herdr app, once the app has taken the terminal in. Best effort: without the app
-    running the tab just keeps its number. Not with herdr_first on: then the tab names the agent, not the other way."""
-    if pl.config.get("herdr_first"):
-        return
+    running the tab just keeps its number. With herdr_first on too: the tab then names the agent by the same name,
+    and place() takes a tab name an agent already goes by without a notice."""
     app = shutil.which("herdr-app") or next((p for p in (os.path.expanduser("~/.local/bin/herdr-app"), "/opt/homebrew/bin/herdr-app",
                                                           "/usr/local/bin/herdr-app") if os.access(p, os.X_OK)), "")
     if not app:
