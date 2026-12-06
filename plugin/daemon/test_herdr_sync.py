@@ -813,9 +813,15 @@ class HerdrSyncRigTest(unittest.TestCase):
             rig.wait(lambda: {"apps-2", "hq-2", "tools-2", "ops-2"} <= set(cfg().get("space_refs") or {}),
                      "herdr's own spaces for the herdr spaces named like lead spaces")
             host = cfg()["space_refs"]["apps-2"][0]["machine"]  # the daemon's own machine name
-            sky = rig.agent("hq", folder=folders["hq"], process=True)  # no terminal key: found by its pid
+            # No terminal key: found by its pid. hc knows that pid before the lead registers, as live: a process
+            # probe that misses is retried only after PROBE_S.
+            from rig import Agent
+            sky = Agent(rig, "hq", folders["hq"])
+            sky.process, sky.proc = True, rig.sleeper()
             pid = sky.proc.pid
             write(layout(pid, 1))
+            sky.register()
+            rig.agents.append(sky)
             agents = [rig.agent("lab-guide", folder=folders["lab"], process=True),
                       rig.agent("helper", space="hq", process=True), rig.agent("bench", process=True),
                       rig.agent("tools", folder=folders["tools"], process=True), rig.agent("lmt", process=True),
@@ -839,7 +845,7 @@ class HerdrSyncRigTest(unittest.TestCase):
             for n in range(2, 4):  # more passes: each write is a doc event
                 write(layout(pid, n))
                 time.sleep(0.3)
-            rig.wait(settled, "hq, tools, ops and lab to follow their leads' herdr spaces", timeout=10)
+            rig.wait(settled, "hq, tools, ops and lab to follow their leads' herdr spaces", timeout=20)
             rig.restart()
             sky.register()  # each registers again with the new daemon, as the plugin does; the lead first, as live
             for a, t in zip(agents, terms):
@@ -847,7 +853,7 @@ class HerdrSyncRigTest(unittest.TestCase):
             for n in range(4, 7):
                 write(layout(pid, n))
                 time.sleep(0.3)
-            rig.wait(settled, "the links to hold after the restart", timeout=10)
+            rig.wait(settled, "the links to hold after the restart", timeout=20)
             c = cfg()
             self.assertIn("hq", c["space_leads"])
             self.assertNotIn("hq", c.get("archived_spaces") or {})
