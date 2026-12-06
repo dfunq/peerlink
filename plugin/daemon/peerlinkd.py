@@ -50,7 +50,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.19"
+VERSION = "0.12.20"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -1365,7 +1365,7 @@ def delete_space(space):
     if not space or space == DEFAULT_SPACE:
         return 400, {"error": "pick a named space; the default space can't be deleted"}
     with lock:
-        for k in ("space_leads", "space_parents", "space_refs", "herdr_made", "archived_spaces"):
+        for k in ("space_leads", "space_parents", "space_refs", "herdr_made", "archived_spaces", "herdr_lead_linked"):
             (config.get(k) or {}).pop(space, None)
         for k in ("space_parents", "folder_spaces", "agent_spaces"):
             d = config.get(k) or {}
@@ -1393,7 +1393,7 @@ def rename_space(old, new):
     if not old or not new or old == new or DEFAULT_SPACE in (old, new):
         return False
     swap = lambda v: new if v == old else v
-    for k in ("space_leads", "space_parents", "space_refs", "herdr_made", "archived_spaces"):
+    for k in ("space_leads", "space_parents", "space_refs", "herdr_made", "archived_spaces", "herdr_lead_linked"):
         d = config.get(k)
         if isinstance(d, dict) and old in d:
             d[new] = d.pop(old)
