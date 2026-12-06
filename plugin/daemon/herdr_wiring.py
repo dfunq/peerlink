@@ -100,7 +100,7 @@ def note_herdr_agent(change, agent):
 #     one of the same name taken over), renamed when herdr's name changes, archived when the herdr space closes; a herdr
 #     space that holds a space's live lead follows that space instead (lead_spaces), whatever either is called;
 #   - each live session whose terminal is in a tab is in that tab's space (space_of), found by its terminal key
-#     (HC_TERMINAL_ID) or else by its process, never by its folder;
+#     (HC_TERMINAL_ID) when hc says that terminal runs its process (runs_in), or else by its process, never by its folder;
 #   - its name is its terminal's own name (a pane name, or the name it was started with, hc run --name), else the
 #     tab's name for the tab's first unnamed Claude terminal, then tab-2, tab-3... fixed per terminal. A name the
 #     rules refuse, or another live agent's, isn't taken: the agent keeps its name and herdr shows why.
@@ -189,20 +189,21 @@ def peerlink_leads(spaces):
             r.pop("_space", None)
 
 
-def lead_spaces(doc):
+def lead_spaces(doc, keyed=None):
     """herdr space id -> {peerlink space: its lead's terminal} for each live lead running in a tab there: by the lead's
-    terminal key, else the terminal place() found it in last. Only herdr's own document says which tab holds a
-    terminal, so a herdr space gets here only by holding the lead's terminal (lead_link then asks for its name too). Every lead peerlink
-    knows counts (peerlink_leads), so a herdr space holding two links to neither. Called with the lock held."""
+    terminal key once hc confirmed it runs the lead's process (`keyed`, from confirmed_keys), else the terminal place()
+    found it in, confirmed the same way (find_terminal). Never by a key alone: anyone can send any key, and a forged
+    one would fold a leadless herdr space into the lead's space. Only herdr's own document says which tab holds a
+    terminal, so a herdr space gets here only by holding the lead's terminal (lead_link then asks for its name too).
+    Every lead peerlink knows counts (peerlink_leads), so a herdr space holding two links to neither. Called with the
+    lock held."""
     where = {pane["terminal"]: tab["space"] for tab in herdr_adapter.tabs_of(doc) for pane in tab["panes"]}
     archived = pl.config.get("archived_spaces") or {}
     spaces = [s for s in sorted(set(pl.config.get("space_leads") or {}))
               if s != pl.DEFAULT_SPACE and s not in archived and has_lead(s)]
     out = {}
     for space, rec in peerlink_leads(spaces).items():
-        addr = hc_address(rec.get("terminal") or "")
-        if addr not in where:
-            addr = (rec.get("herdr") or {}).get("terminal") or ""
+        addr = (keyed or {}).get(rec["id"]) or (rec.get("herdr") or {}).get("terminal") or ""
         if addr in where:
             out.setdefault(where[addr], {})[space] = addr
     return out
@@ -240,14 +241,14 @@ def lead_link(ref, want, leads, cause):
     return space
 
 
-def sync_spaces(doc, cause=""):
+def sync_spaces(doc, cause="", keyed=None):
     """Make, rename and archive peerlink spaces to match the herdr spaces in doc. A space with a lead, or one that
     followed its lead's herdr space, is never renamed or archived from herdr (guarded): herdr can't say who renamed
     or closed it. Called with the lock held."""
     now, seen, changed = time.time(), set(), False
     made = pl.config.setdefault("herdr_made", {})
     archived = pl.config.setdefault("archived_spaces", {})
-    leads = lead_spaces(doc)
+    leads = lead_spaces(doc, keyed)
     for raw in (doc or {}).get("spaces") or []:
         if not isinstance(raw, dict) or not raw.get("id"):
             continue
@@ -336,11 +337,23 @@ def terminal_info(addr):
     return info
 
 
+def runs_in(rec, addr):
+    """Whether hc says the session's process runs in terminal `addr`: the terminal's foreground process, or one
+    under its shell. A session's terminal key is its own say-so: anyone can send any key. Called without the lock."""
+    pid = int(rec.get("pid") or 0)
+    if not pid or not addr:
+        return False
+    info = terminal_info(addr)
+    top = int(info.get("pid") or 0)
+    return int((info.get("foreground") or {}).get("pid") or 0) == pid or bool(top and pl.descends_from(pid, top))
+
+
 def find_terminal(rec, where):
     """The herdr terminal a session runs in, among those in herdr tabs (`where`: address -> its tab): by its terminal
-    key, else by its process under a terminal's. '' when it's in none. Called without the lock."""
+    key when hc confirms the session's process runs there (runs_in), else by its process under a terminal's. '' when
+    it's in none. Called without the lock."""
     addr = hc_address(rec.get("terminal") or "")
-    if addr in where:
+    if addr in where and runs_in(rec, addr):
         return addr
     pid = int(rec.get("pid") or 0)
     if not pid or time.time() - rec.get("_herdr_probe", 0) < PROBE_S:
@@ -557,9 +570,25 @@ def sync_doc(doc, cause=""):
         return
     with _sync_lock:
         pl.herdr_doc[0] = doc
+        keyed = confirmed_keys(doc)
         with pl.lock:
-            sync_spaces(doc, cause)
+            sync_spaces(doc, cause, keyed)
         place(doc, cause)
+
+
+def confirmed_keys(doc):
+    """{session id: hc address} for each live session whose terminal key names a terminal in a herdr tab that hc says
+    runs its process (runs_in): asked before the spaces sync, without the lock, so a lead's herdr space links on the
+    sync that first sees it. hc's answers are cached (terminal_info), and place() asks the same."""
+    where = {pane["terminal"] for tab in herdr_adapter.tabs_of(doc) for pane in tab["panes"]}
+    with pl.lock:
+        live = [(r["id"], dict(r)) for r in pl.sessions.values() if pl.is_live(r) and r.get("terminal")]
+    out = {}
+    for sid, rec in live:
+        addr = hc_address(rec.get("terminal") or "")
+        if addr in where and runs_in(rec, addr):
+            out[sid] = addr
+    return out
 
 
 def doc_changed(doc, cause=""):
@@ -849,7 +878,7 @@ def nest_refusal(space, ref, parent, pref):
         return f"the {space} space has a lead, so only the peerlink web UI nests it"
     c = pl.config
     if space in set((c.get("folder_spaces") or {}).values()) | set((c.get("agent_spaces") or {}).values()):
-        return f"the {space} space was set in the peerlink web UI, so only the web UI nests it"
+        return f"the {space} space was placed in peerlink (web UI or /peerlink-spaces), so only the web UI nests it"
     for r in pl.sessions.values():
         if pl.is_live(r) and pl.space_of(r)[0] == space and (r.get("declared") or pl.space_of(r)[1] in ("agent", "file")):
             return f"a named agent or a .peerlink file places agents in the {space} space, so only the web UI nests it"

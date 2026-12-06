@@ -77,7 +77,10 @@ class HerdrSyncTest(unittest.TestCase):
             d.config[k] = {}
         d.config["herdr_first"] = True
         self.terms = {}  # address -> what hc get says
-        for p in (patched("hc_terminal", side_effect=lambda a: self.terms.get(a, {})), patched("save_agents"),
+        self.shells = {}  # a session's pid -> its terminal's shell pid (see session)
+        for p in (patched("hc_terminal", side_effect=lambda a: self.terms.get(a, {})),
+                  patched("descends_from", side_effect=lambda pid, top: pid == top or self.shells.get(pid) == top),
+                  patched("save_agents"),
                   patched("save_config"), patched("save_rules"), patched("save_spawns")):
             p.start()
             self.addCleanup(p.stop)
@@ -86,9 +89,16 @@ class HerdrSyncTest(unittest.TestCase):
             os.remove(notice)
 
     def session(self, sid, term="", pid=0, name="guest", **more):
+        """A live session in hc terminal `term`: its process (a made-up pid when none is given) runs under the
+        terminal's shell, as hc reports it unless the test says otherwise, so its terminal key is confirmed."""
+        if term and not pid:
+            pid = 90000 + len(self.shells)
         rec = {"id": sid, "name": name, "cwd": "/work", "pid": pid, "terminal": f"hc:{term}@1" if term else "",
                "last_seen": time.time(), "started": time.time(), **more}
         d.sessions[sid] = rec
+        if term:
+            shell = self.terms.setdefault(term, {"state": "live"}).setdefault("pid", 80000 + len(self.terms))
+            self.shells[pid] = shell
         return rec
 
     def sync(self, document):
@@ -210,6 +220,44 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertNotIn("tools", d.config["archived_spaces"])
         self.assertEqual(d.space_of(d.sessions["w"])[0], "tools")
         self.assertIn("tools-2 archived: its herdr space sp1 holds the lead of tools", self.logged(log))
+
+    def test_a_forged_terminal_key_links_and_folds_nothing(self):
+        """A lead's terminal key is its own say-so. A lead whose space has never linked sends the key of a terminal in
+        a leadless herdr space of its name (tools-2, with two agents in it, so neither is its only lead): hc says that
+        terminal runs another process, so the herdr space doesn't follow the lead's space, tools-2 isn't archived, and
+        its agents stay."""
+        d.config["space_leads"]["tools"] = {"cwd": "/work", "how": "set", "agent": "agL", "ts": 1}
+        d.config["agent_spaces"]["agL"] = "tools"
+        self.session("w", "t2")
+        self.session("v", "t3")
+        layout = doc(hspace("sp1", "tools", tab("tb2", "work", pane("t2")), tab("tb3", "more", pane("t3"))))
+        self.sync(layout)
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+        self.assertFalse(herdr_wiring.guarded("tools-2"))
+        lead = self.session("l", name="tools", agent="agL", pid=4)  # runs outside herdr
+        lead["terminal"] = "hc:t2@1"  # ...and claims w's terminal
+        with mock.patch.object(d, "log") as log:
+            for _ in range(2):
+                self.sync(layout)
+        self.assertNotIn("tools", d.config.get("space_refs") or {})
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+        self.assertNotIn("tools-2", d.config["archived_spaces"])
+        self.assertNotIn("tools", d.config.get("herdr_lead_linked") or {})
+        self.assertNotIn("herdr", d.sessions["l"])
+        self.assertEqual([d.space_of(d.sessions[s])[0] for s in "wv"], ["tools-2", "tools-2"])
+        self.assertEqual(d.space_of(d.sessions["l"])[0], "tools")
+        self.assertNotIn("holds the lead of", self.logged(log))
+
+    def test_a_leads_confirmed_terminal_links_on_the_sync_that_finds_it(self):
+        """The lead's terminal is confirmed by asking hc, outside the lock, after the spaces sync: the same sync links
+        its herdr space and places the agents beside it, without waiting for the next herdr event."""
+        self.lead("tools", "l", "t1", "agL")
+        self.session("w", "t2")
+        self.sync(doc(hspace("sp1", "tools", tab("tb1", "boss", pane("t1")), tab("tb2", "work", pane("t2")))))
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])
+        self.assertEqual(d.sessions["l"]["herdr"]["terminal"], "t1")
+        self.assertEqual(d.space_of(d.sessions["w"])[0], "tools")
+        self.assertNotIn("tools-2", d.config.get("space_refs") or {})
 
     def test_closing_the_lead_herdr_space_folds_no_other_space_into_it(self):
         """Quality's repro: the lead's tab moves into another herdr space, the first one is closed, and the next sync
@@ -370,8 +418,8 @@ class HerdrSyncTest(unittest.TestCase):
         self.session("a", "t1", name="g1")
         self.session("b", "t2", name="g2")
         self.session("c", "t3", name="g3")
-        self.terms["t2"] = {"name": "reviewer", "labels": {}}
-        self.terms["t3"] = {"name": "shop-s12", "labels": {"peerlink.spawn": "s12"}}  # peerlink's handle, not a name
+        self.terms["t2"].update({"name": "reviewer", "labels": {}})
+        self.terms["t3"].update({"name": "shop-s12", "labels": {"peerlink.spawn": "s12"}})  # peerlink's handle, not a name
         self.sync(doc(hspace("sp1", "alpha", tab("tb1", "fix", pane("t1", name="planner"), pane("t2"), pane("t3")))))
         self.assertEqual([d.display_name(d.sessions[s]) for s in "abc"], ["planner", "reviewer", "fix"])
 
@@ -763,23 +811,38 @@ class HerdrSyncRigTest(unittest.TestCase):
             f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.join(HERE, "fake_hc.py")}" "$@"\n')
         os.chmod(hc, 0o755)
 
+        self.hc_get = {}  # terminal address -> what hc get says of it, added to every document written (in_terminal)
+        self.last = [first]
+
         def write(document):
+            document = {**document, "fake_hc_get": {**self.hc_get, **(document.get("fake_hc_get") or {})}}
+            self.last[0] = document
             with open(doc_path + ".tmp", "w") as f:
                 json.dump(document, f)
             os.replace(doc_path + ".tmp", doc_path)
 
         write(first)
+        self.write = write
         # A rig's daemon finds no hc on PATH: only the one PEERLINK_HC names.
         return {"PEERLINK_HC": hc, "FAKE_HC_DOC": doc_path}, write
+
+    def in_terminal(self, rig, agent, term):
+        """Register `agent` with the terminal key of hc terminal `term`, which hc says runs its process: a key hc
+        doesn't confirm places no one."""
+        agent.process = True
+        if agent.proc is None:
+            agent.proc = rig.sleeper()
+        if self.hc_get.get(term, {}).get("pid") != agent.proc.pid:
+            self.hc_get[term] = {"state": "live", "pid": agent.proc.pid}
+            self.write(self.last[0])
+        agent.register(terminal=f"hc:{term}@1")
 
     def test_spaces_tabs_and_names_follow_herdr(self):
         from rig import Rig
         env, write = self.fake_hc(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1"), pane("t2")))))
         with Rig(config={"herdr_first": True}, env=env) as rig:
-            one = rig.agent("one")
-            one.register(terminal="hc:t1@1")
-            two = rig.agent("two")
-            two.register(terminal="hc:t2@1")
+            self.in_terminal(rig, rig.agent("one"), "t1")
+            self.in_terminal(rig, rig.agent("two"), "t2")
             rig.agent("loose")  # not in any herdr tab
 
             def seen():
@@ -854,7 +917,7 @@ class HerdrSyncRigTest(unittest.TestCase):
                       rig.agent("ops", folder=folders["ops"], process=True)]
             terms = ["tqg", "thelp", "tbench", "ttools", "tlmt", "tops"]
             for a, t in zip(agents, terms):
-                a.register(terminal=f"hc:{t}@1")
+                self.in_terminal(rig, a, t)
 
             def peers():
                 _, out = rig.call("GET", "/api/peers?local=1")
@@ -876,7 +939,7 @@ class HerdrSyncRigTest(unittest.TestCase):
             rig.restart()
             sky.register()  # each registers again with the new daemon, as the plugin does; the lead first, as live
             for a, t in zip(agents, terms):
-                a.register(terminal=f"hc:{t}@1")
+                self.in_terminal(rig, a, t)
             for n in range(4, 7):
                 write(layout(pid, n))
                 time.sleep(0.3)
@@ -935,11 +998,11 @@ class HerdrSyncRigTest(unittest.TestCase):
         env, write = self.fake_hc(layout())
         with Rig(config={"herdr_first": True}, env=env) as rig:
             lead = rig.agent("tools", space="tools")  # a lead: alone in the space its .peerlink names
-            lead.register(terminal="hc:t3@1")
+            self.in_terminal(rig, lead, "t3")
             a = rig.agent("one")
-            a.register(terminal="hc:t1@1")
+            self.in_terminal(rig, a, "t1")
             b = rig.agent("two")
-            b.register(terminal="hc:t2@1")
+            self.in_terminal(rig, b, "t2")
             other = rig.agent("loose")
 
             def seen():
