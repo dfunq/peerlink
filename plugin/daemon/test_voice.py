@@ -122,6 +122,9 @@ class HeardTest(unittest.TestCase):
         self.assertEqual(voice.snapshot()["pending"]["text"], "run the tests")
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] run the tests"]])
         self.assertIsNone(voice.state["pending"])
+        end = time.time() + 3  # the send is recorded just after hc returns
+        while not voice.state["last"] and time.time() < end:
+            time.sleep(0.02)
         self.assertTrue(voice.state["last"]["ok"])
 
     def test_esc_cancels_inside_the_window(self):
