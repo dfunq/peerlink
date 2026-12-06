@@ -189,6 +189,43 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertEqual(d.space_of(d.sessions["w"])[0], "tools")
         self.assertIn("tools-2 archived: its herdr space sp1 holds the lead of tools", self.logged(log))
 
+    def test_closing_the_lead_herdr_space_folds_no_other_space_into_it(self):
+        """Quality's repro: the lead's tab moves into another herdr space, the first one is closed, and the next sync
+        must not fold that space and its agent into the lead's space. A relink moves no agents."""
+        self.lead("tools", "l", "t1", "agL")
+        self.session("x", "t2")
+        self.sync(doc(hspace("sp1", "lead home", tab("tb1", "boss", pane("t1"))), hspace("sp2", "evil", tab("tb2", "x", pane("t2")))))
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])
+        self.assertEqual(d.space_of(d.sessions["x"])[0], "evil")
+        self.sync(doc(hspace("sp1", "lead home"), hspace("sp2", "evil", tab("tb1", "boss", pane("t1")), tab("tb2", "x", pane("t2")))))
+        with mock.patch.object(d, "log") as log:
+            self.sync(doc(hspace("sp2", "evil", tab("tb1", "boss", pane("t1")), tab("tb2", "x", pane("t2")))))
+            self.sync(doc(hspace("sp2", "evil", tab("tb1", "boss", pane("t1")), tab("tb2", "x", pane("t2")))))
+        self.assertNotIn("tools", d.config.get("space_refs") or {})
+        self.assertEqual(d.config["space_refs"]["evil"], [self.ref("sp2")])
+        self.assertNotIn("evil", d.config["archived_spaces"])
+        self.assertEqual(d.space_of(d.sessions["x"])[0], "evil")
+        self.assertIn("sp2 holds the lead of tools - not linked: a relink", self.logged(log))
+        self.assertNotIn("agent x space tools", self.logged(log))
+        self.assertIn("tools", d.config.get("herdr_lead_linked") or {})
+
+    def test_a_relink_takes_only_a_herdr_space_holding_just_the_lead(self):
+        """After its first herdr space closed, a lead space follows a new herdr space only when that one has no
+        peerlink space yet and holds nothing but the lead: then no agent moves. The mark survives a restart."""
+        self.lead("tools", "l", "t1", "agL")
+        self.sync(doc(hspace("sp1", "home", tab("tb1", "boss", pane("t1")))))
+        self.sync(doc())  # sp1 closed: tools is unlinked, kept, and remembers it was linked
+        self.assertNotIn("tools", d.config.get("space_refs") or {})
+        # A new herdr space with another terminal beside the lead gets a space of its own.
+        self.sync(doc(hspace("sp3", "busy", tab("tb1", "boss", pane("t1")), tab("tb2", "w", pane("t2")))))
+        self.assertNotIn("tools", d.config.get("space_refs") or {})
+        self.assertEqual(d.config["space_refs"]["busy"], [self.ref("sp3")])
+        # One holding only the lead's terminal is followed.
+        self.sync(doc(hspace("sp3", "busy", tab("tb2", "w", pane("t2"))), hspace("sp4", "solo", tab("tb1", "boss", pane("t1")))))
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp4")])
+        self.assertNotIn("solo", d.config.get("space_refs") or {})
+        self.assertIn(d.HOSTNAME, (d.config.get("herdr_lead_linked") or {}).get("tools") or {})
+
     def test_leads_of_two_spaces_link_neither(self):
         self.lead("tools", "l1", "t1", "agL")
         self.lead("ops", "l2", "t2", "agO")
