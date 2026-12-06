@@ -413,7 +413,8 @@ def why_not(rec, name):
 def locked(rec, owner):
     """Why herdr may not name or move this session, '' when it may. herdr can't say who renamed a tab or moved it, so
     only an ordinary agent in a terminal it was the first to register in follows its tab: never a named agent, a lead,
-    one whose space peerlink sets (the web UI, its spawn, a .peerlink), or a later session in someone's terminal.
+    one whose space peerlink sets (the web UI, its spawn, a .peerlink), or a later session in someone's terminal. A
+    space the agent gave itself with /peerlink-spaces doesn't hold it: the tab outranks that.
     Called with the lock held."""
     if rec.get("declared"):
         return "it is a named agent"
@@ -433,6 +434,8 @@ def locked(rec, owner):
         rec.pop("_space", None)
     if lead:
         return "it leads a space"
+    if how == "agent" and pl.agent_placed_by(rec.get("agent")) == "self" and not pl.agent_file(rec):
+        return ""  # it moved itself (/peerlink-spaces): its herdr tab outranks that
     if how != "default":
         return f"its space, {space}, is set in peerlink"
     return ""

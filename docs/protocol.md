@@ -50,6 +50,7 @@ characters) wherever it appears:
 | --- | --- | --- |
 | `folder_spaces` | folder -> space | the space a folder's agents join, set in the web UI (wins over a `.peerlink` file) |
 | `agent_spaces` | agent id -> space | one agent's own space |
+| `agent_space_by` | agent id -> `"self"` | marks an `agent_spaces` entry the agent set itself (`/peerlink-spaces`); an entry with no mark was set in the web UI |
 | `space_parents` | space -> space | nesting |
 | `space_leads` | space -> `{cwd, agent, how, ts}` | the lead |
 | `space_members`, `agent_members` | folder or agent id -> [space] | extra spaces |

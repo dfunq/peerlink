@@ -1136,8 +1136,9 @@ def space_of(rec):
     # The space you put the agent in from the web UI wins over the one its own file names.
     mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
     herdr = clean_space((rec.get("herdr") or {}).get("space")) if config.get("herdr_first") else ""
-    if herdr and not mine:
-        # With herdr_first on, an agent in a herdr tab is in the peerlink space of that tab's herdr space.
+    if herdr and (not mine or agent_placed_by(rec.get("agent")) == "self"):
+        # With herdr_first on, an agent in a herdr tab is in the peerlink space of that tab's herdr space. Only a place
+        # you set in the web UI outranks it; a move the agent made itself (/peerlink-spaces) doesn't.
         found = (herdr, "herdr", (rec.get("herdr") or {}).get("tab") or "")
         rec["_space"] = (now, found, "")
         return found
@@ -1371,6 +1372,8 @@ def delete_space(space):
             d = config.get(k) or {}
             for key in [key for key, v in d.items() if v == space]:
                 d.pop(key)
+                if k == "agent_spaces":
+                    (config.get("agent_space_by") or {}).pop(key, None)
         for k in ("space_members", "agent_members"):
             for key, spaces in list((config.get(k) or {}).items()):
                 if space in spaces:
@@ -1449,7 +1452,7 @@ def delete_agent(aid):
         for sid in [s for s, v in agent_of.items() if v == aid]:
             agent_of.pop(sid)
             config["sessions"].pop(sid, None)
-        for k in ("agent_spaces", "agent_members"):
+        for k in ("agent_spaces", "agent_space_by", "agent_members"):
             (config.get(k) or {}).pop(aid, None)
         if config.get("agent_links"):
             config["agent_links"] = [p for p in config["agent_links"] if aid not in p]
@@ -1528,10 +1531,32 @@ def set_members(cwd, spaces, sid=""):
     return 200, {"cwd": cwd, "spaces": spaces}
 
 
-def set_agent_space(sid, space, why="Your user moved you"):
-    """You put one agent in a space (or clear it, back to its folder's), in the web UI. Only that agent moves, and is
-    told; it keeps the space through /clear and restarts, since it's kept for the agent, not the session. Unassigned
-    (the default space) is a space you can put it in, whatever its folder's is. why starts what the agent is told."""
+def agent_placed_by(aid):
+    """Who set agent aid's entry in agent_spaces: "user" (you, in the web UI), "self" (the agent, with
+    /peerlink-spaces), or "" when it has none. agent_space_by holds only the "self" marks, so an entry from before
+    it existed counts as yours."""
+    if not aid or aid not in (config.get("agent_spaces") or {}):
+        return ""
+    return "self" if (config.get("agent_space_by") or {}).get(aid) == "self" else "user"
+
+
+def self_move_refusal(rec):
+    """Why an agent may not move itself now, '' when it may. A place you set in the web UI, and with herdr_first on its
+    herdr tab's space, outrank a move the agent makes itself. Called with the lock held."""
+    mine = clean_space((config.get("agent_spaces") or {}).get(rec.get("agent") or ""))
+    if mine and agent_placed_by(rec.get("agent")) == "user":
+        return f"your user put you in the {mine} space in the web UI, so only they can move you (on the Agents page)"
+    herdr = clean_space((rec.get("herdr") or {}).get("space")) if config.get("herdr_first") else ""
+    if herdr:
+        return f"your herdr tab puts you in the {herdr} space: move the tab to another herdr space instead"
+    return ""
+
+
+def set_agent_space(sid, space, by="user"):
+    """Put one agent in a space (or clear it, back to its folder's): by "user", you in the web UI; by "self", the agent
+    itself with /peerlink-spaces, which your own placement and its herdr tab outrank (self_move_refusal). Only that
+    agent moves, and is told; it keeps the space through /clear and restarts, since it's kept for the agent, not the
+    session. Unassigned (the default space) is a space it can be put in, whatever its folder's is."""
     space = clean_space(space)
     if space in ("unassigned", "none"):
         space = DEFAULT_SPACE
@@ -1539,20 +1564,31 @@ def set_agent_space(sid, space, why="Your user moved you"):
         rec = sessions.get(sid)
         if rec is None or not rec.get("agent"):
             return 404, {"error": "that agent isn't running"}
+        if by == "self":
+            refused = self_move_refusal(rec)
+            if refused:
+                log("agent space", display_name(rec), "asked to move itself ->", space or "(its folder's)", "- refused:", refused)
+                return 409, {"error": refused[0].upper() + refused[1:]}
         chosen = config.setdefault("agent_spaces", {})
+        marks = config.setdefault("agent_space_by", {})
         if space:
             chosen[rec["agent"]] = space
         else:
             chosen.pop(rec["agent"], None)
+        if space and by == "self":
+            marks[rec["agent"]] = "self"
+        else:
+            marks.pop(rec["agent"], None)
         config["sessions"].get(sid, {}).pop("started_in", None)
         save_config()
     forget_spaces()
     with lock:
         now = space_of(rec)[0]
         where = "out of every space: you're unassigned, with the other agents in no space" if now == DEFAULT_SPACE else f"to the {now} space"
-        task_message(None, rec.get("cwd", ""), f"{why} {where}. You now see and message its agents, and they see you. Other agents in your folder stay where they are.", prefer=rec)
+        said = "You moved yourself" if by == "self" else "Your user moved you"
+        task_message(None, rec.get("cwd", ""), f"{said} {where}. You now see and message its agents, and they see you. Other agents in your folder stay where they are.", prefer=rec)
         note_lone_leads()
-        log("agent space", display_name(rec), "->", space or "(its folder's)")
+        log("agent space", display_name(rec), "moved itself" if by == "self" else "moved in the web UI", "->", space or "(its folder's)")
     return 200, {"id": sid, "space": now}
 
 
@@ -5466,7 +5502,7 @@ def ended_and_old(items, live, now):
 
 
 CLEAN_PARTS = ("spaces", "agents", "history", "tasks", "schedules")
-SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_members", "agent_links", "space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners")
+SPACE_KEYS = ("folder_spaces", "space_parents", "space_leads", "space_members", "agent_spaces", "agent_space_by", "agent_members", "agent_links", "space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners")
 
 
 def start_clean(parts):
