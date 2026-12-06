@@ -131,6 +131,74 @@ class HerdrSyncTest(unittest.TestCase):
         self.assertNotIn("alpha", d.config["archived_spaces"])
         self.assertNotIn("alpha", d.config.get("space_refs") or {})
 
+    @staticmethod
+    def logged(log):
+        return "\n".join(" ".join(map(str, c.args)) for c in log.call_args_list)
+
+    def lead(self, space, sid, term, agent):
+        """A live lead of `space`, set in the web UI, running in hc terminal `term`."""
+        d.config["space_leads"][space] = {"cwd": "/work", "how": "set", "agent": agent, "ts": 1}
+        d.config["agent_spaces"][agent] = space
+        return self.session(sid, term, name=space, agent=agent)
+
+    def test_a_herdr_space_holding_a_leads_terminal_follows_its_space(self):
+        """The lead running there is the proof, not the name: the herdr space follows the lead's space, which keeps
+        its peerlink name, and an agent opened beside the lead joins it."""
+        self.lead("tools", "l", "t1", "agL")
+        self.session("w", "t2")
+        self.sync(doc(hspace("sp1", "Tools herdr", tab("tb1", "boss", pane("t1")), tab("tb2", "work", pane("t2")))))
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])
+        self.assertNotIn("tools-herdr", d.config.get("space_refs") or {})
+        self.assertNotIn("tools", d.config["herdr_made"])
+        self.assertEqual(d.space_of(d.sessions["w"])[0], "tools")
+        self.assertEqual(d.space_of(d.sessions["l"])[0], "tools")
+        self.sync(doc(hspace("sp1", "renamed", tab("tb1", "boss", pane("t1")), tab("tb2", "work", pane("t2")))))
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])  # no rename from herdr
+        # A second herdr space the lead's tab is moved into adds no second link.
+        self.sync(doc(hspace("sp1", "renamed", tab("tb2", "work", pane("t2"))), hspace("sp2", "other", tab("tb1", "boss", pane("t1")))))
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])
+        self.assertEqual(d.config["space_refs"]["other"], [self.ref("sp2")])
+
+    def test_a_name_alone_still_gets_its_own_space(self):
+        self.lead("tools", "l", "t1", "agL")
+        self.sync(doc(hspace("sp1", "tools", tab("tb2", "work", pane("t2"))), hspace("sp9", "lead-here", tab("tb1", "x", pane("t1")))))
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp9")])
+        d.sessions.clear()  # a lead that isn't live proves nothing
+        d.config["space_refs"], d.config["herdr_made"] = {}, {}
+        self.sync(doc(hspace("sp1", "tools", tab("tb1", "x", pane("t1")))))
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+
+    def test_a_duplicate_made_before_moves_to_the_lead_space(self):
+        """tools-2, herdr-made and leadless, made before the lead registered: once its herdr space holds the lead it
+        gives the link to tools, is archived, and its agents go to tools."""
+        d.config["space_leads"]["tools"] = {"cwd": "/work", "how": "set", "agent": "agL", "ts": 1}
+        self.session("w", "t2")
+        layout = doc(hspace("sp1", "tools", tab("tb1", "boss", pane("t1")), tab("tb2", "work", pane("t2"))))
+        self.sync(layout)
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+        self.assertEqual(d.space_of(d.sessions["w"])[0], "tools-2")
+        d.config["agent_spaces"]["agL"] = "tools"
+        self.session("l", "t1", name="tools", agent="agL")  # the lead registers after the sync (sync_soon)
+        with mock.patch.object(d, "log") as log:
+            self.sync(layout)
+        self.assertEqual(d.config["space_refs"]["tools"], [self.ref("sp1")])
+        self.assertNotIn("tools-2", d.config.get("space_refs") or {})
+        self.assertIn("tools-2", d.config["archived_spaces"])
+        self.assertNotIn("tools", d.config["archived_spaces"])
+        self.assertEqual(d.space_of(d.sessions["w"])[0], "tools")
+        self.assertIn("tools-2 archived: its herdr space sp1 holds the lead of tools", self.logged(log))
+
+    def test_leads_of_two_spaces_link_neither(self):
+        self.lead("tools", "l1", "t1", "agL")
+        self.lead("ops", "l2", "t2", "agO")
+        with mock.patch.object(d, "log") as log:
+            self.sync(doc(hspace("sp1", "tools", tab("tb1", "a", pane("t1")), tab("tb2", "b", pane("t2")))))
+        self.assertNotIn("tools", d.config.get("space_refs") or {})
+        self.assertNotIn("ops", d.config.get("space_refs") or {})
+        self.assertEqual(d.config["space_refs"]["tools-2"], [self.ref("sp1")])
+        self.assertIn("sp1 holds the leads of ops, tools - linked to neither", self.logged(log))
+
     def test_two_herdr_spaces_one_name(self):
         self.sync(doc(hspace("sp1", "web"), hspace("sp2", "web")))
         self.assertEqual(d.config["space_refs"]["web"], [self.ref("sp1")])
@@ -675,9 +743,10 @@ class HerdrSyncRigTest(unittest.TestCase):
         from rig import Rig
 
         def layout(a="ay", b="bee", lead="boss", b_in="sp1"):
-            tabs = {"sp1": [tab("tb1", a, pane("t1")), tab("tb3", lead, pane("t3"))], "sp2": []}
+            # The lead has a herdr space of its own: one holding a lead follows the lead's space.
+            tabs = {"sp1": [tab("tb1", a, pane("t1"))], "sp2": [], "sp3": [tab("tb3", lead, pane("t3"))]}
             tabs[b_in].append(tab("tb2", b, pane("t2")))
-            return doc(hspace("sp1", "alpha", *tabs["sp1"]), hspace("sp2", "beta", *tabs["sp2"]))
+            return doc(hspace("sp1", "alpha", *tabs["sp1"]), hspace("sp2", "beta", *tabs["sp2"]), hspace("sp3", "hq", *tabs["sp3"]))
 
         env, write = self.fake_hc(layout())
         with Rig(config={"herdr_first": True}, env=env) as rig:
