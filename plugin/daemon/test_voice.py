@@ -1,0 +1,375 @@
+"""Voice: where dictated text goes, the [voice] prefix, the cancel window, the helper's supervision, the settings only
+the web UI changes, and the helper's segmenting and transcription on a recorded WAV. No microphone, no live herdr: the
+view, the document and hc's terminal list are built here, and hc is patched.
+Run: python3 -m unittest discover -s plugin/daemon -k voice"""
+import array
+import copy
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import wave
+from contextlib import redirect_stdout
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
+if "peerlinkd" not in sys.modules:
+    os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-voice-test-")
+
+import peerlinkd as d  # noqa: E402
+import voice  # noqa: E402
+import peerlink_dictate as helper  # noqa: E402
+from rig import Rig  # noqa: E402
+
+SPEECH = os.path.join(HERE, "testdata", "speech.wav")  # five seconds of recorded speech, 16 kHz mono
+
+
+def scratch_home():
+    tmp = os.path.realpath(tempfile.gettempdir())
+    home = os.path.realpath(d.HOME)
+    if home == os.path.realpath(os.path.expanduser("~/.peerlink")) or not home.startswith(tmp + os.sep):
+        raise RuntimeError(f"refusing to run voice tests against {home}: not a scratch home")
+
+
+def view(space="sp1", tab="tb1", pane="pa"):
+    return {"active": space, "spaces": {space: tab}, "tabs": {tab: {"focused": pane}}}
+
+
+def doc():
+    """sp1: tb1 holds an agent (pa) and a shell (pb); tb2 is a board (a mod pane, no terminal)."""
+    return {"spaces": [{"id": "sp1", "name": "work", "tabs": [
+        {"id": "tb1", "root": {"id": "r1", "children": [
+            {"id": "pa", "content": {"terminal": "t1"}}, {"id": "pb", "content": {"terminal": "t2"}}]}},
+        {"id": "tb2", "root": {"id": "pm", "content": {"mod": "board"}}},
+        {"id": "tb3", "root": {"id": "pc", "content": {"terminal": "t3"}}}]}]}
+
+
+TERMS = [{"address": "t1", "agent": "claude-code", "state": "live", "where": "work / api"},
+         {"address": "t2", "state": "live", "where": "work / api"},
+         {"address": "t3", "agent": "cursor", "state": "live", "where": "work / web"}]
+
+
+class TargetTest(unittest.TestCase):
+    def test_the_focused_agent_tab_is_the_target(self):
+        t = voice.resolve_target(view(), doc(), TERMS)
+        self.assertEqual((t["terminal"], t["name"], t["agent"]), ("t1", "work / api", "claude-code"))
+
+    def test_a_cursor_tab_is_an_agent_too(self):
+        self.assertEqual(voice.resolve_target(view(tab="tb3", pane="pc"), doc(), TERMS)["terminal"], "t3")
+
+    def test_a_shell_gets_nothing(self):
+        t = voice.resolve_target(view(pane="pb"), doc(), TERMS)
+        self.assertEqual(t["error"], voice.NO_AGENT)
+        self.assertNotIn("name", t)
+
+    def test_a_board_or_file_pane_gets_nothing(self):
+        self.assertEqual(voice.resolve_target(view(tab="tb2", pane="pm"), doc(), TERMS)["error"], voice.NO_AGENT)
+
+    def test_a_finished_agent_gets_nothing(self):
+        gone = [dict(TERMS[0], state="finished")] + TERMS[1:]
+        self.assertEqual(voice.resolve_target(view(), doc(), gone)["error"], voice.NO_AGENT)
+
+    def test_nothing_in_focus(self):
+        self.assertIn("error", voice.resolve_target({}, doc(), TERMS))
+        self.assertIn("error", voice.resolve_target(view(), None, TERMS))
+
+
+class Sends:
+    """hc, patched: each send's argv."""
+
+    def __init__(self):
+        self.argv = []
+        self.done = threading.Event()
+
+    def run(self, argv, **kw):
+        self.argv.append(list(argv))
+        self.done.set()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+class HeardTest(unittest.TestCase):
+    def setUp(self):
+        scratch_home()
+        kept = copy.deepcopy(d.config)
+        self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
+        d.config["voice_cancel_window"] = True
+        self.sends = Sends()
+        for p in (mock.patch.object(voice.subprocess, "run", self.sends.run),
+                  mock.patch.object(d, "find_hc", lambda: "/bin/hc"),
+                  mock.patch.object(voice, "CANCEL_S", 0.3)):
+            p.start()
+            self.addCleanup(p.stop)
+        voice.state.update(pending=None, target=None, last=None, hearing=False)
+        self.target = voice.resolve_target(view(), doc(), TERMS)
+
+    def wait_send(self, n=1, timeout=3):
+        end = time.time() + timeout
+        while len(self.sends.argv) < n and time.time() < end:
+            time.sleep(0.02)
+        return self.sends.argv
+
+    def test_sent_with_the_voice_prefix_after_the_window(self):
+        voice.heard("run the tests", self.target)
+        self.assertEqual(self.sends.argv, [], "nothing is sent inside the cancel window")
+        self.assertEqual(voice.snapshot()["pending"]["text"], "run the tests")
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] run the tests"]])
+        self.assertIsNone(voice.state["pending"])
+        self.assertTrue(voice.state["last"]["ok"])
+
+    def test_esc_cancels_inside_the_window(self):
+        voice.heard("delete the branch", self.target)
+        self.assertTrue(voice.cancel())
+        time.sleep(0.6)
+        self.assertEqual(self.sends.argv, [])
+        self.assertTrue(voice.state["last"]["cancelled"])
+
+    def test_saying_cancel_cancels(self):
+        voice.heard("delete the branch", self.target)
+        voice.heard("Cancel.", self.target)
+        time.sleep(0.6)
+        self.assertEqual(self.sends.argv, [])
+
+    def test_a_non_agent_tab_gets_nothing(self):
+        shell = voice.resolve_target(view(pane="pb"), doc(), TERMS)
+        self.assertIsNone(voice.heard("ls -la", shell))
+        time.sleep(0.5)
+        self.assertEqual(self.sends.argv, [])
+        self.assertEqual(voice.state["last"]["error"], voice.NO_AGENT)
+
+    def test_more_speech_to_the_same_tab_joins_and_waits_again(self):
+        voice.heard("and so", self.target)
+        time.sleep(0.2)
+        voice.heard("my fellow Americans", self.target)
+        time.sleep(0.2)
+        self.assertEqual(self.sends.argv, [], "the window started again")
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] and so my fellow Americans"]])
+
+    def test_speech_to_another_tab_sends_the_waiting_one_to_its_own_tab(self):
+        other = voice.resolve_target(view(tab="tb3", pane="pc"), doc(), TERMS)
+        voice.heard("first", self.target)
+        voice.heard("second", other)
+        sent = self.wait_send(2)
+        self.assertIn(["/bin/hc", "send", "t1", "[voice] first"], sent)
+        self.assertIn(["/bin/hc", "send", "t3", "[voice] second"], sent)
+
+    def test_with_the_window_off_it_goes_at_once(self):
+        d.config["voice_cancel_window"] = False
+        voice.heard("status please", self.target)
+        self.assertTrue(self.sends.done.wait(1))
+        self.assertEqual(self.sends.argv, [["/bin/hc", "send", "t1", "[voice] status please"]])
+
+    def test_the_target_is_locked_when_speech_starts(self):
+        # Focus moves to the shell while still speaking: the text still goes to the agent focused at the start.
+        with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
+            voice.on_event({"event": "speech"})
+        self.assertEqual(voice.state["target"]["terminal"], "t1")
+        with mock.patch.object(voice, "gather", lambda: (view(pane="pb"), doc(), TERMS)):
+            voice.on_event({"event": "text", "text": "keep going"})
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] keep going"]])
+
+    def test_voice_json_is_written_for_the_mod(self):
+        voice.heard("hello", self.target)
+        with open(os.path.join(d.HOME, "voice.json")) as f:
+            got = json.load(f)
+        self.assertEqual(got["pending"]["text"], "hello")
+        self.assertEqual(got["pending"]["to"], "work / api")
+        voice.cancel()
+
+
+class SupervisorTest(unittest.TestCase):
+    """The helper is started when Voice is on, started again with a growing wait when it dies, stopped when off."""
+
+    def setUp(self):
+        scratch_home()
+        kept = copy.deepcopy(d.config)
+        self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
+        self.addCleanup(voice.stop_helper)
+        self.dir = tempfile.mkdtemp()
+        self.script = os.path.join(self.dir, "fake_helper.py")
+        with open(self.script, "w") as f:
+            f.write("import json,sys,time\nprint(json.dumps({'event':'ready'}),flush=True)\n"
+                    "sys.exit(0) if 'die' in open(sys.argv[0]+'.mode').read() else sys.stdin.read()\n")
+        self.mode("live")
+        os.makedirs(voice.home(), exist_ok=True)
+        for p in (mock.patch.object(voice, "is_installed", lambda: True),
+                  mock.patch.object(voice, "helper_path", lambda: self.script),
+                  mock.patch.object(voice._helper(), "venv_python", lambda home: sys.executable)):
+            p.start()
+            self.addCleanup(p.stop)
+        voice._fails[0], voice._next_start[0] = 0, 0.0
+
+    def mode(self, m):
+        with open(self.script + ".mode", "w") as f:
+            f.write(m)
+
+    def until(self, cond, timeout=5):
+        end = time.time() + timeout
+        while not cond() and time.time() < end:
+            time.sleep(0.05)
+        return cond()
+
+    def test_off_by_default_and_nothing_runs(self):
+        self.assertFalse(d.DEFAULT_CONFIG["voice"])
+        d.config["voice"] = False
+        voice.tick()
+        self.assertIsNone(voice._proc[0])
+
+    def test_on_starts_it_and_off_stops_it(self):
+        d.config.update(voice=True, voice_paused=False)
+        voice.tick()
+        self.assertTrue(self.until(lambda: voice.state["helper"] == "running"))
+        proc = voice._proc[0]
+        d.config["voice_paused"] = True
+        voice.tick()
+        self.assertIsNone(voice._proc[0])
+        self.assertIsNotNone(proc.poll(), "the helper ended when its stdin closed")
+
+    def test_a_helper_that_dies_is_started_again_after_a_wait(self):
+        self.mode("die")
+        d.config.update(voice=True, voice_paused=False)
+        voice.tick()
+        first = voice._proc[0]
+        first.wait(5)
+        voice.tick()
+        self.assertEqual(voice.state["helper"], "restarting")
+        self.assertGreater(voice._next_start[0], time.time())
+        self.mode("live")
+        voice._next_start[0] = 0
+        voice.tick()
+        self.assertIsNot(voice._proc[0], first)
+        self.assertTrue(self.until(lambda: voice.state["helper"] == "running"))
+
+
+class SettingsTest(unittest.TestCase):
+    """Voice, and the cancel window, are switched only from the web UI; an agent with the key can't."""
+
+    def test_only_the_web_ui_switches_voice(self):
+        with Rig(env={"PEERLINK_TEST": "1"}) as rig:
+            code, body = rig.call("PUT", "/api/config", {"voice": True})
+            self.assertEqual(code, 403, body)
+            code, body = rig.call("PUT", "/api/config", {"voice_cancel_window": False})
+            self.assertEqual(code, 403, body)
+            code, body = rig.call("POST", "/api/voice/install", {})
+            self.assertEqual(code, 403, body)
+            code, body = rig.call("GET", "/api/voice")
+            self.assertEqual((code, body["on"], body["cancel_window"]), (200, False, True))
+            code, body = rig.call("POST", "/api/voice/cancel", {})
+            self.assertEqual((code, body["cancelled"]), (200, False))
+            code, body = rig.call("PUT", "/api/config", {"voice": True}, user=True)
+            self.assertEqual((code, body.get("voice")), (200, True), body)
+            code, body = rig.call("GET", "/api/voice")
+            self.assertEqual((body["on"], body["installed"], body["helper"]), (True, False, "off"),
+                             "on, but nothing starts until the helper is installed")
+
+
+# -- The helper --------------------------------------------------------------------------------------------------
+
+def speech_pcm():
+    return helper.read_wav(SPEECH)
+
+
+def events(fn):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        fn()
+    return [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+
+
+class SegmenterTest(unittest.TestCase):
+    def run_energy(self, pcm):
+        chunks = helper.split_chunks(pcm)
+        probs = [helper.energy_prob(array.array("h", c)) for c in chunks]
+        got = []
+        return events(lambda: helper.run_events(chunks, probs, helper.Segmenter(), lambda ch: got.append(ch))), got
+
+    def test_two_utterances_with_a_pause_between(self):
+        pcm = speech_pcm()
+        silence = b"\0\0" * int(helper.RATE * 1.5)
+        evs, got = self.run_energy(silence + pcm + silence + pcm + silence)
+        self.assertEqual([e["event"] for e in evs], ["speech", "speech"])
+        self.assertEqual(len(got), 2)
+        for chunks in got:
+            ms = len(chunks) * helper.CHUNK / helper.RATE * 1000
+            self.assertTrue(4000 < ms < 6500, ms)
+
+    def test_silence_alone_is_no_utterance(self):
+        evs, got = self.run_energy(b"\0\0" * helper.RATE * 3)
+        self.assertEqual((evs, got), ([], []))
+
+    def test_a_click_is_no_utterance(self):
+        seg = helper.Segmenter()
+        out = [seg.push(b"x", 0.9)] + [seg.push(b".", 0.0) for _ in range(40)]
+        self.assertEqual([e for evs in out for e in evs], [])
+
+    def test_a_long_utterance_is_cut(self):
+        seg = helper.Segmenter(max_ms=1000)
+        ends = [e for _ in range(100) for e in seg.push(b"x", 0.9) if e[0] == "end"]
+        self.assertGreaterEqual(len(ends), 2)
+
+    @unittest.skipIf(os.name == "nt", "the stand-in whisper-cli is a shell script")
+    def test_text_comes_from_whisper_cli(self):
+        fake = os.path.join(tempfile.mkdtemp(), "whisper-cli")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\n# checks it was given a WAV, then says what it heard\n"
+                    "for a; do case $a in *.wav) test -s \"$a\" || exit 3;; esac; done\n"
+                    "echo ' and so my fellow Americans.'\n")
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        chunks = helper.split_chunks(speech_pcm())
+        probs = [helper.energy_prob(array.array("h", c)) for c in chunks]
+        evs = events(lambda: helper.run_events(chunks, probs, helper.Segmenter(), helper.finish_utterance("m.bin", fake)))
+        self.assertEqual(evs, [{"event": "speech"}, {"event": "text", "text": "and so my fellow Americans."}])
+        leftovers = [n for n in os.listdir(tempfile.gettempdir()) if n.startswith("peerlink-dictate-")]
+        self.assertEqual(leftovers, [], "the temporary WAV is removed")
+
+    def test_whisper_noise_markers_are_dropped(self):
+        self.assertEqual(helper.clean_text(" [BLANK_AUDIO]\n"), "")
+        self.assertEqual(helper.clean_text("eeeeeeeeeeeeee"), "")
+        self.assertEqual(helper.clean_text(" Ask not\n what your country "), "Ask not what your country")
+
+    def test_the_file_command_gives_the_daemons_events(self):
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "two.wav")
+        silence = b"\0\0" * helper.RATE
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(helper.RATE)
+            w.writeframes(silence + speech_pcm() + silence)
+        evs = events(lambda: helper.main(["file", path, "--home", tmp, "--energy", "--no-text"]))
+        self.assertEqual([e["event"] for e in evs], ["speech", "utterance"])
+
+    def test_the_helper_venv_uses_a_python_its_packages_support(self):
+        # The daemon's own Python may be newer than onnxruntime's wheels: the newest supported one found is used.
+        vers = {"/py/new": (3, 15), "/py/twelve": (3, 12), "/py/nine": (3, 9)}
+        with mock.patch.object(helper.sys, "executable", "/py/new"), \
+                mock.patch.object(helper.shutil, "which", lambda c: {"python3.12": "/py/twelve", "python3": "/py/nine"}.get(c)), \
+                mock.patch.object(helper, "py_version", lambda p: vers.get(p)):
+            self.assertEqual(helper.pick_python(), "/py/twelve")
+            self.assertEqual(helper.pick_python("/given"), "/given")
+        with mock.patch.object(helper.sys, "executable", "/py/new"), mock.patch.object(helper.shutil, "which", lambda c: None), \
+                mock.patch.object(helper, "py_version", lambda p: vers.get(p)), mock.patch.object(helper.os, "access", lambda *a: False):
+            self.assertEqual(helper.pick_python(), "")
+
+    def test_not_installed_until_its_mark_and_venv_are_there(self):
+        tmp = tempfile.mkdtemp()
+        self.assertFalse(helper.installed(tmp))
+
+
+@unittest.skipUnless(os.environ.get("PEERLINK_DICTATE_HOME"), "silero on the recording: set PEERLINK_DICTATE_HOME to an installed helper home, run with its venv")
+class SileroTest(unittest.TestCase):
+    def test_silero_finds_the_pauses_in_recorded_speech(self):
+        home = os.environ["PEERLINK_DICTATE_HOME"]
+        evs = events(lambda: helper.main(["file", SPEECH, "--home", home, "--no-text"]))
+        self.assertEqual([e["event"] for e in evs], ["speech", "utterance", "speech", "utterance"])
+
+
+if __name__ == "__main__":
+    unittest.main()

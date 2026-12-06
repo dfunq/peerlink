@@ -492,6 +492,13 @@ b,strong{font-weight:600}
 <div class="row" style="margin-top:8px"><div><button type="button" data-act="herdrmods">Install herdr mods</button></div><div></div></div>
 <div class="mut small" id="hmmsg">Copies mods/&lt;name&gt;/ into the herdr app's mods, a layout from layouts/ when you don't have it yet, and _home/.herdr-*/ folders into your home folder (never a dotfile like .zshrc). Files it replaces are backed up under ~/.peerlink/backups first. Sign-ins and secrets (tokens.json, app.json) and logs are never copied. To update, pull the folder and install again.</div>
 </div></details>
+<details class="plat" id="svoice"><summary><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg></span><span class="ptitle"><b>Voice</b><span class="psub">Say what to type into the agent tab in focus in the herdr app</span></span><span class="chev" aria-hidden="true"></span></summary><div class="pbody">
+<div class="check" style="margin-top:0"><input type="checkbox" name="voice" id="vce"><label for="vce" style="margin:0">Listen to my microphone and type what I say into the herdr agent tab in focus</label></div>
+<div class="check"><input type="checkbox" name="voice_cancel_window" id="vcw"><label for="vcw" style="margin:0">Wait 2 seconds before sending, so Esc or saying "cancel" can stop it</label></div>
+<div class="mut small">Only a tab running an agent gets text, never a shell. Each piece arrives as <code>[voice] …</code>, and replies stay text. Speech is turned into text on this computer (Whisper): nothing leaves it. The mic chip in the herdr app shows when it's listening and pauses it.</div>
+<div class="row" style="margin-top:8px"><div><button type="button" data-act="voiceinstall">Install the voice helper</button></div><div></div></div>
+<div class="mut small" id="vmsg">The first time, this installs a small helper in its own Python environment under ~/.peerlink/dictate and fetches its speech models (about 140 MB). It needs whisper-cli (brew install whisper-cpp). macOS asks once for microphone access.</div>
+</div></details>
 <details class="plat" id="ssee"><summary><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg></span><span class="ptitle"><b>What agents see</b><span class="psub">The live agent list, summaries and feedback</span></span><span class="chev" aria-hidden="true"></span></summary><div class="pbody">
 <div class="check"><input type="checkbox" name="roster_in_prompt" id="rp"><label for="rp" style="margin:0">Show each agent the live agent list when it changes</label></div>
 <div class="check"><input type="checkbox" name="auto_summary" id="as"><label for="as" style="margin:0">Keep agent summaries current automatically</label></div>
@@ -1282,6 +1289,8 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
   if(act==='herdrmods'){const src=$('#hms').value.trim();$('#hmmsg').textContent='Installing…';
     const r=await post('/api/herdr/install-mods',{source:src});
     $('#hmmsg').textContent=r.error?'Not installed: '+r.error:(r.copied.length?`Installed ${r.mods.join(', ')||'your files'}: ${r.copied.length} file${r.copied.length===1?'':'s'} copied, ${r.unchanged} unchanged.`:`${(r.layout_upgrades||[]).length?'No mod files changed':'Already up to date'} (${r.unchanged} files).`)+(r.backup?' Replaced files are in '+r.backup+'.':'')+(r.layouts_kept.length?` Your own ${r.layouts_kept.join(', ')} was kept.`:'')+((r.home_skipped||[]).length?` Not copied to your home (only .herdr-* folders go there): ${r.home_skipped.join(', ')}.`:'')+((r.layout_upgrades||[]).length?` Layout upgrades: ${r.layout_upgrades.join(', ')} (restart the herdr app to see them).`:'')+((r.layout_notes||[]).length?` ${r.layout_notes.join('. ')}.`:'')+(r.version?` Source version ${r.version}.`:'')+(r.clone_differs?` Your mods folder isn't at origin/${r.clone.branch} (${r.clone.head} vs ${r.clone.origin} as last fetched): pull it to get the newest.`:'');return}
+  if(act==='voiceinstall'){$('#vmsg').textContent='Installing…';const r=await post('/api/voice/install',{});
+    if(r.error){$('#vmsg').textContent='Not installed: '+r.error;return}loadVoice();return}
   if(act==='restart'){await post('/api/restart');$('#ctlmsg').textContent='Restarting…';setTimeout(()=>location.reload(),2500)}});
 // -- Discord: the setup walkthrough and the channel-to-agent mapping --------
 let dState=null,dGuilds=null,dDraft=null,dBusy=false;
@@ -1637,7 +1646,17 @@ async function loadCfg(){cfg=await api('/api/config');if(cfg.error&&cfg.max_hops
   for(const el of f.elements){if(!el.name)continue;const v=cfg[el.name];
     if(el.type==='checkbox')el.checked=!!v;else if(el.name==='remotes')el.value=(v||[]).join('\n');else if(el.name==='socket_delivery_agents')el.value=(v||[]).join(', ');else el.value=v??''}
   $('#guidance').placeholder=cfg.default_guidance||'';
+  loadVoice();
 }
+// Voice: the helper's state under its switches, polled while it installs.
+let voiceTimer=0;
+async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}if(!v||v.error)return;
+  const busy=v.helper==='installing';
+  $('#vmsg').textContent=busy?'Installing: '+(v.install||'starting')+'…':v.error?'Voice helper: '+v.error
+    :!v.installed?$('#vmsg').textContent:!v.on?'The voice helper is installed. Switch Voice on and save to start listening.'
+    :v.paused?'Installed. Paused from the mic chip in the herdr app.':v.helper==='running'?'Listening.':'Installed; the helper is '+v.helper+'.';
+  document.querySelector('[data-act=voiceinstall]').textContent=v.installed?'Install the voice helper again':'Install the voice helper';
+  clearTimeout(voiceTimer);if(busy||v.helper==='starting')voiceTimer=setTimeout(loadVoice,1500)}
 $('#cfg').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,b={};
   for(const el of f.elements){if(!el.name)continue;
     b[el.name]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.name==='remotes'?el.value.split('\n').map(s=>s.trim()).filter(Boolean)

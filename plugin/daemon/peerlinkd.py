@@ -85,13 +85,15 @@ import delivery  # noqa: E402
 import cursor_agents  # noqa: E402
 import owner_pairing  # noqa: E402
 import herdr_layouts  # noqa: E402
+import voice  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
-              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py")
+              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py",
+              "voice.py", "peerlink_dictate.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -254,6 +256,9 @@ DEFAULT_CONFIG = {
     "use_herdr": True,  # start agents in herdr's terminals when herdr (hc) is installed; off, or without herdr, tmux or Terminal as before
     "herdr_first": False,  # follow hc's event stream: herdr spaces become peerlink spaces, and a Claude in a herdr tab joins its space under the tab's name (herdr_wiring); agents it starts in herdr carry the peerlink=1 marker
     "cursor_agents": False,  # launch Cursor agents (harness cursor) as visible herdr tabs and wake them through the MCP inbox; off, every agent is Claude Code as before
+    "voice": False,  # dictation into the focused herdr agent tab (voice.py), through the optional peerlink-dictate helper; set only from the web UI
+    "voice_cancel_window": True,  # wait 2 s before sending what you said, so Esc or "cancel" can drop it; set only from the web UI
+    "voice_paused": False,  # Voice stays on but the microphone is off (the mic chip in the herdr app)
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
@@ -824,7 +829,9 @@ BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_s
                          # socket delivery, and who gets it: an agent never switches it on or puts itself on the list
                          "socket_delivery", "socket_delivery_agents",
                          # what every agent is told, and who can reach this daemon: an agent never widens either
-                         "guidance", "listen_host", "token", "remotes")
+                         "guidance", "listen_host", "token", "remotes",
+                         # who can type into your agents by voice, and whether you get a moment to stop it
+                         "voice", "voice_cancel_window")
 
 
 def config_value(name, value):
@@ -6356,6 +6363,7 @@ def serve():
     start_agents()
     migrate_named()
     start_herdr()
+    voice.start()
     try:
         write_launcher()
     except OSError as err:
@@ -6672,6 +6680,22 @@ def cli_config(args):
     print(json.dumps(local_call("PUT", "/api/config", {name: value}).get(name)))
 
 
+def cli_voice(args):
+    """Voice from a shell or the herdr app's mic chip: status, cancel what's waiting, pause or resume the mic. Switching
+    Voice itself on or off, and installing its helper, is done only in the web UI."""
+    ensure_running()
+    what = args[0] if args else "status"
+    if what == "status":
+        out = local_call("GET", "/api/voice")
+    elif what == "cancel":
+        out = local_call("POST", "/api/voice/cancel", {"how": "esc"})
+    elif what in ("pause", "resume"):
+        out = local_call("POST", "/api/voice/pause", {"paused": what == "pause"})
+    else:
+        sys.exit("usage: peerlink voice [status|cancel|pause|resume]")
+    print(json.dumps(out, indent=2))
+
+
 def cli_stop(args):
     try:
         local_call("POST", "/api/shutdown", {})
@@ -6827,6 +6851,7 @@ COMMANDS = {
     "config": (cli_config, "show settings, or `config <name> [value]` to read or set one"),
     "start": (cli_start, "start <agent>: Claude Code here, as that agent; alone, the daemon in the background"),
     "agent": (cli_agent, "the named agents; new NAME makes one, show NAME prints it"),
+    "voice": (cli_voice, "voice dictation: status, cancel (what's waiting to be sent), pause or resume the mic"),
     "stop": (cli_stop, "stop the daemon"),
     "restart": (cli_restart, "restart the daemon"),
     "rotate-key": (cli_rotate, "new key: signs out every browser, invalidates links"),

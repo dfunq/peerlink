@@ -148,6 +148,9 @@ All under `/api`. `{sid}` is a session id, `{id}` the object's id.
 | `POST /clean` | **owner** | start parts over: `spaces`, `agents`, `history`, `tasks`, `schedules` |
 | `POST /herdr/install-mods` | **owner** | copy herdr mods |
 | `POST /limit/resume` | key | resume agents paused at a usage limit |
+| `GET /voice` | key | Voice's state: `{on, paused, cancel_window, installed, helper, hearing, target, pending, last, error}` |
+| `POST /voice/cancel`, `POST /voice/pause` | key | drop what's waiting to be sent; `{paused}` turns the microphone off or back on while Voice is on |
+| `POST /voice/install` | **owner** | install the voice helper (its venv and models) |
 
 ### Owner pairing
 

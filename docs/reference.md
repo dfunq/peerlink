@@ -260,6 +260,29 @@ An AI agent that isn't on this machine, any MCP client (Grok, another company's 
   - **One message, one agent.** An approval counts only on the message it was stamped on, and only for the agent that message went to (or a later session of that agent). Agents confirm one with `check_approval(id, message)`. The same `daN` copied into another message, for another action or another agent, is refused.
   - **Never-delegate list.** Clients registered through `/register` are never delegable. To rule out others, list them in `~/.peerlink/never_delegate.txt`, one name or shell pattern a line (`grok-pat`, `*-alex*`), with `#` for notes. It stays on your machine. At every load, and whenever a client is added, the daemon puts each client the file names on the list, clears any grant it had, and writes an `admin: never-delegate` line to the audit log. The web UI shows the list read-only. Only editing that file changes it.
 
+## Voice
+
+With **Voice** on (Settings > Voice, off by default, set only in the web UI), you talk and peerlink types what you said
+into the herdr agent tab in focus. It's one way: replies stay text. There's nothing to hold down; it cuts at your pauses.
+
+- **Where it goes.** The tab in focus when you start speaking, kept for that utterance even if you switch tabs while
+  talking. Only a tab running an agent (Claude Code or Cursor, as hc reports it) gets text. A shell, a file or a board
+  gets nothing, and the herdr app says "no agent here".
+- **How it arrives.** As `[voice] <what you said>`, pasted and submitted with `hc send`. If you're typing a draft in
+  that tab, hc waits until you stop.
+- **The cancel window.** On by default: what you said shows in the herdr app as "heard: … sending in 2s · Esc cancels"
+  for 2 seconds first. Esc, or saying "cancel", drops it. More speech to the same tab joins it and restarts the wait.
+- **The helper.** Speech is heard by `peerlink_dictate.py`, a helper in its own Python environment under
+  `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice), never in the daemon's. The web UI installs it the first time
+  (**Install the voice helper**) and fetches its two models: silero VAD, which finds where speech starts and stops, and
+  Whisper (`ggml-base.en`), run by whisper.cpp's `whisper-cli` (`brew install whisper-cpp`). The daemon starts it,
+  starts it again if it dies, and stops it when Voice is off or paused. macOS asks once for microphone access for it.
+- **Nothing leaves the machine.** Audio stays in memory and in a temporary WAV whisper-cli reads, removed at once.
+- `[voice]` text is only typed into a terminal: it is never a peerlink message, and never counts as your approval of
+  anything.
+- `~/.peerlink/voice.json` holds the state for the herdr app (on, paused, hearing, the locked target, what's waiting).
+  The herdr-mods mic chip reads it and runs `peerlink voice cancel` and `pause` / `resume`.
+
 ## Starting and ending agents
 
 **Starting:** when work belongs in a folder no agent runs in, an agent can call `request_spawn` with the folder, why, and a first prompt. Nothing starts until you approve it, either under **Approvals** in the web UI (**Approve and start it**) or with the **Approve** button on Discord. `/inbox` then `1 approve` works too. Only you can approve: never an agent, never a bot.
@@ -426,6 +449,7 @@ peerlink config [name [value]]
 peerlink agents add <name> --token-file <file> | revoke <name> | list
 peerlink start | stop | restart | logs
 peerlink rotate-key | logout
+peerlink voice [status|cancel|pause|resume]
 ```
 
 ## Security
@@ -545,6 +569,9 @@ You can change these in the web UI, with `peerlink config <name> <value>`, or in
 | `start_at_login` | false | Start the daemon when you log in; web UI only |
 | `herdr_first` | false | Follow herdr's event stream and record herdr spaces and which agents are present (the first step of the herdr-first rewrite). Agents peerlink starts in herdr carry the `peerlink=1` marker and `peerlink.agent=<name>`, so the stream sees them. Lookups through `hc get` and `hc ls` are unchanged. Named agents move, once each, to Claude Code definitions (`~/.claude/agents/<name>.md`, from `AGENT.md`; their folder, space and lead stay in `~/.peerlink/named.json`), and `peerlink start <name>` runs `claude --agent <name>` in a new herdr tab (marking its folder trusted when it has no Claude Code settings of its own). Off, `AGENT.md` is used as before. herdr is then where spaces and names come from: each herdr space is a peerlink space (made, renamed and archived with it; one herdr makes has no lead, rules or auto-approve until you set them), and every Claude session in a herdr tab, one you opened by hand too, joins the space of its tab's herdr space (found by its terminal, when hc confirms the session runs there, or its process, never its folder; a space you set for the agent in the web UI still wins). It's named after its pane's name or the name its terminal was started with, else the tab's name, with -2, -3... for further Claude terminals in that tab, and follows renames. herdr can't say who renamed or moved a tab, so: a named agent, a lead, an agent whose space you set (web UI, its spawn or a `.peerlink`; a space the agent gave itself with `/peerlink-spaces` doesn't count) and any session but the first to register in a terminal keep peerlink's name and space; an agent stays in the herdr space its tab was in when it joined, and moving the tab moves no one; a space with a lead isn't renamed, taken over or archived from herdr. A herdr space follows a lead's space (no `name-2` duplicate) only when it bears that space's name and that space's live lead runs in it: a herdr space named for something else stays its own space whoever runs in it, and one named like a lead's space without the lead gets `name-2`; and a name a herdr rename freed stays its agent's for a day. A name the rules refuse, or another live agent's, isn't taken. Each of these sends a notice to `~/.peerlink/herdr-notice.json` for a herdr mod to show, and every herdr-driven name or space change is logged in `daemon.log` with the herdr event that caused it. peerlink no longer names herdr tabs itself |
 | `cursor_agents` | false | Launch Cursor agents (`harness` `cursor`) as visible herdr tabs and wake them through the MCP inbox. Off, every agent is Claude Code as before |
+| `voice` | false | Dictation into the herdr agent tab in focus (see [Voice](#voice)); web UI only |
+| `voice_cancel_window` | true | Wait 2 s before sending what you said, so Esc or saying "cancel" can drop it; web UI only |
+| `voice_paused` | false | Voice stays on with the microphone off: the mic chip in the herdr app, or `peerlink voice pause` / `resume` |
 | `remotes`, `listen_host`, `token` | | Settings for linking daemons across machines |
 
 `PEERLINK_PORT` and `PEERLINK_HOME` override the port and the data directory, and `PEERLINK_HOSTNAME` the host name other machines know this one by.

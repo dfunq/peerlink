@@ -17,6 +17,8 @@ With peerlink installed, every Claude Code session becomes an **agent** that can
 - **Hand over tracked tasks**: work that stays open until its owner marks it done or failed, and isn't lost across `/clear` or restarts.
 - **Ask *you* when only you can help**: logins and decisions come to your chat channel or the agent's terminal, and approvals wait for your yes.
 
+With the herdr app, you can also turn on **Voice** (off by default): say what to type, and it goes to the agent tab in focus, transcribed on your machine. See [Voice](docs/reference.md#voice).
+
 Messages show up in both chats, so you can always see what your agents told each other.
 
 ```
