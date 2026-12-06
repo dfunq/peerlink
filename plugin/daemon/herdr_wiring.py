@@ -192,7 +192,7 @@ def peerlink_leads(spaces):
 def lead_spaces(doc):
     """herdr space id -> {peerlink space: its lead's terminal} for each live lead running in a tab there: by the lead's
     terminal key, else the terminal place() found it in last. Only herdr's own document says which tab holds a
-    terminal, so a herdr space gets here only by holding the lead's terminal, never by its name. Every lead peerlink
+    terminal, so a herdr space gets here only by holding the lead's terminal (lead_link then asks for its name too). Every lead peerlink
     knows counts (peerlink_leads), so a herdr space holding two links to neither. Called with the lock held."""
     where = {pane["terminal"]: tab["space"] for tab in herdr_adapter.tabs_of(doc) for pane in tab["panes"]}
     archived = pl.config.get("archived_spaces") or {}
@@ -218,10 +218,12 @@ def mark_linked(space, machine, now):
     pl.config.setdefault("herdr_lead_linked", {}).setdefault(space, {}).setdefault(machine, now)
 
 
-def lead_link(ref, leads, cause):
-    """The lead space this herdr space links to, '' for none: the one space whose live lead runs in it, unless that
-    space already follows another herdr space on this machine (a later move of the lead's tab adds no second one).
-    Leads of two spaces in one herdr space link it to neither. Called with the lock held."""
+def lead_link(ref, want, leads, cause):
+    """The lead space this herdr space links to, '' for none: the one space whose live lead runs in it and whose name
+    is the herdr space's own peerlink name (`want`), unless that space already follows another herdr space on this
+    machine (a later move of the lead's tab adds no second one). Both are needed: the name alone could be anyone's
+    herdr space, and the lead alone would fold a herdr space named for something else (apps holding the hq lead)
+    into the lead's space. Leads of two spaces in one herdr space link it to neither. Called with the lock held."""
     held = sorted(leads.get(ref["id"]) or {})
     if len(held) > 1:
         if (ref["id"], "two leads") not in _told:
@@ -231,6 +233,8 @@ def lead_link(ref, leads, cause):
     if not held:
         return ""
     space = held[0]
+    if pl.clean_space(space) != want:
+        return ""
     if any(r.get("source") == HERDR and r.get("machine") == ref["machine"] and r != ref for r in pl.space_refs(space)):
         return ""
     return space
@@ -251,7 +255,7 @@ def sync_spaces(doc, cause=""):
         seen.add((ref["machine"], ref["id"]))
         have = linked_space(ref)
         want = space_name(raw)
-        lead = lead_link(ref, leads, cause)
+        lead = lead_link(ref, want, leads, cause)
         if lead and lead != have and linked_once(lead, ref["machine"]):
             # A relink (after the first herdr space closed, say) never moves an agent: it takes only a herdr space
             # that has no peerlink space yet and holds nothing but the lead's own terminal. Otherwise anyone who can
@@ -264,8 +268,8 @@ def sync_spaces(doc, cause=""):
                            " herdr space with no other agents or terminals - herdr event:", cause)
                 lead = ""
         if lead and lead != have and (not have or (have in made and not guarded(have))):
-            # The lead of `lead` runs in this herdr space: it follows that space, which keeps its peerlink name. On
-            # its first link only, a duplicate herdr made for it before (tools-2, leadless) gives up its link and is
+            # The lead of `lead` runs in this herdr space, which bears its name: it follows that space, which keeps
+            # its peerlink name. On its first link only, a duplicate herdr made for it before (tools-2, leadless) gives up its link and is
             # archived; its messages, tasks and rules stay, and its agents are placed in `lead` below.
             mark_linked(lead, ref["machine"], now)
             if have:
