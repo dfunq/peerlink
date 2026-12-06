@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.14'
+const DAEMON_VERSION = '0.12.16'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -88,7 +88,7 @@ const HELP = `peerlink commands:
   /peerlink rotate-key     new key; signs out every browser
 
   /peerlink-spaces                 the space tree, and this agent's place in it
-  /peerlink-spaces <name> | clear  put this folder in a space (clear: back to its .peerlink)
+  /peerlink-spaces <name> | clear  put this agent in a space (clear: back to its folder's)
   /peerlink-spaces parent <name> | clear  put this agent's space inside another
 
   /peerlink-peers                  list live agents
@@ -1770,7 +1770,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case 'space': {
       const [what = '', name = ''] = rest
       if (!what) return `This agent's ${spaceLine()}.`
-      // `file` is what older versions called setting the folder's space.
+      // `file` is what older versions called this; it moves only this agent now, as the plain form does.
       const parent = what === 'parent'
       const value = parent || what === 'file' ? name : what
       if (!value) return `Usage: /peerlink-spaces ${parent ? 'parent ' : ''}<name> | clear`
