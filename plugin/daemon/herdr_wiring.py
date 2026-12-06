@@ -499,6 +499,27 @@ def start_herdr():
             pl.herdr_started[0] = False  # the reaper (herdr_retry), a config save or a restart tries again
 
     threading.Thread(target=run, name="herdr", daemon=True).start()
+    if not _ticking[0]:
+        _ticking[0] = True
+        threading.Thread(target=tick_tree, name="herdr-tree", daemon=True).start()
+
+
+TREE_TICK_S = 2
+_ticking = [False]
+
+
+def tick_tree():
+    """While herdr_first is on, read nesting asked for in herdr and write the tree file every few seconds, so a
+    nesting made either side shows on the other within seconds rather than at the next reap. Cheap when nothing
+    changed: a stat of shared.json and a compare of the tree's text."""
+    while True:
+        time.sleep(TREE_TICK_S)
+        if not pl.config.get("herdr_first"):
+            continue
+        try:
+            write_herdr_tree()
+        except Exception as err:  # never let the tick die
+            pl.log("herdr", "tree tick failed:", repr(err))
 
 
 HERDR_RETRY_S = 60
@@ -661,12 +682,142 @@ def herdr_tree():
         tag = model_tag(r.get("model"), r.get("effort"))
         if tag:
             models[addr] = tag
-    return {"models": dict(sorted(models.items())), "names": dict(sorted(names.items()))}
+    return {"models": dict(sorted(models.items())), "names": dict(sorted(names.items())), "parents": herdr_parents()}
+
+
+def herdr_parents():
+    """herdr space id -> its parent's herdr space id, for each herdr-linked space whose parent (as peerlink shows it)
+    is linked on the same machine too. The herdr app's spaces list nests by it. Called with the lock held."""
+    out = {}
+    for space, refs in (pl.config.get("space_refs") or {}).items():
+        parent = pl.space_parent(space)
+        if not parent or parent == space:
+            continue
+        theirs = {r.get("machine"): r["id"] for r in pl.space_refs(parent) if r.get("source") == HERDR}
+        for r in refs:
+            if r.get("source") == HERDR and theirs.get(r.get("machine")):
+                out[r["id"]] = theirs[r["machine"]]
+    return dict(sorted(out.items()))
+
+
+# -- Nesting asked for in the herdr app ----------------------------------------------------------------------------
+#
+# The herdr app has no nesting of its own. Its spaces list (herdr-mods, peerlink-spaces) asks for one by setting
+# the shared key peerlink.nest: {herdr space id: {"parent": herdr space id or null for the top level, "at": ms}}.
+# herdr-app saves shared state to shared.json; the reaper reads it when it changes, applies each request newer than
+# the last one applied (herdr_nest_at) to space_parents, and the tree file carries the result back. peerlink stays
+# the source of truth: a request it refuses changes nothing and the list keeps showing peerlink's nesting.
+
+NEST_KEY = "peerlink.nest"
+NEST_MAX_AGE_S = 600  # an older request (a shared.json left from long ago) is never replayed
+_nest_seen = [None]  # (mtime, size) of shared.json last read
+
+
+def herdr_space_ref(hid):
+    """(space, ref) for the herdr space id hid, from the spaces linked to herdr; ('', None) when none is."""
+    for space, refs in (pl.config.get("space_refs") or {}).items():
+        for r in refs:
+            if r.get("source") == HERDR and r.get("id") == hid:
+                return space, r
+    return "", None
+
+
+def nest_refusal(space, ref, parent, pref):
+    """Why herdr may not put `space` inside `parent` ('' for the top level), '' when it may. Called with the lock held."""
+    if not space or ref is None:
+        return "that herdr space isn't linked to a peerlink space"
+    if ref.get("machine") != pl.HOSTNAME:
+        return f"the {space} space is on {ref.get('machine')}: its own machine nests it"
+    if space not in (pl.config.get("herdr_made") or {}):
+        return f"the {space} space wasn't made in herdr, so only the peerlink web UI nests it"
+    if has_lead(space):
+        return f"the {space} space has a lead, so only the peerlink web UI nests it"
+    c = pl.config
+    if space in set((c.get("folder_spaces") or {}).values()) | set((c.get("agent_spaces") or {}).values()):
+        return f"the {space} space was set in the peerlink web UI, so only the web UI nests it"
+    for r in pl.sessions.values():
+        if pl.is_live(r) and pl.space_of(r)[0] == space and (r.get("declared") or pl.space_of(r)[1] in ("agent", "file")):
+            return f"a named agent or a .peerlink file places agents in the {space} space, so only the web UI nests it"
+    if parent:
+        if pref is None:
+            return "the space to nest it under isn't linked to a peerlink space"
+        if pref.get("machine") != ref.get("machine"):
+            return "spaces on different machines can't be nested"
+        seen, p = {space}, parent
+        while p:
+            if p in seen:
+                return f"{parent} sits inside {space} already" if p == space else f"{parent} is in a loop of spaces"
+            seen.add(p)
+            p = pl.space_parent(p)
+    return ""
+
+
+def nest_from_herdr(hid, parent_hid):
+    """Apply one nesting asked for in herdr: herdr space hid inside parent_hid (None: the top level). Logged either
+    way. True when space_parents changed. Called with the lock held."""
+    space, ref = herdr_space_ref(hid)
+    parent, pref = herdr_space_ref(parent_hid) if parent_hid else ("", None)
+    if parent_hid and parent == space:
+        why = "a space can't sit inside itself"
+    else:
+        why = nest_refusal(space, ref, parent, pref)
+    if why:
+        pl.log("herdr", "nest refused:", space or hid, "->", parent or parent_hid or "(top)", "-", why)
+        tell_once(hid, parent_hid or "", why, f"peerlink kept {space or 'the space'} where it was", f"Not nested: {why}.")
+        return False
+    parents = pl.config.setdefault("space_parents", {})
+    if space in parents and parents[space] == parent:
+        return False
+    parents[space] = parent
+    pl.log("herdr", "parent", space, "->", parent or "(top)", "- asked in herdr")
+    return True
+
+
+def read_nest_requests(now=None):
+    """Apply the nesting requests in herdr-app's shared state that are new since the last read. Nothing while
+    herdr_first is off."""
+    if not pl.config.get("herdr_first"):
+        return
+    path = os.path.join(herdr_app_home(), "shared.json")
+    try:
+        st = os.stat(path)
+    except OSError:
+        return
+    if _nest_seen[0] == (st.st_mtime, st.st_size):
+        return
+    _nest_seen[0] = (st.st_mtime, st.st_size)
+    try:
+        with open(path) as f:
+            asked = (json.load(f) or {}).get(NEST_KEY) or {}
+    except (OSError, ValueError, AttributeError):
+        return
+    if not isinstance(asked, dict):
+        return
+    now = time.time() if now is None else now
+    with pl.lock:
+        done = float(pl.config.get("herdr_nest_at") or 0)
+        todo = []
+        for hid, req in asked.items():
+            if not isinstance(req, dict) or not isinstance(req.get("at"), (int, float)):
+                continue
+            at, parent = float(req["at"]), req.get("parent")
+            if at > done and at / 1000 > now - NEST_MAX_AGE_S and (parent is None or isinstance(parent, str)):
+                todo.append((at, str(hid), parent or None))
+        if not todo:
+            return
+        for at, hid, parent in sorted(todo):
+            nest_from_herdr(hid, parent)
+        pl.config["herdr_nest_at"] = max(at for at, _, _ in todo)
+        pl.save_config()
 
 
 def write_herdr_tree():
     if not pl.find_hc():
         return
+    try:
+        read_nest_requests()
+    except Exception as err:  # a bad request must never stop the tree being written
+        pl.log("herdr", "nest requests failed:", repr(err))
     with pl.lock:
         text = json.dumps(herdr_tree(), sort_keys=True, indent=1) + "\n"
     if text == _tree_text[0]:

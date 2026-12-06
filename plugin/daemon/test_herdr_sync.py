@@ -454,6 +454,111 @@ class HerdrTreeTest(unittest.TestCase):
         self.assertEqual(sorted(tree["names"]), ["t7", "t9"])
 
 
+class HerdrNestTest(unittest.TestCase):
+    """Nesting both ways: the tree file carries peerlink's nesting to herdr, and herdr's requests (shared key
+    peerlink.nest in herdr-app's shared.json) come back to space_parents, within the guards."""
+
+    session, sync = HerdrSyncTest.session, HerdrSyncTest.sync
+
+    def setUp(self):
+        HerdrSyncTest.setUp(self)
+        self.app = tempfile.mkdtemp(prefix="peerlink-herdr-app-")
+        p = mock.patch.dict(os.environ, {"HERDR_APP_HOME": self.app})
+        p.start()
+        self.addCleanup(p.stop)
+        herdr_wiring._nest_seen[0] = None
+        d.config.pop("herdr_nest_at", None)
+        self.at = time.time() * 1000
+        self.sync(doc(hspace("sp1", "alpha"), hspace("sp2", "beta"), hspace("sp3", "gamma")))
+        self.logged = []
+        p = mock.patch.object(d, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a))))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ask(self, **moves):
+        """Set peerlink.nest as the spaces list would, each move newer than the last, and let the daemon read it."""
+        req = {}
+        for hid, parent in moves.items():
+            self.at += 1
+            req[hid] = {"parent": parent, "at": self.at}
+        with open(os.path.join(self.app, "shared.json"), "w") as f:
+            json.dump({"space.colors": {}, "peerlink.nest": req}, f)
+        herdr_wiring._nest_seen[0] = None  # a test writes within one mtime tick
+        herdr_wiring.read_nest_requests()
+
+    def parents(self):
+        return d.config.get("space_parents") or {}
+
+    def test_tree_carries_peerlink_nesting_by_herdr_id(self):
+        d.config["space_parents"] = {"beta": "alpha", "gamma": "nowhere"}
+        self.assertEqual(herdr_wiring.herdr_tree()["parents"], {"sp2": "sp1"})
+
+    def test_tree_never_nests_across_machines(self):
+        d.config["space_refs"]["beta"] = [{"source": "herdr", "machine": "other-box", "id": "sp2"}]
+        d.config["space_parents"] = {"beta": "alpha"}
+        self.assertEqual(herdr_wiring.herdr_tree()["parents"], {})
+
+    def test_nest_and_move_to_top_from_herdr(self):
+        self.ask(sp2="sp1")
+        self.assertEqual(self.parents()["beta"], "alpha")
+        self.assertIn("herdr parent beta -> alpha - asked in herdr", self.logged)
+        self.assertEqual(herdr_wiring.herdr_tree()["parents"], {"sp2": "sp1"})
+        self.ask(sp2=None)
+        self.assertEqual(self.parents()["beta"], "")
+        self.assertEqual(herdr_wiring.herdr_tree()["parents"], {})
+
+    def test_a_request_is_applied_once(self):
+        self.ask(sp2="sp1")
+        d.config["space_parents"]["beta"] = "gamma"  # then moved in the web UI
+        herdr_wiring._nest_seen[0] = None
+        herdr_wiring.read_nest_requests()  # the same request read again changes nothing
+        self.assertEqual(self.parents()["beta"], "gamma")
+
+    def test_an_old_request_is_never_replayed(self):
+        self.at -= (herdr_wiring.NEST_MAX_AGE_S + 60) * 1000
+        self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+
+    def test_no_cycles_or_self(self):
+        self.ask(sp2="sp1")
+        self.ask(sp1="sp2")  # alpha is herdr-made too, but beta sits inside it
+        self.assertNotIn("alpha", self.parents())
+        self.ask(sp3="sp3")
+        self.assertNotIn("gamma", self.parents())
+        self.assertTrue(any(line.startswith("herdr nest refused: alpha -> beta") for line in self.logged))
+
+    def test_only_spaces_herdr_made_move(self):
+        d.config["herdr_made"].pop("beta")  # an existing peerlink space herdr took over
+        self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+        self.ask(sp1="sp2")  # it can still be a parent
+        self.assertEqual(self.parents()["alpha"], "beta")
+
+    def test_lead_and_web_ui_spaces_dont_move(self):
+        d.config["space_leads"]["beta"] = {"agent": "x", "how": "set"}
+        d.config["folder_spaces"]["/work/g"] = "gamma"
+        self.ask(sp2="sp1", sp3="sp1")
+        self.assertNotIn("beta", self.parents())
+        self.assertNotIn("gamma", self.parents())
+
+    def test_named_agent_space_doesnt_move(self):
+        self.session("a", "t1", declared="ada", herdr={"space": "beta"})
+        self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+
+    def test_not_across_machines(self):
+        d.config["space_refs"]["alpha"] = [{"source": "herdr", "machine": "other-box", "id": "sp1"}]
+        self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+        self.ask(sp1="sp2")  # nor a remote space from here
+        self.assertNotIn("alpha", self.parents())
+
+    def test_off_changes_nothing(self):
+        d.config["herdr_first"] = False
+        self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -513,6 +618,30 @@ class HerdrSyncRigTest(unittest.TestCase):
                 return "beta" in (cfg.get("archived_spaces") or {}) and "beta" not in (cfg.get("space_refs") or {})
 
             rig.wait(archived, "the space to be archived")
+
+    def test_nesting_syncs_both_ways(self):
+        """A nesting asked for in herdr (shared.json's peerlink.nest) lands in space_parents and comes back in the
+        tree file by herdr id; one set in the web UI shows in the tree file too."""
+        from rig import Rig
+        env, _ = self.fake_hc(doc(hspace("sp1", "alpha"), hspace("sp2", "beta"), hspace("sp3", "gamma")))
+        app = tempfile.mkdtemp(prefix="peerlink-herdr-app-")
+        with Rig(config={"herdr_first": True}, env={**env, "HERDR_APP_HOME": app}) as rig:
+            tree = os.path.join(rig.home, "herdr-tree.json")
+
+            def parents():
+                try:
+                    with open(tree) as f:
+                        return json.load(f).get("parents")
+                except (OSError, ValueError):
+                    return None
+
+            rig.wait(lambda: "gamma" in (rig.user("GET", "/api/config").get("space_refs") or {}), "the spaces to link")
+            with open(os.path.join(app, "shared.json"), "w") as f:
+                json.dump({"peerlink.nest": {"sp2": {"parent": "sp1", "at": time.time() * 1000}}}, f)
+            rig.wait(lambda: parents() == {"sp2": "sp1"}, "the herdr nesting to reach the tree file", timeout=10)
+            self.assertEqual(rig.user("GET", "/api/config")["space_parents"].get("beta"), "alpha")
+            rig.user("POST", "/api/spaces/gamma/parent", {"parent": "beta"})
+            rig.wait(lambda: parents() == {"sp2": "sp1", "sp3": "sp2"}, "the web UI nesting to reach the tree file", timeout=10)
 
     def test_tabs_others_change_move_and_rename_no_one(self):
         """herdr can't say who renamed or moved a tab: a renamed tab's name stays its agent's, a moved tab moves no one,
