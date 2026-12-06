@@ -5,7 +5,8 @@ under ~/.peerlink/dictate (made on first use from the web UI, never a dependency
 the helper if it dies and stops it when Voice is switched off or paused. The helper hears where an utterance starts
 and ends and turns it into text; the daemon decides where it goes and sends it:
 
-- The target is the herdr tab in focus when the utterance starts, locked for that utterance: herdr-app's view.json
+- The target is the herdr tab in focus when the utterance starts, locked for that utterance by its id (the helper
+  numbers them; the next one may start before this one's text arrives): herdr-app's view.json
   names the shown space, its tab and the focused pane; the herdr-app document maps the pane to its terminal; hc says
   whether that terminal runs an agent. Only an agent's terminal (Claude Code or Cursor) gets text. A shell, a file or
   a board gets nothing, and the status says "no agent here": text is never typed into a shell.
@@ -14,11 +15,17 @@ and ends and turns it into text; the daemon decides where it goes and sends it:
   saying "cancel", drops it. More speech to the same tab in that time joins it and restarts the wait.
 
 ~/.peerlink/voice.json carries the state for the herdr-app mod (the mic chip and the "heard: ..." line).
-`[voice]` text is only typed into a terminal: it is never a message, so it is never your verified Yes to anything.
+`[voice]` text is only typed into a terminal: it is never a message, so it is never your verified Yes to anything,
+and every agent's guidance says so (VOICE_RULE in peerlinkd).
+
+There is only ever one helper: tick(), start and stop run one at a time under _life, the helper runs in its own
+process group with its pid in dictate/helper.pid, and one left over from an earlier daemon is ended (with its
+whisper-cli) before another starts. Only the current helper's events are handled, each once.
 """
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -32,9 +39,12 @@ AGENT_PROGRAMS = ("claude-code", "claude", "cursor", "cursor-agent")  # hc's `ag
 NO_AGENT = "no agent here"
 CANCEL_WORDS = ("cancel", "cancel that", "cancel it", "cancel this", "never mind", "nevermind", "scratch that")
 RESTART_MAX_S = 60
+MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten
 
 state = {"helper": "off", "hearing": False, "target": None, "pending": None, "last": None, "error": "", "install": ""}
 _lock = threading.RLock()
+_life = threading.RLock()  # the helper's start, stop and supervision: one at a time
+_locked = {}  # utterance id -> the target locked at its speech event, oldest first
 _proc = [None]
 _installing = [False]
 _fails = [0]
@@ -164,15 +174,33 @@ def gather():
     return view, doc, terms
 
 
-def lock_target():
-    """An utterance started: where it goes is decided now, and stays."""
+def lock_target(uid=None):
+    """Utterance uid started: where it goes is decided now, and stays with that utterance."""
     try:
         target = resolve_target(*gather())
     except Exception as err:  # never let a bad file take the helper's reader down
         pl.log("voice", "couldn't resolve the target:", repr(err))
         target = {"error": NO_AGENT}
+    with _lock:
+        _locked.pop(uid, None)
+        _locked[uid] = target
+        while len(_locked) > MAX_LOCKED:
+            _locked.pop(next(iter(_locked)))
     _set(hearing=True, target=target)
     return target
+
+
+def take_target(uid=None):
+    """The target locked for utterance uid, now that it has ended; with no id (an older helper), the oldest locked.
+    None when its speech event never came: then it goes nowhere."""
+    with _lock:
+        if uid is None:
+            if not _locked:
+                return None
+            uid = next(iter(_locked))
+        target = _locked.pop(uid, None)
+        state["hearing"] = bool(_locked)
+        return target
 
 
 def is_cancel(text):
@@ -180,12 +208,9 @@ def is_cancel(text):
     return " ".join(words) in CANCEL_WORDS
 
 
-def heard(text, target=None):
-    """What the helper heard, for the target locked when it started."""
+def heard(text, target):
+    """What the helper heard, for the target locked when that utterance started."""
     text = " ".join((text or "").split())
-    with _lock:
-        target = target if target is not None else state["target"]
-        state["hearing"] = False
     if not text:
         publish()
         return None
@@ -276,6 +301,11 @@ def in_background(fn, *args):
 
 # -- The helper ------------------------------------------------------------------------------------------------------
 
+def _uid(ev):
+    uid = ev.get("id")
+    return uid if isinstance(uid, int) and not isinstance(uid, bool) else None
+
+
 def on_event(ev):
     """One line from the helper."""
     kind = ev.get("event")
@@ -283,20 +313,26 @@ def on_event(ev):
         _fails[0] = 0
         _set(helper="running", error="")
     elif kind == "speech":
-        lock_target()
+        lock_target(_uid(ev))
     elif kind == "text":
-        heard(str(ev.get("text") or ""))
+        heard(str(ev.get("text") or ""), take_target(_uid(ev)))
     elif kind == "silence":
-        _set(hearing=False)
+        take_target(_uid(ev))
+        publish()
     elif kind == "error":
         pl.log("voice", "helper:", ev.get("error"))
-        _set(error=str(ev.get("error") or "")[:300], hearing=False)
+        if _uid(ev) is not None:
+            take_target(_uid(ev))
+        _set(error=str(ev.get("error") or "")[:300])
 
 
 def _read(proc):
+    """The helper's events, for as long as it is the current one: a helper that was replaced is heard no more."""
     try:
         with proc.stdout:
             for line in proc.stdout:
+                if _proc[0] is not proc:
+                    break
                 try:
                     ev = json.loads(line)
                 except ValueError:
@@ -310,42 +346,137 @@ def _read(proc):
         pass
 
 
-def start_helper():
-    py = _helper().venv_python(home())
-    log = open(os.path.join(home(), "helper.log"), "ab")
+def pidfile():
+    return os.path.join(home(), "helper.pid")
+
+
+def _is_our_helper(pid):
+    """pid is still a voice helper for this home (not a process that got its number since)."""
     try:
-        proc = subprocess.Popen([py, "-I", helper_path(), "listen", "--home", home()], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1, cwd=home())
-    finally:
-        log.close()
-    _proc[0] = proc
-    pl.log("voice", "helper started, pid", proc.pid)
-    _set(helper="starting")
-    threading.Thread(target=_read, args=(proc,), name="voice-helper", daemon=True).start()
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return os.path.basename(helper_path()) in cmd and " listen " in cmd and home() in cmd
+
+
+def _kill_group(pid, proc=None):
+    """End pid's process group (the helper and any whisper-cli it started): TERM, then KILL. proc, when it is ours,
+    is reaped as it ends, so its group can empty."""
+    if not hasattr(os, "killpg"):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except OSError:
+            return  # gone
+        end = time.time() + 2
+        while time.time() < end:
+            if proc is not None:
+                proc.poll()
+            try:
+                os.killpg(pid, 0)
+            except OSError:
+                return
+            time.sleep(0.05)
+
+
+def kill_orphan():
+    """A helper an earlier daemon (or a lost start) left running: end it, so its microphone closes."""
+    with _life:
+        try:
+            with open(pidfile()) as f:
+                pid = int(f.read().split()[0])
+        except (OSError, ValueError, IndexError):
+            return False
+        cur = _proc[0]
+        if cur is not None and cur.pid == pid:
+            return False
+        found = _is_our_helper(pid)
+        if found:
+            pl.log("voice", "ending a voice helper left running, pid", pid)
+            _kill_group(pid)
+        try:
+            os.remove(pidfile())
+        except OSError:
+            pass
+        return found
+
+
+def start_helper():
+    with _life:
+        if _proc[0] is not None and _proc[0].poll() is None:
+            return  # one is running: never a second
+        kill_orphan()
+        py = _helper().venv_python(home())
+        log = open(os.path.join(home(), "helper.log"), "ab")
+        try:
+            # Its own process group, so stopping it ends whisper-cli too.
+            proc = subprocess.Popen([py, "-I", helper_path(), "listen", "--home", home()], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1, cwd=home(),
+                                    start_new_session=os.name != "nt")
+        finally:
+            log.close()
+        _proc[0] = proc
+        try:
+            with open(pidfile(), "w") as f:
+                f.write(str(proc.pid))
+        except OSError as err:
+            pl.log("voice", "couldn't write helper.pid:", err)
+        pl.log("voice", "helper started, pid", proc.pid)
+        _set(helper="starting")
+        threading.Thread(target=_read, args=(proc,), name="voice-helper", daemon=True).start()
 
 
 def stop_helper():
-    proc, _proc[0] = _proc[0], None
-    if proc is None:
-        return
-    try:
-        proc.stdin.close()  # the helper ends when its stdin closes
-        proc.wait(3)
-    except (OSError, subprocess.SubprocessError):
+    with _life:
+        proc, _proc[0] = _proc[0], None
+        if proc is None:
+            kill_orphan()
+            return
         try:
-            proc.kill()
+            proc.stdin.close()  # the helper ends when its stdin closes
         except OSError:
             pass
-    pl.log("voice", "helper stopped")
-    _set(helper="off", hearing=False)
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            pass
+        if os.name != "nt":
+            _kill_group(proc.pid, proc)  # it didn't end, or left a whisper-cli behind
+        elif proc.poll() is None:
+            proc.kill()
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            pl.log("voice", "the helper hasn't ended yet, pid", proc.pid)
+        try:
+            os.remove(pidfile())
+        except OSError:
+            pass
+        with _lock:
+            _locked.clear()
+        pl.log("voice", "helper stopped")
+        _set(helper="off", hearing=False)
 
 
 def tick():
-    """Start, restart (with a growing wait) or stop the helper to match the settings."""
+    """Start, restart (with a growing wait) or stop the helper to match the settings. One caller at a time: the
+    supervisor, a settings change and the end of an install may all call it at once."""
+    with _life:
+        _tick()
+
+
+def _tick():
     proc = _proc[0]
     if not wanted():
         if proc is not None:
             stop_helper()
+        elif os.path.exists(pidfile()):
+            kill_orphan()
         elif state["helper"] not in ("off",) and not _installing[0]:
             _set(helper="off", hearing=False)
         return
@@ -357,6 +488,10 @@ def tick():
             proc.stdin.close()
         except OSError:
             pass
+        if os.name != "nt":
+            _kill_group(proc.pid, proc)  # anything it left in its group (a whisper-cli)
+        with _lock:
+            _locked.clear()
         _fails[0] += 1
         wait = min(RESTART_MAX_S, 2 ** min(_fails[0], 6))
         _next_start[0] = time.time() + wait
@@ -387,6 +522,10 @@ def start():
         return
     _started[0] = True
     os.makedirs(home(), exist_ok=True)
+    try:
+        kill_orphan()  # one an earlier daemon left listening
+    except Exception as err:
+        pl.log("voice", "couldn't check for a helper left running:", repr(err))
     publish()
     threading.Thread(target=supervise, name="voice", daemon=True).start()
 

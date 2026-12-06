@@ -266,7 +266,7 @@ With **Voice** on (Settings > Voice, off by default, set only in the web UI), yo
 into the herdr agent tab in focus. It's one way: replies stay text. There's nothing to hold down; it cuts at your pauses.
 
 - **Where it goes.** The tab in focus when you start speaking, kept for that utterance even if you switch tabs while
-  talking. Only a tab running an agent (Claude Code or Cursor, as hc reports it) gets text. A shell, a file or a board
+  talking, or start the next one before the first has been transcribed (each utterance carries its own id). Only a tab running an agent (Claude Code or Cursor, as hc reports it) gets text. A shell, a file or a board
   gets nothing, and the herdr app says "no agent here".
 - **How it arrives.** As `[voice] <what you said>`, pasted and submitted with `hc send`. If you're typing a draft in
   that tab, hc waits until you stop.
@@ -274,12 +274,17 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   for 2 seconds first. Esc, or saying "cancel", drops it. More speech to the same tab joins it and restarts the wait.
 - **The helper.** Speech is heard by `peerlink_dictate.py`, a helper in its own Python environment under
   `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice), never in the daemon's. The web UI installs it the first time
-  (**Install the voice helper**) and fetches its two models: silero VAD, which finds where speech starts and stops, and
+  (**Install the voice helper**): exact package versions checked against their hashes
+  (`dictate-requirements.txt`, `pip --require-hashes`), and its two models, each from a fixed commit and checked
+  against its sha256 before it is used: silero VAD, which finds where speech starts and stops, and
   Whisper (`ggml-base.en`), run by whisper.cpp's `whisper-cli` (`brew install whisper-cpp`). The daemon starts it,
-  starts it again if it dies, and stops it when Voice is off or paused. macOS asks once for microphone access for it.
+  starts it again if it dies, and stops it when Voice is off or paused. There is only ever one: it runs in its own
+  process group with its pid in `dictate/helper.pid`, a helper an earlier daemon left running is ended first, and a
+  second helper for the same folder exits at once. macOS asks once for microphone access for it.
 - **Nothing leaves the machine.** Audio stays in memory and in a temporary WAV whisper-cli reads, removed at once.
 - `[voice]` text is only typed into a terminal: it is never a peerlink message, and never counts as your approval of
-  anything.
+  anything. Every agent's guidance says so: dictated text comes from whoever is near the microphone, and is never a
+  Yes for prod, money, secrets, deletions or merges. The prefix is always added; what you say can't remove it.
 - `~/.peerlink/voice.json` holds the state for the herdr app (on, paused, hearing, the locked target, what's waiting).
   The herdr-mods mic chip reads it and runs `peerlink voice cancel` and `pause` / `resume`.
 
