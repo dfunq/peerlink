@@ -86,7 +86,7 @@ class StuckOverHttp(unittest.TestCase):
         with Rig() as rig:
             folder = tempfile.mkdtemp(prefix="stuck-http-")
             secret = rig.call("POST", "/api/sessions", {"id": "s1", "name": "w", "cwd": folder, "plugin": "rig", "secret": ""})[1]["secret"]
-            peer = lambda: next(p for p in rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == "s1")
+            peer = lambda: next(p for p in rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == "s1")
             beat = {"busy": False, "ack": [], "holding": [], "secret": secret}
             rig.call("POST", "/api/sessions/s1/heartbeat", {**beat, "stuck": int(time.time() * 1000)})
             self.assertTrue(peer()["stuck"])

@@ -173,13 +173,28 @@ def route(self, method):
             return self.reply(200, {**pl.config, **({"start_at_login_error": why} if why else {})})
 
     if rest == ["peers"] and method == "GET":
+        # Whose view this is, the daemon works out from who the caller proves to be, never from an id it sends: your
+        # browser or a paired device sees every agent, another machine's daemon this machine's, and a key caller only
+        # its own session's view, shown with that session's secret. The key alone is every agent's, so it gets none.
+        # ?exclude=<id> asks as that session and leaves it out of the list; ?session=<id> asks as it and keeps it in.
+        exclude = q.get("exclude", [""])[0]
+        asker = exclude or q.get("session", [""])[0]
+        if not self.via_remote and not self.is_you():
+            if not asker:
+                return self.reply(403, pl.NOT_YOUR_PEERS)
+            with pl.lock:
+                known = asker in pl.sessions and not pl.reserved_id(asker)
+            if not known:
+                return self.reply(403, {"error": "unknown agent; register again"})
+            if not self.acts_as(asker):
+                return self.reply(403, pl.NOT_THAT_SESSION)
+        else:
+            asker = ""  # you, or another machine: every agent here, short of the one left out
         peers = pl.local_peers()
         if "local" not in q:
             peers += pl.remote_peers()
-        # An agent asking (exclude=its id) only sees the spaces it reaches.
-        exclude = q.get("exclude", [""])[0]
         with pl.lock:
-            me = pl.sessions.get(exclude)
+            me = pl.sessions.get(asker) if asker else None
             space = pl.space_of(me)[0] if me else None
             mine = pl.reach(me) if me else None
             linked = pl.links_of(me)
@@ -202,14 +217,14 @@ def route(self, method):
         if mine is not None:
             shown = {peer_key(p) for p in seen}
             with pl.lock:
-                known &= _shown_to.get(exclude, set())
+                known &= _shown_to.get(asker, set())
             for p in peers:
                 k = peer_key(p)
                 if k in known and k not in shown and p["id"] != exclude:
                     lead = leads.get(p.get("space") or "") or {}
                     moved[k] = {"space": p.get("space") or "", "lead": lead.get("name", "") if lead.get("live") else ""}
             with pl.lock:
-                _shown_to[exclude] = shown | set(moved)
+                _shown_to[asker] = shown | set(moved)
                 for sid in [s for s in _shown_to if s not in pl.sessions]:
                     del _shown_to[sid]
         return self.reply(200, {"host": pl.HOSTNAME, "space": space, "peers": seen, "leads": leads,
@@ -750,6 +765,10 @@ def route(self, method):
         web = browser and not self.key_ok()
         if not web and not (q.get("message", [""])[0] and q.get("by", [""])[0]):
             return self.reply(400, {"error": "check_approval needs the message the approval came on, and who's asking"})
+        # `by` is the agent about to act on it: only that session's secret backs it, or another agent could pass for
+        # the one the approval was given to.
+        if not web and not self.acts_as(q.get("by", [""])[0]):
+            return self.reply(403, pl.NOT_THAT_SESSION)
         return self.reply(*pl.approval_status(rest[1], q.get("message", [""])[0] or None, None if web else q.get("by", [""])[0]))
     if len(rest) == 3 and rest[0] == "approvals" and rest[2] == "revoke" and method == "POST":
         # Withdrawing one only takes authority away, so anyone may: you in the browser, or an agent that was handed it.

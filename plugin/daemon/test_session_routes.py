@@ -23,7 +23,7 @@ class SessionRoutes(unittest.TestCase):
         self.assertTrue(self.a.secret and self.b.secret)
 
     def space_of(self, agent):
-        return next(p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == agent.sid).get("space")
+        return next(p for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == agent.sid).get("space")
 
     def test_another_agent_cant_move_a_session_or_read_its_config(self):
         before = self.space_of(self.b)
@@ -224,7 +224,7 @@ class McpSessions(unittest.TestCase):
 
     def test_another_key_holder_cant_move_rename_or_steer_it(self):
         self.mcp.heartbeat()
-        before = next(p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == self.mcp.id)
+        before = next(p for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == self.mcp.id)
         for caller in (self.other.call, self.rig.call):
             for method, route, body in (("POST", "space", {"space": "stolen"}), ("POST", "space-file", {"space": "stolen"}),
                                         ("POST", "rename", {"name": "taken"}), ("POST", "heartbeat", {"busy": True}),
@@ -234,7 +234,7 @@ class McpSessions(unittest.TestCase):
                     path = f"/api/sessions/{self.mcp.id}" + (f"/{route}" if route else "")
                     code, out = caller(method, path, body)
                     self.assertEqual(code, 403, out)
-        after = next(p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == self.mcp.id)
+        after = next(p for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == self.mcp.id)
         self.assertEqual((after["name"], after.get("space")), (before["name"], before.get("space")))
         # Its own call, with its secret, goes through.
         code, out = self.mcp.call("POST", f"/api/sessions/{self.mcp.id}/rename", {"name": "voice2"})

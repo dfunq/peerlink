@@ -1,6 +1,6 @@
 # peerlink protocol
 
-**Protocol version 1.** This describes what peerlink 0.10 does today: its objects, the daemon's HTTP API, the
+**Protocol version 2.** This describes what peerlink 0.12 does today: its objects, the daemon's HTTP API, the
 web UI's event stream, the MCP tools agents get, how messages are delivered, and the adapter contract of the planned
 rewrite (a small core, with herdr and plain Claude Code as adapters). What isn't built yet is marked **planned**.
 
@@ -89,7 +89,7 @@ you pick one), `archived_spaces` (spaces whose herdr space closed) and `herdr_sl
 number, for the second and later unnamed Claude terminals in one tab) and `herdr_owners` (terminal address to the agent
 of the first session that registered in it: only that agent follows the terminal's tab). A name a herdr rename freed is
 kept for its agent for a day in `name_holds`. Refs aren't shown or set through the HTTP API in
-protocol version 1.
+protocol version 2.
 
 ## Runtime
 
@@ -190,14 +190,14 @@ that isn't a registered session.
 
 | Route | What |
 | --- | --- |
-| `GET /peers` | live agents here and on linked machines (`?exclude=`, `?local=`); a remote daemon gets this machine's only. `?known=a,b@host` (with `exclude`): `moved` gives `{space, lead}` for each named peer that still runs but is out of the asker's view. Only names this daemon listed in that agent's previous answer count |
+| `GET /peers` | live agents here and on linked machines (`?local=` for this machine's only). Whose view it is comes from the caller: your browser or a paired device gets every agent, a remote daemon this machine's, and a key caller its own session's view, with `?exclude=<id>` (itself left out) or `?session=<id>` (itself kept) and that session's secret; with no session, or one it can't back, 403. Protocol 1 gave the key alone the unfiltered list. `?known=a,b@host` (with `exclude`): `moved` gives `{space, lead}` for each named peer that still runs but is out of the asker's view. Only names this daemon listed in that agent's previous answer count |
 | `POST /messages` | send: `{from, to, text, expects_reply, reply_to, kind, options, files, ...}`; also how remote daemons deliver |
 | `GET /messages?session={sid}` | that session's own mail, with its secret. Without `session`: **owner**, the whole log |
 | `GET /conversation` | **owner**: two parties' messages |
 | `GET /inbox?session={sid}`, `POST /inbox` | what waits on a session; without `session`, **owner**: what waits on you |
 | `POST /web/send` | **owner**: a message in your name |
 | `GET /decide`, `POST /decide` | a pending yes/no you're asked (spawns, schedules, rule changes) |
-| `GET /approvals/{id}`, `POST /approvals/{id}/revoke` | a delegated approval (`check_approval`) |
+| `GET /approvals/{id}`, `POST /approvals/{id}/revoke` | a delegated approval (`check_approval`); a key caller's `?by=<id>` takes that session's secret |
 
 ### Spaces and agents (owner)
 
