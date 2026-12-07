@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.39'
+const DAEMON_VERSION = '0.12.40'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -519,22 +519,50 @@ let secretKeptFor = ''
 const secretsOf = async ($: EngineInterface) => ((await $.store.get('secrets').catch(() => undefined)) ?? {}) as Record<string, string | KeptSecret>
 const keptSecret = (kept: string | KeptSecret | undefined) => (typeof kept === 'string' ? kept : kept?.s) ?? ''
 
-async function keepSecret($: EngineInterface, given: string) {
+// Writes are a compare-and-set on the version read, because sessions share the store: two that read it at once and
+// both wrote would each drop the other's entry. A write that lost reads again. An engine without versions (an older
+// Claude Code, whose read answers the value alone) writes plainly, as before.
+async function writeSecret($: EngineInterface, given: string, now: number) {
+  for (let tries = 0; tries < 5; tries++) {
+    // A versioned read may write, so it can fail as a write does (the store's lock not got in time). An older engine
+    // may also refuse the option itself, so read plainly then: failing every write would keep no secret at all.
+    const held = (await $.store
+      .get('secrets', { isVersioned: true })
+      .catch(() => $.store.get('secrets'))
+      .catch(() => null)) as { value: unknown; version: number } | null
+    if (held === null) return false
+    const versioned = typeof held?.version === 'number'
+    const kept = ((versioned ? held!.value : held) ?? {}) as Record<string, string | KeptSecret>
+    const fresh: Record<string, KeptSecret> = {}
+    for (const [id, v] of Object.entries(kept)) {
+      if (id === sessionId || !v) continue
+      if (typeof v === 'string') fresh[id] = { s: v, at: now }
+      else if (typeof v.s === 'string' && now - v.at < SECRET_KEPT_MS) fresh[id] = v
+    }
+    fresh[sessionId] = { s: given, at: now }
+    if (!versioned) return $.store.set('secrets', fresh).then(() => true, () => false)
+    const res = (await $.store.set('secrets', fresh, { ifVersion: held!.version }).catch(() => null)) as { isSet?: boolean } | null | undefined
+    if (res === null) return false
+    if (res?.isSet !== false) return true
+  }
+  return false
+}
+
+async function keepSecret($: EngineInterface, given: string, missing = false) {
   const now = await $.clock.now()
   const same = given === secret && secretKeptFor === sessionId
   secret = given
-  if (same && now - secretKeptAt < SECRET_RENEW_MS) return
-  const kept = await secretsOf($)
-  const fresh: Record<string, KeptSecret> = {}
-  for (const [id, v] of Object.entries(kept)) {
-    if (id === sessionId || !v) continue
-    if (typeof v === 'string') fresh[id] = { s: v, at: now }
-    else if (typeof v.s === 'string' && now - v.at < SECRET_KEPT_MS) fresh[id] = v
-  }
-  fresh[sessionId] = { s: given, at: now }
+  if (same && !missing && now - secretKeptAt < SECRET_RENEW_MS) return
+  if (!(await writeSecret($, given, now))) return
   secretKeptAt = now
   secretKeptFor = sessionId
-  await $.store.set('secrets', fresh).catch(() => undefined)
+}
+
+// At each heartbeat: another session's write may have dropped this one's entry (an older plugin's plain write, or one
+// that raced), so a reload would find no secret. Put it back if it's missing or not ours; otherwise renew it hourly.
+async function checkSecret($: EngineInterface) {
+  const missing = secretKeptFor === sessionId && keptSecret((await secretsOf($))[sessionId]) !== secret
+  await keepSecret($, secret, missing)
 }
 
 // `succeeds`: the session id this conversation ran under before a /clear or resume, whose messages it takes over.
@@ -1013,8 +1041,8 @@ async function poll($: EngineInterface) {
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
     res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, marked: cfg?.delivery_mark || undefined, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
     if (!res.ok) unacked.push(...ack)
-    // A long-running session renews its kept secret, so a reload a week from now still finds it.
-    else if (secret) await keepSecret($, secret)
+    // A long-running session renews its kept secret, and puts it back if another session's write dropped it.
+    else if (secret) await checkSecret($)
   } catch {
     await ensureDaemon($)
     await announce($)

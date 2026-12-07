@@ -22,7 +22,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
     const body = e.init?.body ? JSON.parse(e.init.body) : undefined
     posted.push({ path, body, search: new URL(e.url).search, headers: e.init?.headers })
     const ok = (data: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(data) } })
-    if (path === '/api/health') return ok({ ok: true, version: '0.12.39', code: posted.some(p => p.path === '/api/shutdown') ? 'new' : state.code })
+    if (path === '/api/health') return ok({ ok: true, version: '0.12.40', code: posted.some(p => p.path === '/api/shutdown') ? 'new' : state.code })
     if (state.forget && path.endsWith('/heartbeat') && 'busy' in body) {
       state.forget = false
       return { value: { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: 'unknown agent; register again' }) } }
@@ -74,7 +74,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
   return { posted, peers, summaries, state }
 }
 
-function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', installed = '', commits = '', fingerprint = '', pythons = ['python3'], codeAt = {} as Record<string, string>, files = {} as Record<string, string>, transcripts = [] as { name: string; title: string; ageMs: number }[], env = {} as Record<string, string> } = {}) {
+function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', installed = '', commits = '', fingerprint = '', pythons = ['python3'], codeAt = {} as Record<string, string>, files = {} as Record<string, string>, transcripts = [] as { name: string; title: string; ageMs: number }[], env = {} as Record<string, string>, unversioned = false } = {}) {
   const clock = mock.clock(on, { now: 1_000_000 })
   const calls = { model: 0 }
   const ids = { current: 'me-session' }
@@ -90,10 +90,23 @@ function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', 
   const where = { root: '/Users/x/r/web' }
   on('session.root', () => ({ value: where.root }))
   const store: Record<string, unknown> = {}
-  on('store.get', (_: any, e: any) => ({ value: store[e.key ?? e] }))
+  // Versioned as the engine's: each write moves a key's version, and a conditional write lands only at the version read.
+  const versions: Record<string, number> = {}
+  // unversioned: an older Claude Code, whose read takes the key alone and refuses an options argument.
+  on('store.get', (_: any, e: any) => {
+    if (e.isVersioned && unversioned) throw new Error('unknown option isVersioned')
+    return e.isVersioned ? { value: store[e.key], version: versions[e.key] ?? 0 } : { value: store[e.key ?? e] }
+  })
+  // Another session's write, landing between this one's read and its write (once).
+  const race = { key: '', before: undefined as undefined | ((write: (key: string, value: unknown) => void) => void) }
   on('store.set', (_: any, e: any) => {
+    const other = e.key === race.key ? race.before : undefined
+    if (other) race.before = undefined
+    other?.((key, value) => { store[key] = value; versions[key] = (versions[key] ?? 0) + 1 })
+    if (e.ifVersion !== undefined && e.ifVersion !== (versions[e.key] ?? 0)) return { value: { isSet: false, version: versions[e.key] ?? 0 } }
     store[e.key] = e.value
-    return { value: undefined }
+    versions[e.key] = (versions[e.key] ?? 0) + 1
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: versions[e.key] } }
   })
   on('session.repo', () => ({ value: { root: '/Users/x/r/web', remote: null, internal: false, name: null } }))
   on('session.model', () => ({ value: 'opus' }))
@@ -173,7 +186,7 @@ function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', 
       calls.model++
       return { value: { isAnswered: true, text, usage: {} } }
     })
-  return { clock, calls, answer, writes, ids, pinned, git, where, woke, submits, limits, tools, ran, usage, proc, store, said }
+  return { clock, calls, answer, writes, ids, pinned, git, where, woke, submits, limits, tools, ran, usage, proc, store, said, race }
 }
 
 
@@ -1116,13 +1129,13 @@ test('on a machine whose Python 3 is py -3, as Windows often has, the daemon run
 // The installed copy and the marketplace's, as /peerlink update compares them after Claude Code says it's up to date.
 function copies(on: any, { installed = 'a', market = 'a', hooks = 'same', marketHooks = 'same', source = 'github', sep = '/', entry = undefined as any }) {
   const path = (...p: string[]) => p.join(sep)
-  const installPath = path(sep === '/' ? '' : 'C:', 'x', 'cache', 'peerlink', '0.12.39')
+  const installPath = path(sep === '/' ? '' : 'C:', 'x', 'cache', 'peerlink', '0.12.40')
   const installLocation = path(sep === '/' ? '' : 'C:', 'x', 'marketplaces', 'peerlink')
   engine(on, {
     fingerprint: 'a',
     codeAt: { [`${installPath}/daemon/peerlinkd.py`]: installed, [`${installLocation}/plugin/daemon/peerlinkd.py`]: market },
     files: {
-      '/Users/x/.claude/plugins/installed_plugins.json': JSON.stringify({ version: 2, plugins: { 'peerlink@peerlink': [{ version: '0.12.39', installPath }] } }),
+      '/Users/x/.claude/plugins/installed_plugins.json': JSON.stringify({ version: 2, plugins: { 'peerlink@peerlink': [{ version: '0.12.40', installPath }] } }),
       '/Users/x/.claude/plugins/known_marketplaces.json': JSON.stringify({ peerlink: { source: { source }, installLocation } }),
       [`${installPath}/hooks/register.tsx`]: hooks,
       [`${installLocation}/plugin/hooks/register.tsx`]: marketHooks,
@@ -1602,7 +1615,7 @@ test('a session says which plugin and daemon versions it runs', async ($, on) =>
   on('ui.log', (_: any, e: any) => { logged.push(e.text); return { value: undefined } })
   fakeDaemon(on)
   await $.session.start(START)
-  expect(logged.some(l => l.startsWith('peerlink 0.12.39 · daemon 0.12.39 · web'))).toBe(true)
+  expect(logged.some(l => l.startsWith('peerlink 0.12.40 · daemon 0.12.40 · web'))).toBe(true)
 })
 
 test('two sessions in a lead folder both sit with the parent; the space is listed once', async ($, on) => {
@@ -1643,7 +1656,7 @@ test('an agent is known by its project root, not the folder its shell moved to',
   const reg = daemon.posted.find(p => p.path === '/api/sessions')!.body
   expect(reg.cwd).toBe('/Users/x/r/web')
   expect(reg.name).toBe('web')
-  expect(reg.plugin).toBe('0.12.39')
+  expect(reg.plugin).toBe('0.12.40')
 })
 
 test('an agent registers again under the folder it started in, wherever the host has moved its root since', async ($, on) => {
@@ -1909,6 +1922,47 @@ test('a reloaded plugin finds its session\'s secret however many sessions starte
   expect(kept['me-session']).toEqual({ s: 'kept', at: 1_000_000 })
 })
 
+test('two sessions writing their secrets at once both keep them: the one whose write lost reads again', async ($, on) => {
+  const { store, race } = engine(on)
+  store.secrets = { 'earlier': { s: 'e', at: 999_000 } }
+  // Another session read the store when this one did, and writes first: its entry lands, and this one's write misses.
+  race.key = 'secrets'
+  race.before = write => write('secrets', { 'earlier': { s: 'e', at: 999_000 }, 'other-session': { s: 'o', at: 999_500 } })
+  const daemon = fakeDaemon(on, 1, null, [], { secret: 's3cret' })
+  await $.session.start(START)
+  expect(daemon.posted.find(p => p.path === '/api/sessions')).toBeTruthy()
+  expect(store.secrets).toEqual({
+    'earlier': { s: 'e', at: 999_000 },
+    'other-session': { s: 'o', at: 999_500 },
+    'me-session': { s: 's3cret', at: 1_000_000 },
+  })
+})
+
+test('an older engine that refuses a versioned read still keeps the secret, with a plain read and write', async ($, on) => {
+  const { store } = engine(on, { unversioned: true })
+  store.secrets = { 'other-session': { s: 'o', at: 999_500 } }
+  fakeDaemon(on, 1, null, [], { secret: 's3cret' })
+  await $.session.start(START)
+  expect(store.secrets).toEqual({ 'other-session': { s: 'o', at: 999_500 }, 'me-session': { s: 's3cret', at: 1_000_000 } })
+})
+
+test('a heartbeat puts back this session\'s secret when another session\'s write dropped it', async ($, on) => {
+  const { clock, store } = engine(on)
+  fakeDaemon(on, 1, null, [], { secret: 's3cret' })
+  await $.session.start(START)
+  expect((store.secrets as any)['me-session']).toEqual({ s: 's3cret', at: 1_000_000 })
+  // A session that read the store before this one wrote (or an older plugin's plain write) writes it without this entry.
+  store.secrets = { 'other-session': { s: 'o', at: 1_000_000 } }
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(store.secrets).toEqual({ 'other-session': { s: 'o', at: 1_000_000 }, 'me-session': { s: 's3cret', at: 1_600_000 } })
+  // While it stands, a heartbeat within the hour leaves the store alone.
+  const before = JSON.stringify(store.secrets)
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(JSON.stringify(store.secrets)).toBe(before)
+})
+
 test('a running session renews its kept secret, and one not renewed for a week is let go', async ($, on) => {
   const { clock, store } = engine(on)
   const week = 7 * 86400000
@@ -1939,7 +1993,7 @@ for (const reason of ['prompt_input_exit', 'other'])
     expect(gone[0].search).toBe(`?reason=${reason}`)
   })
 
-for (const [installed, reloads] of [['0.12.40', true], ['0.12.39', false]] as const)
+for (const [installed, reloads] of [['0.12.41', true], ['0.12.40', false]] as const)
   test(`with ${installed} installed, an agent ${reloads ? 'queues a reload of itself' : 'stays as it is'}`, async ($, on) => {
     const { clock } = engine(on, { installed })
     const daemon = fakeDaemon(on)
