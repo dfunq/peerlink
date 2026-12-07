@@ -1244,8 +1244,7 @@ class ModelSwitchTest(unittest.TestCase):
             self.assertEqual(d.config["voice_model"], "base.en", "the old model until the new one is here")
             self.assertTrue(self.until(lambda: voice.snapshot()["fetch"] and voice.snapshot()["fetch"]["done"] == 1))
             self.assertEqual(voice.choose_model("large-v3-turbo")[0], 409, "one fetch at a time")
-            self.assertTrue(self.until(lambda: d.config["voice_model"] == "small.en"))
-            self.assertIsNone(voice.snapshot()["fetch"])
+            self.assertTrue(self.until(lambda: d.config["voice_model"] == "small.en" and voice.snapshot()["fetch"] is None))
             self.assertEqual(voice.helper_args()[2], "small.en", "the helper is started again with it")
         try:
             os.remove(voice._helper().model_path(voice.home(), "small.en"))
