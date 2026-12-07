@@ -36,6 +36,10 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import quote
 
+if os.environ.get("PEERLINK_LAUNCH_GUARD"):  # a test rig's daemon: refuse any real claude, hc, tmux or Terminal
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import launchguard  # noqa: E402,F401  (installs itself from that variable)
+
 if os.name == "nt":
     # The daemon has no console on Windows (it's started detached), so each console program it runs (hc, tasklist,
     # git, powershell) would open a window of its own that flashes on screen. Run them windowless, unless the caller
@@ -93,7 +97,7 @@ CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py"
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
               "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py",
-              "voice.py", "peerlink_dictate.py", "dictate-requirements.txt")
+              "voice.py", "peerlink_dictate.py", "dictate-requirements.txt", "launchguard.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())

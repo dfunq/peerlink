@@ -22,6 +22,8 @@ import uuid
 import weakref
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import testdirs  # noqa: E402,F401  (temp folders under the run's root, and the launch guard)
 DAEMON = os.path.join(HERE, "peerlinkd.py")
 
 
@@ -57,7 +59,8 @@ class Rig:
         # env turns it off: with it the daemon starts no real claude, and finds hc only where PEERLINK_HC points.
         self.env = {**inherited, "PEERLINK_HOME": self.home, "PEERLINK_PORT": str(self.port), "PEERLINK_REDELIVER_S": "1",
                     "PYTHONUNBUFFERED": "1", "PEERLINK_TEST": "1", "PEERLINK_CLAUDE": self.claude,
-                    "PEERLINK_TEST_LAUNCH": os.path.join(self.home, "launched.jsonl"), **(env or {}), "PEERLINK_NO_LAUNCH": "1"}
+                    "PEERLINK_TEST_LAUNCH": os.path.join(self.home, "launched.jsonl"), **(env or {}), "PEERLINK_NO_LAUNCH": "1",
+                    "PEERLINK_LAUNCH_GUARD": testdirs.ROOT}
         # Fast enough that a scenario doesn't wait on wall-clock defaults; nothing here is what a scenario is about.
         self.config = {"rate_limit_per_min": 1000, "wake_for": "needed", "peer_ttl_s": 30, "use_herdr": False, **(config or {})}
         self.proc = self.cookie = None

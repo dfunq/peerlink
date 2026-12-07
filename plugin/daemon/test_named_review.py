@@ -49,6 +49,14 @@ class InProcess(unittest.TestCase):
 
 
 class StartTest(InProcess):
+    def setUp(self):
+        super().setUp()
+        # These tests drive launch() itself, with every launcher stubbed: turn off the test run's no-launch default
+        # (launchguard still refuses any real claude, hc or tmux).
+        p = unittest.mock.patch.dict(os.environ, {"PEERLINK_NO_LAUNCH": ""})
+        p.start()
+        self.addCleanup(p.stop)
+
     def terminal_script(self, inner, declares=""):
         """The AppleScript a start on macOS with neither herdr nor tmux runs."""
         ran = []

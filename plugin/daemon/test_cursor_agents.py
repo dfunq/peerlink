@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,6 +157,13 @@ class ArgvTest(unittest.TestCase):
 
 
 class RuntimeTest(unittest.TestCase):
+    def setUp(self):
+        # These tests drive launch() itself, with every launcher stubbed: turn off the test run's no-launch default
+        # (launchguard still refuses any real claude, hc or tmux).
+        p = unittest.mock.patch.dict(os.environ, {"PEERLINK_NO_LAUNCH": ""})
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_runtime_defaults_to_claude(self):
         self.assertEqual(d.clean_runtime(None), {"harness": "claude-code", "model": "", "local": False})
         self.assertEqual(d.clean_runtime({})["harness"], "claude-code")

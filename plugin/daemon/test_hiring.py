@@ -792,6 +792,11 @@ class WorktreeRootOnlyFromYourBrowser(unittest.TestCase):
 
 class HerdrLaunchTest(unittest.TestCase):
     def setUp(self):
+        # These tests drive launch() itself, with every launcher stubbed: turn off the test run's no-launch default
+        # (launchguard still refuses any real claude, hc or tmux).
+        p = unittest.mock.patch.dict(os.environ, {"PEERLINK_NO_LAUNCH": ""})
+        p.start()
+        self.addCleanup(p.stop)
         # No login shell to ask about an alias, unless a test says otherwise; no herdr app to name tabs.
         # Not on Windows either, whatever this runs on: that path has its own test.
         for target, fake in (("user_shell", lambda: ""), ("name_herdr_tab", lambda *a: None), ("IS_WINDOWS", False)):

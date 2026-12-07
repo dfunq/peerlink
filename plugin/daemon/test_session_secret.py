@@ -9,6 +9,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends; no real claude starts)
 
 from rig import Rig  # noqa: E402
 
