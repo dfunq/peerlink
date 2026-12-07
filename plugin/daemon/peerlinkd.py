@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.37"
+VERSION = "0.12.38"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -1449,6 +1449,126 @@ def note_lone_leads():
                      prefer=lead_rec(space))
         log("lead", space, "->", cwd, "(only agent)")
 
+    offer_repins()
+
+
+# A pinned lead gone this long, with its stand-in running, is offered to you to re-pin. A test's daemon may say sooner.
+REPIN_AFTER_S = float(os.environ.get("PEERLINK_TEST_REPIN_AFTER_S") or LEAD_GRACE_S) if TEST_MODE else LEAD_GRACE_S
+repin_offers = {}  # space -> {"sid", "agent", "name", "lead", "channel_id", "message_id"}: offered once each
+
+
+def repin_candidate(space):
+    """The live agent you're offered to make a space's lead again (i94): its pinned lead's agent has been gone
+    REPIN_AFTER_S, and exactly one standing agent (never a worker) runs in the lead's folder under the lead's name, or
+    that name with a -N a clash added. None otherwise. Offered only: no agent makes itself a lead. With the lock held."""
+    entry = (config.get("space_leads") or {}).get(space) or {}
+    pinned = entry.get("agent") or ""
+    a = agents.get(pinned)
+    if not a or a.get("declared") or entry.get("how") not in ("set", "only") or not entry.get("cwd") or agent_session(pinned):
+        return None
+    if time.time() - max(a.get("seen") or 0, DAEMON_START) < REPIN_AFTER_S:
+        return None
+    name = re.escape(str(a.get("name") or "").lower())
+    found = [r for r in sessions.values() if name and is_live(r) and r.get("agent") and r["agent"] != pinned and not worker_spawn(r)
+             and same_folder(r.get("cwd") or "", entry["cwd"]) and re.fullmatch(name + r"(-\d+)?", display_name(r).lower())]
+    return found[0] if len(found) == 1 else None
+
+
+def offer_repins():
+    """Tell you, once per space and agent, when a space's lead is gone and one agent stands in for it by name, with a
+    one-click re-pin in the web UI (the lead's row) and on chat. An offer no longer true is withdrawn. With the lock held."""
+    posts = []
+    for space in sorted(set((config.get("space_leads") or {})) | set(repin_offers)):
+        cand = repin_candidate(space)
+        was = repin_offers.get(space)
+        if was and (not cand or cand["id"] != was["sid"]):
+            repin_offers.pop(space)
+            if was.get("message_id"):
+                posts.append((was["channel_id"], None, was["message_id"]))
+            was = None
+        if not cand or was:
+            continue
+        lead = agents[config["space_leads"][space]["agent"]]
+        offer = repin_offers[space] = {"sid": cand["id"], "agent": cand["agent"], "name": display_name(cand), "lead": lead["id"]}
+        gone = idle_text(time.time() - max(lead.get("seen") or 0, DAEMON_START))
+        text = (f"The {space} space's lead, {lead.get('name')} ({lead['id']}), has been gone {gone}, and {offer['name']} "
+                f"({cand['agent']}) runs in its folder under its name, likely the same lead started again as a new agent. "
+                f"Make {offer['name']} the {space} lead? Until you do, {space} has no lead to reach.")
+        log("lead", space, "offered to re-pin:", lead["id"], "->", cand["agent"], offer["name"])
+        msg = {"id": f"m{next_msg[0]}", "ts": time.time(), "from": "peerlink", "from_name": "peerlink", "from_host": HOSTNAME,
+               "to": "user", "to_name": USER_NAME, "from_cwd": "", "to_cwd": "", "from_space": "", "to_space": "",
+               "text": text + " Your user answers in the web UI (Re-pin, on the lead's row) or on chat.", "expects_reply": False,
+               "reply_to": None, "hops": 0, "status": "delivered", "v": 2}
+        next_msg[0] += 1
+        record(msg)
+        channel = approval_channel(cand)
+        if channel and chatlink.platform(channel) != "agents" and chat_ready(channel):
+            offer["channel_id"] = channel
+            posts.append((channel, (space, text), None))
+    if posts:
+        threading.Thread(target=post_repins, args=(posts,), name="repin-offer", daemon=True).start()
+
+
+def post_repins(posts):
+    """Post re-pin offers with their buttons, and take them off withdrawn ones. Called without the lock."""
+    for channel, what, gone in posts:
+        try:
+            if gone:
+                chat_clear_buttons(channel, gone)
+                continue
+            space, text = what
+            sent = chat_post(channel, text, None, choices(["Make it the lead", "Leave it"], f"pp:{space}"))
+            with lock:
+                if (repin_offers.get(space) or {}).get("channel_id") == channel:
+                    repin_offers[space]["message_id"] = sent
+        except ChatError as err:
+            log("lead", "re-pin offer post failed:", err)
+
+
+def repin_lead(space, sid, via):
+    """You take a re-pin offer (repin_candidate): the agent standing in for a gone lead leads its space again, moved
+    into that space first when it isn't there. Only the web UI and your chat call this, never an agent."""
+    space = clean_space(space)
+    with lock:
+        cand = repin_candidate(space)
+        if not cand or cand["id"] != sid:
+            return 409, {"error": "that offer isn't open anymore: set the lead on the space, as usual"}
+        entry = config["space_leads"][space]
+        old = entry.get("agent")
+        if space_of(cand)[0] != space:
+            config.setdefault("agent_spaces", {})[cand["agent"]] = space
+            config.setdefault("agent_space_by", {}).pop(cand["agent"], None)
+            config["sessions"].get(sid, {}).pop("started_in", None)
+            cand.pop("_space", None)
+        config["space_leads"][space] = {**entry, "cwd": cand.get("cwd") or entry["cwd"], "ts": time.time(), "agent": cand["agent"]}
+        save_config()
+        was = repin_offers.pop(space, None) or {}
+        parent = space_parent(space)
+        task_message(None, cand.get("cwd", ""), f"You lead the {space} space again, as your user set{' and speak for it in ' + parent if parent else ''}: "
+                     f"you took over from {(agents.get(old) or {}).get('name') or 'its last lead'}, which is gone. Work sent to the space "
+                     "comes to you: decide which agent owns it, delegate with send_message, and report the outcome to whoever asked.", prefer=cand)
+        log("lead", space, "re-pinned", old, "->", cand["agent"], display_name(cand), via)
+    if was.get("message_id"):
+        threading.Thread(target=post_repins, args=([(was["channel_id"], None, was["message_id"])],), daemon=True).start()
+    forget_spaces()
+    return 200, {"space": space, "lead": display_name(cand), "agent": cand["agent"]}
+
+
+def on_repin_press(press):
+    """Make it the lead, or Leave it, on a re-pin offer in your chat. The bot passes on only your presses."""
+    _, space, idx = (press["custom_id"].split(":") + ["", ""])[:3]
+    with lock:
+        offer = repin_offers.get(space)
+    if not offer or offer.get("channel_id") != press["channel_id"] or chatlink.platform(press["channel_id"]) == "agents":
+        chat_answer_press(press, "That offer isn't open anymore.")
+        return
+    chat_answer_press(press)
+    if idx != "0":
+        log("lead", space, "re-pin left as is by", chat_via(press["channel_id"], press["author"]))
+        return
+    code, out = repin_lead(space, offer["sid"], chat_via(press["channel_id"], press["author"]))
+    chat_post(press["channel_id"], f"{out['lead']} leads {space} again." if code == 200 else out["error"])
+
 
 def set_lead(space, cwd, sid=""):
     """You pick who leads a space (or clear it, cwd ''), in the web UI. `sid` names the agent, for a folder that
@@ -1597,8 +1717,9 @@ def delete_agent(aid):
     return 200, {"deleted": aid, "name": a.get("name", "")}
 
 
-def leads_view():
-    """Every space's lead for the web UI, an offline one too, so it stays pinned (greyed) at the top of its space."""
+def leads_view(repins=False):
+    """Every space's lead for the web UI, an offline one too, so it stays pinned (greyed) at the top of its space.
+    repins: with the agent you're offered to re-pin a gone lead to (offer_repins), for your own page only."""
     with lock:
         spaces = {space_of(r)[0] for r in sessions.values() if is_live(r)} | set(config.get("space_leads") or {})
         out = {}
@@ -1608,6 +1729,9 @@ def leads_view():
                 agent = lead_rec(space)
                 out[space] = {"cwd": folder, "how": how, "name": display_name(agent) if agent else folder_name(folder),
                               "live": bool(agent and space_of(agent)[0] == space), "parent": space_parent(space)}
+                offer = repin_offers.get(space) if repins else None
+                if offer:
+                    out[space]["repin"] = {"id": offer["sid"], "name": offer["name"]}
         return out
 
 
@@ -2135,7 +2259,7 @@ def snapshot():
                  if c.get("status") in ("active", "pending") or recent(c, now)][:200]
         status["limit"] = limit_view()
         offline = offline_agents()
-    return {"schedules": {"schedules": [sched_view(c) for c in sched]},"status": status, "peers": {"host": HOSTNAME, "peers": peers, "leads": leads_view(), "offline": offline}, "messages": {"messages": msgs},
+    return {"schedules": {"schedules": [sched_view(c) for c in sched]},"status": status, "peers": {"host": HOSTNAME, "peers": peers, "leads": leads_view(repins=True), "offline": offline}, "messages": {"messages": msgs},
             "tasks": {"tasks": task_list}, "issues": {"issues": issues, "path": ISSUES_PATH}, "inbox": {"items": inbox_items(), "user": USER_NAME}}
 
 
@@ -3047,6 +3171,8 @@ def on_press(press):
         return lift_limit(f"resumed on {chatlink.name(press['channel_id'])} by {press['author']}")
     if press["custom_id"].startswith("po:"):
         return on_owner_press(press)
+    if press["custom_id"].startswith("pp:"):
+        return on_repin_press(press)
     if press["custom_id"].startswith("pk:"):
         _, sid, idx = (press["custom_id"].split(":") + ["", ""])[:3]
         code, out = terminate(sid, chat_via(press["channel_id"], press["author"])) if idx == "0" else (200, {"kept": True})
@@ -4682,8 +4808,8 @@ SPAWN_LATE_S = 180  # a started agent that hasn't joined by then is worth a look
 
 from spawns import (best_python, claude_argv, claude_config_in, claude_project_key, claude_trusts,  # noqa: E402,F401
     declared_argv, find_claude, find_hc, git, git_common_dir, launch, launch_args, launch_cursor,  # noqa: E402,F401
-    launch_hc, launch_note, launch_opts, load_spawns, make_worktree, plan_worktree, ps_arg,  # noqa: E402,F401
-    ps_quote, request_spawn, save_spawns, spawn_agent, spawn_told, start_spawn, trust_folder,  # noqa: E402,F401
+    launch_hc, launch_note, launch_opts, leads_above, load_spawns, make_worktree, pinned_lead, plan_worktree, ps_arg,  # noqa: E402,F401
+    ps_quote, request_spawn, restart_note, save_spawns, spawn_agent, spawn_told, start_spawn, started_by_pane, trust_folder,  # noqa: E402,F401
     user_shell, windows_shell, worker_spawn, worktree_in_the_way)  # noqa: E402,F401
 
 

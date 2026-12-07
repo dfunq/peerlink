@@ -829,7 +829,9 @@ async function refresh(force,snap){
   const badge=x=>kindBadge(x)+alsoBadges(x).replace(/class="badge guest"/g,'class="badge guest alsoi"');
   // An offline lead stays pinned until you pick another, or remove it here (its agent is then under Offline agents).
   const offBtn=x=>x.leads&&x.offline?`<button class="ghost small" data-clearlead="${esc(x.space)}" data-off="${esc(x.name)}" data-offcwd="${esc(x.cwd)}" title="Delete this offline agent, or else clear it as the space's lead">Remove</button>`:'';
-  const clearOff=x=>x.leads&&x.offline?`<div>${offBtn(x)}</div>`:'';
+  // A gone lead with one agent standing in for it by name (offer_repins): re-pin it in one click.
+  const repinBtn=x=>{const o=x.leads&&x.offline&&leadOf[x.space]?.repin;return o?`<button class="ghost small" data-repin="${esc(x.space)}" data-id="${esc(o.id)}" data-who="${esc(o.name)}" title="${esc(o.name)} runs in its folder under its name: make it the lead of ${esc(x.space)} again">Re-pin to ${esc(o.name)}</button>`:''};
+  const clearOff=x=>x.leads&&x.offline?`<div>${repinBtn(x)}${offBtn(x)}</div>`:'';
   const node=x=>`<${x.offline?'div':'button'} class="node${x.leads?' is-lead':''}${x.offline?' off':''}${x.id&&x.id===sel?' sel':''}"${x.offline?'':` data-sel="${esc(x.id)}"`}${x.leads?` title="Leads the ${esc(x.space)} space${x.offline?' (offline)':''}"`:''}>
     <div class="nm">${x.leads?star(x):''}<span title="${esc(x.name)}">${x.offline?'':`<span class="dot ${x.busy?'busy':''}"></span>`}${esc(x.name)}</span><span class="rt">${badge(x)}</span></div>${clearOff(x)}
     <div class="dir" title="${esc(tilde(x.cwd))}${x.branch?' ⎇ '+esc(x.branch):''}">${esc(short(x.cwd))}${x.branch?` ⎇ ${esc(x.branch)}`:''}</div><div class="sum" title="${esc(x.summary||x.role||'')}">${esc(headline(x)||x.role)||'no summary yet'}</div>${x.offline?'':`<div class="state"><span>${state(x)}${x.sent_hour?', '+rate(x):''}${x.open_tasks?`, <span style="color:var(--acc)">${x.open_tasks} task${x.open_tasks>1?'s':''}</span>`:''}</span>${ctx(x)}</div>`}</${x.offline?'div':'button'}>`;
@@ -895,7 +897,7 @@ async function refresh(force,snap){
       <span class="lw${oldSummary(x)?' old':''}" title="${esc((x.summary||x.role||'')+(oldSummary(x)?` (set ${ago(x.summary_ts)} ago)`:''))}">${esc(headline(x)||x.role||(x.offline?'offline':''))}</span>
       <span class="lctx">${x.context==null?'':`${ctx(x)}<span>${x.context}%</span>`}</span>
       <span class="ltasks">${x.open_tasks?`<span class="pill acc" title="${x.open_tasks} open task${x.open_tasks>1?'s':''}">${x.open_tasks}</span>`:''}</span>
-      <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${offBtn(x)}</span>${rowActs(x)}</div>`};
+      <span class="lwhere mono" title="${esc(tilde(x.cwd))}">${where}${repinBtn(x)}${offBtn(x)}</span>${rowActs(x)}</div>`};
   const lhead='<div class="lhead" aria-hidden="true"><span>Agent</span><span>Status</span><span>Other spaces</span><span>Doing now</span><span>Context</span><span>Tasks</span><span></span></div>';
   const lspace=(n,seen,d=0)=>{if(seen.has(n))return '';seen.add(n);
     const nested=inside[n]&&inside[n].parent!==n;
@@ -1067,6 +1069,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-make
     const r=await post(`/api/agents/${encodeURIComponent(gone.id)}/delete`);if(r.error)tell(r.error);refresh(true);return}
   if(b.dataset.clearlead&&!await ask(b.dataset.off?`Remove ${b.dataset.off}, offline, as the lead of ${space}? The space has no lead until you pick one.`:`Clear the lead of ${space}? Work sent to the space won't reach anyone until you pick a new lead.`,{ok:b.dataset.off?'Remove':'Clear'}))return;
   const r=await post(`/api/spaces/${encodeURIComponent(space)}/lead`,{cwd:b.dataset.cwd||'',id:b.dataset.makelead?b.dataset.id||'':''});if(r.error)tell(r.error);refresh(true)});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-repin]');if(!b)return;e.stopPropagation();
+  if(!await ask(`Make ${b.dataset.who} the lead of ${b.dataset.repin} again? Its last lead is gone, and ${b.dataset.who} runs in its folder under its name.`,{ok:'Re-pin'}))return;
+  const r=await post(`/api/spaces/${encodeURIComponent(b.dataset.repin)}/repin`,{id:b.dataset.id});if(r.error)tell(r.error);else toast(`${r.lead} leads ${r.space} again.`);refresh(true)});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-clearctx]');if(!b)return;
   const x=livePeers.find(p=>p.id===b.dataset.clearctx);if(!await ask(`Clear ${x?x.name:'this agent'}'s context? It starts a fresh conversation after the turn it's in.`))return;
   const r=await post(`/api/sessions/${encodeURIComponent(b.dataset.clearctx)}/clear`);if(r.error)tell(r.error);else{const m=$('#clearmsg');if(m)m.textContent='Asked: it clears after its current turn.'}});

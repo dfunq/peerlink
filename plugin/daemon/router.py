@@ -256,7 +256,15 @@ def route(self, method):
             # One a spawn started, in a folder that may already have its agent: it takes the name and role it
             # was asked for, never the folder's, which belong to the agent already there.
             spawn = pl.spawn_of({"cwd": b.get("cwd") or "", "pid": b.get("pid")}, fresh) if sid not in pl.sessions else None
-            if spawn:
+            if spawn and spawn.get("restarts") and not pl.started_by_pane(spawn, b.get("pid")):
+                # Only the process in the pane the spawn opened is the lead it brings back (i94).
+                pl.log("spawn", spawn["id"], "agent", sid, "isn't in the pane it opened: a new agent, not", spawn["restarts"])
+                spawn.pop("restarts")
+            if spawn and spawn.get("restarts"):
+                # The lead it brings back: its own role, space and settings come with its agent (agent_for).
+                spawn["agent_id"] = sid
+                pl.save_spawns()
+            elif spawn:
                 spawn["agent_id"] = sid
                 pl.save_spawns()
                 if spawn.get("role") and not pl.config["sessions"].get(sid, {}).get("role"):
@@ -267,7 +275,7 @@ def route(self, method):
                 pl.save_config()
             if spawn and spawn.get("name") and not rec.get("name"):
                 rec["name"] = pl.unique_name(spawn["name"], sid)
-                if not spawn.get("worker"):  # a standing agent started again by name; a worker is new each time
+                if not spawn.get("worker") and not spawn.get("restarts"):  # a standing agent started again by name; a worker is new each time
                     rec["_claim"] = spawn["name"]
             if b.get("name") and not rec.get("name"):
                 # A guest goes by its folder's last part, as a label only: nothing is kept for the next one there.
@@ -301,7 +309,7 @@ def route(self, method):
             # A folder in no space yet (none set, no .peerlink) takes the one its first started agent was asked for.
             # A space set for one agent, as older versions allowed, becomes its folder's.
             old_override = pl.clean_space(pl.config["sessions"].get(sid, {}).pop("space", ""))
-            want = (spawn or {}).get("space") or old_override
+            want = ("" if (spawn or {}).get("restarts") else (spawn or {}).get("space")) or old_override
             if want and rec.get("cwd") and pl.space_of({"cwd": rec["cwd"]})[1] == "default":
                 pl.config.setdefault("folder_spaces", {})[rec["cwd"]] = want
                 rec.pop("_space", None)
@@ -676,6 +684,12 @@ def route(self, method):
         b = self.body()
         code, out = pl.set_lead(rest[1], str(b.get("cwd") or ""), str(b.get("id") or ""))
         return self.reply(code, out)
+    if len(rest) == 3 and rest[0] == "spaces" and rest[2] == "repin" and method == "POST":
+        # Only you, in the browser (or a press on your chat): no agent makes itself, or another, a lead.
+        if not browser or self.key_ok():
+            return self.reply(403, {"error": "a space's lead is set in the web UI"})
+        b = self.body()
+        return self.reply(*pl.repin_lead(rest[1], str(b.get("id") or ""), pl.owner_via(self.owner) if self.owner else "the web UI"))
     if rest == ["folders", "space"] and method == "POST":
         if not browser or self.key_ok():
             return self.reply(403, {"error": "a folder's space is set in the web UI"})

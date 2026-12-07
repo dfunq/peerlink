@@ -204,6 +204,7 @@ that isn't a registered session.
 | Route | What |
 | --- | --- |
 | `POST /spaces/{space}/lead` | set the lead |
+| `POST /spaces/{space}/repin` | take the offer to make the agent standing in for a gone lead the lead again (`id`: its session) |
 | `POST /spaces/{space}/parent` | nest it |
 | `POST /spaces/{space}/delete` | delete it and every setting that names it |
 | `POST /folders/space` | put a folder, or one agent (`id`), in a space |
