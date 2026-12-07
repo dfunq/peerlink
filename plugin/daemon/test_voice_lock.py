@@ -26,6 +26,7 @@ TOP = ("numpy", "onnxruntime", "sounddevice", "pywhispercpp")  # what the helper
 # Linux: glibc 2.28 (onnxruntime's manylinux floor).
 TARGETS = (
     ("darwin", "arm64", "Darwin", "posix", ("mac", "arm64", (14, 0))),
+    ("darwin", "arm64", "Darwin", "posix", ("mac", "arm64", (13, 0))),
     ("darwin", "x86_64", "Darwin", "posix", ("mac", "x86_64", (13, 0))),
     ("win32", "AMD64", "Windows", "nt", ("win", "amd64", None)),
     ("linux", "x86_64", "Linux", "posix", ("linux", "x86_64", (2, 28))),
@@ -107,7 +108,8 @@ def installable(filename, py, want):
 
 
 def supported(target):
-    return helper.supported(target[0], target[1])
+    want = target[4]
+    return helper.supported(target[0], target[1], want[2] if want[0] == "mac" else None)
 
 
 class VoiceLockTest(unittest.TestCase):
@@ -149,11 +151,14 @@ class VoiceLockTest(unittest.TestCase):
 
     def test_python_3_14_is_supported_where_onnxruntime_has_wheels(self):
         for system, arch in (("darwin", "arm64"), ("win32", "AMD64"), ("linux", "x86_64")):
-            self.assertIn((3, 14), helper.supported(system, arch))
+            self.assertIn((3, 14), helper.supported(system, arch, (14, 0)))
+        # onnxruntime 1.24+ needs macOS 14 on Apple Silicon: an older one stays on 3.13 and 1.23.2.
+        self.assertNotIn((3, 14), helper.supported("darwin", "arm64", (13, 6)))
+        self.assertIn((3, 13), helper.supported("darwin", "arm64", (13, 6)))
         self.assertNotIn((3, 15), helper.SUPPORTED)  # no onnxruntime release has a cp315 wheel yet
 
     def test_the_tag_check_itself(self):
-        mac, linux, win = TARGETS[0][4], TARGETS[3][4], TARGETS[2][4]
+        mac, linux, win = TARGETS[0][4], TARGETS[4][4], TARGETS[3][4]
         self.assertTrue(installable("onnxruntime-1.32.0-cp314-cp314-macosx_14_0_arm64.whl", (3, 14), mac))
         self.assertFalse(installable("onnxruntime-1.23.2-cp313-cp313-macosx_13_0_arm64.whl", (3, 14), mac))
         self.assertFalse(installable("x-1-cp314-cp314t-win_amd64.whl", (3, 14), win))
