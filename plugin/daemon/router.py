@@ -96,6 +96,8 @@ def route(self, method):
         pl.log("key rotated")
         return self.reply(200, {"ok": True})
 
+    if rest == ["herdr", "mods"] and method == "GET":
+        return self.reply(*pl.herdr_mods_versions())
     if rest == ["herdr", "install-mods"] and method == "POST":
         # Only you, in the browser: it copies code that herdr-app runs.
         if not browser or self.key_ok():

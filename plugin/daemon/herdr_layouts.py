@@ -256,12 +256,11 @@ def _ref(git_dirs, ref):
     return ""
 
 
-def clone_state(src):
-    """Whether the mods folder, a git clone, is at origin's copy of its branch as of its last fetch: {"branch", "head",
-    "origin"}, or None when that can't be told. Read from the .git files: git itself is never run in the folder."""
+def _git_dirs_and_head(src):
+    """([the .git folder, and the main repository's for a worktree], HEAD's text), or ([], "")."""
     git = _git_dir(src)
     if not git:
-        return None
+        return [], ""
     dirs = [git]
     try:  # a worktree keeps its refs in the main repository
         with open(os.path.join(git, "commondir"), encoding="utf-8") as f:
@@ -270,8 +269,24 @@ def clone_state(src):
         pass
     try:
         with open(os.path.join(git, "HEAD"), encoding="utf-8") as f:
-            head = f.read().strip()
+            return dirs, f.read().strip()
     except OSError:
+        return [], ""
+
+
+def head_commit(src):
+    """The commit the mods folder has checked out (12 characters), on a branch or detached, or ''."""
+    dirs, head = _git_dirs_and_head(src)
+    if head.startswith("ref: "):
+        head = _ref(dirs, head[len("ref: "):].strip())
+    return head[:12] if re.fullmatch(r"[0-9a-f]{40,64}", head or "") else ""
+
+
+def clone_state(src):
+    """Whether the mods folder, a git clone, is at origin's copy of its branch as of its last fetch: {"branch", "head",
+    "origin"}, or None when that can't be told. Read from the .git files: git itself is never run in the folder."""
+    dirs, head = _git_dirs_and_head(src)
+    if not head:
         return None
     if not head.startswith("ref: refs/heads/"):
         return None
@@ -280,3 +295,62 @@ def clone_state(src):
     if not head_sha or not origin_sha:
         return None
     return {"branch": branch, "head": head_sha[:12], "origin": origin_sha[:12]}
+
+
+# What Install herdr mods last installed, written beside the mods (a file, not a folder, so herdr-app runs nothing
+# from it): {"version", "commit", "installed_at", "source"}. The Spaces list reads it to tell installed from loaded.
+STAMP = "peerlink-version.json"
+# What the running herdr app loaded: the herdr-mods Spaces list sets this shared key when it starts (herdr-app
+# saves shared state to shared.json): {"version", "commit", "at"}.
+LOADED_KEY = "herdr-mods.loaded"
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _clean(rec, keys):
+    """The record's keys as short strings or numbers, or None when it has no version."""
+    if not rec or not isinstance(rec.get("version"), str) or not rec["version"].strip():
+        return None
+    out = {}
+    for k in keys:
+        v = rec.get(k)
+        if isinstance(v, str):
+            out[k] = v.strip()[:200]
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+    return out
+
+
+def read_stamp(app):
+    """What Install herdr mods last installed into this herdr app, or None."""
+    return _clean(_read_json(os.path.join(app, "mods", STAMP)), ("version", "commit", "installed_at", "source"))
+
+
+def write_stamp(app, stamp):
+    path = os.path.join(app, "mods", STAMP)
+    tmp = f"{path}.peerlink-{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(stamp, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def read_loaded(app):
+    """The mods version the herdr app loaded, as its Spaces list last recorded it, or None."""
+    shared = _read_json(os.path.join(app, "shared.json")) or {}
+    rec = shared.get(LOADED_KEY)
+    return _clean(rec if isinstance(rec, dict) else None, ("version", "commit", "at"))
+
+
+def same(a, b):
+    """Whether two records name the same mods: the same version, and the same commit when both know theirs."""
+    if not a or not b or a.get("version") != b.get("version"):
+        return False
+    return not (a.get("commit") and b.get("commit")) or a["commit"][:12] == b["commit"][:12]
