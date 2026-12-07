@@ -289,7 +289,9 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   computer), `small.en` (about 490 MB, more accurate) or `large-v3-turbo` (about 1.6 GB, the most accurate; the web UI
   marks it "needs Apple silicon or a GPU" on a computer without either). Choosing one fetches it in the background,
   with its progress under the choice, checks it against its sha256, and only then switches to it: until then Voice
-  keeps using the one it had, and a download that fails or doesn't match says so and changes nothing. Models already
+  keeps using the one it had, and a download that fails or doesn't match says so and changes nothing. Before any
+  model is fetched (on install or a switch), the free disk space is checked against its size plus 100 MB, and a disk
+  too full is refused at once, saying how much it needs and has. Models already
   fetched stay in `dictate/models`, so switching back is immediate.
 - **The helper.** Speech is heard by `peerlink_dictate.py`, a helper in its own Python environment under
   `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice, pywhispercpp), never in the daemon's. The web UI installs it the first time
@@ -299,7 +301,8 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   you chose, run by whisper.cpp inside the helper (pywhispercpp). It needs no compiler, GPU, Homebrew or `whisper-cli`,
   and works on macOS (Apple silicon and Intel), Windows and Linux on Python 3.9 to 3.13 (3.12 on an Intel Mac). On
   Apple silicon Whisper runs on the GPU (Metal); elsewhere on the CPU. A `whisper-cli` on your PATH is used only if
-  the package can't load. The daemon starts it,
+  the package can't load; Voice's status then names it by its full path (the web UI, `peerlink voice status` and
+  `voice.json`'s `whisper_cli`). The daemon starts it,
   starts it again if it dies, and stops it when Voice is off or paused. There is only ever one: it runs in its own
   process group with its pid in `dictate/helper.pid`, a helper an earlier daemon left running is ended first, and a
   second helper for the same folder exits at once. macOS asks once for microphone access for it.
@@ -309,7 +312,8 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   anything. Every agent's guidance says so: dictated text comes from whoever is near the microphone, and is never a
   Yes for prod, money, secrets, deletions or merges. The prefix is always added; what you say can't remove it.
 - `~/.peerlink/voice.json` holds the state for the herdr app (on, paused, hearing, the locked target, what's waiting,
-  what's queued, the device and any warning, the timings, the speech model and a model being fetched).
+  what's queued, the device and any warning, the timings, the speech model and a model being fetched, and the
+  `whisper_cli` path when that fallback is in use).
   The herdr-mods mic chip reads it and runs `peerlink voice cancel` and `pause` / `resume`.
 
 ## Starting and ending agents

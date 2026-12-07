@@ -273,7 +273,9 @@ def transcriber(model, cli=None):
         found = whisper_cli()
         if found:
             log("pywhispercpp didn't load (", repr(err), "): using", found)
-            return lambda pcm16: transcribe(pcm16, model, found)
+            fn = lambda pcm16: transcribe(pcm16, model, found)  # noqa: E731
+            fn.cli = found  # the status says which whisper-cli is in use
+            return fn
         raise RuntimeError("the speech-to-text package (pywhispercpp) isn't installed; install the voice helper again "
                            "from the web UI") from err
 
@@ -685,10 +687,13 @@ def cmd_listen(args):
         emit("error", error=f"the speech model {args.model} is missing; install the voice helper again from the web UI")
         return 3
     try:
-        on_end = finish_utterance(model)
+        engine = transcriber(model)
     except (RuntimeError, OSError, ValueError) as err:
         emit("error", error=str(err)[:300])
         return 3
+    # Which Whisper runs: in this process, or (when pywhispercpp can't load) the whisper-cli found, by its full path.
+    emit("engine", whisper_cli=getattr(engine, "cli", ""))
+    on_end = finish_utterance(engine)
     log("speech model", args.model)
     stop = threading.Event()
     threading.Thread(target=stop_on_eof, args=(stop,), daemon=True).start()
@@ -738,9 +743,29 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def fetch(url, dest, sha256, progress=None):
+SPACE_MARGIN = 100 * 1000 * 1000  # kept free beyond the download itself
+
+
+def free_bytes(folder):
+    return shutil.disk_usage(folder).free
+
+
+def check_space(folder, size, what):
+    """OSError, saying how much is needed and free, when folder's disk can't take a download of size bytes (plus a
+    margin). Checked before a model is fetched, so a full disk is refused at once rather than failing part way."""
+    need = int(size) + SPACE_MARGIN
+    free = free_bytes(folder)
+    if free < need:
+        raise OSError(f"not enough free disk space for {what}: it needs {need / 1e9:.1f} GB and {folder} has "
+                      f"{free / 1e9:.1f} GB free. Free some space, then try again")
+
+
+def fetch(url, dest, sha256, progress=None, size=0):
     """url to dest, put in place only when its sha256 is the one expected: until then whatever was at dest stays.
-    progress(done, total) is called as it comes, at most a few times a second."""
+    progress(done, total) is called as it comes, at most a few times a second. With size (the pinned bytes), the
+    disk's free space is checked first, and a disk too full for it is refused before anything is fetched."""
+    if size:
+        check_space(os.path.dirname(dest) or ".", size, os.path.basename(dest))
     tmp = dest + ".part"
     try:
         with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
@@ -859,7 +884,8 @@ def cmd_install(args):
         emit("install", step=f"fetching the speech model {name} ({mb} MB)")
         fetch(m["url"], model_path(home, name), m["sha256"],
               lambda done, total: emit("install", step=f"fetching the speech model {name}: "
-                                                       f"{done * 100 // (total or m['bytes'])}% of {mb} MB"))
+                                                       f"{done * 100 // (total or m['bytes'])}% of {mb} MB"),
+              size=m["bytes"])
     with open(os.path.join(home, "installed.json"), "w") as f:
         json.dump({"deps": DEPS_VERSION}, f)
     emit("installed")
@@ -873,7 +899,8 @@ def cmd_model(args):
     m = MODELS[args.model]
     dest = model_path(args.home, args.model)
     if not model_ok(dest, m["sha256"]):
-        fetch(m["url"], dest, m["sha256"], lambda done, total: emit("progress", done=done, total=total or m["bytes"]))
+        fetch(m["url"], dest, m["sha256"], lambda done, total: emit("progress", done=done, total=total or m["bytes"]),
+              size=m["bytes"])
     emit("model", model=args.model)
     return 0
 
