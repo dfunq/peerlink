@@ -809,17 +809,31 @@ def installed(home, model=None):
     return not model or (model in MODELS and os.path.exists(model_path(home, model)))
 
 
-SUPPORTED = ((3, 13), (3, 12), (3, 11), (3, 10), (3, 9))  # Pythons onnxruntime ships wheels for, newest first
+SUPPORTED = ((3, 14), (3, 13), (3, 12), (3, 11), (3, 10), (3, 9))  # Pythons onnxruntime ships wheels for, newest first
 
 
-def supported(system=None, arch=None):
+def supported(system=None, arch=None, macos=None):
     """The Pythons every pinned package has a wheel for here, newest first. On an Intel Mac, pywhispercpp's last wheels
-    (1.2.0) stop at 3.12."""
+    (1.2.0) stop at 3.12. On an Apple Silicon Mac older than macOS 14, onnxruntime 1.24+ (the only one with 3.14
+    wheels) won't install, so it stops at 3.13. `macos` is the release as (major, minor); read from this Mac if not given."""
     system = system or sys.platform
     arch = arch or platform.machine()
     if system == "darwin" and arch == "x86_64":
         return tuple(v for v in SUPPORTED if v <= (3, 12))
+    if system == "darwin" and arch == "arm64":
+        if macos is None:
+            macos = mac_release()
+        if macos and macos < (14, 0):
+            return tuple(v for v in SUPPORTED if v <= (3, 13))
     return SUPPORTED
+
+
+def mac_release():
+    """This Mac's release as (major, minor), or None when it can't be told."""
+    try:
+        return tuple(int(x) for x in (platform.mac_ver()[0].split(".") + ["0"])[:2])
+    except ValueError:
+        return None
 
 
 def py_version(py):
