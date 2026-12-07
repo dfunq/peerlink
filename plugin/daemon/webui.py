@@ -494,12 +494,12 @@ b,strong{font-weight:600}
 </div></details>
 <details class="plat" id="svoice"><summary><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg></span><span class="ptitle"><b>Voice</b><span class="psub">Say what to type into the agent tab in focus in the herdr app</span></span><span class="chev" aria-hidden="true"></span></summary><div class="pbody">
 <div class="check" style="margin-top:0"><input type="checkbox" name="voice" id="vce"><label for="vce" style="margin:0">Listen to my microphone and type what I say into the herdr agent tab in focus</label></div>
-<div class="row" style="margin-top:8px"><div><label for="vin">Microphone</label><select name="voice_input" id="vin" style="width:100%"><option value="">System default</option></select></div><div></div></div>
+<div class="row" style="margin-top:8px"><div><label for="vin">Microphone</label><select name="voice_input" id="vin" style="width:100%"><option value="">System default</option></select></div><div><label for="vmodel">Speech model</label><select id="vmodel" style="width:100%"><option value="base.en">base.en</option></select><div class="mut small" id="vmodelhint"></div></div></div>
 <div class="row"><div><label for="vsd">Wait before sending (seconds)</label><input type="number" name="voice_send_delay" id="vsd" min="0" max="10" step="0.5"><div class="mut small">0 to 10. Saying "cancel", or clicking the voice chip or line in the herdr app, drops it in that time. 0 sends at once.</div></div>
 <div><label for="vps">Pause that ends a sentence (seconds)</label><input type="number" name="voice_pause" id="vps" min="0.6" max="3" step="0.1"><div class="mut small">0.6 to 3. Shorter pauses stay in the same sentence.</div></div></div>
 <div class="mut small">Only a tab running an agent gets text, never a shell. Each piece arrives as <code>[voice] …</code>, and replies stay text. Speech is turned into text on this computer (Whisper): nothing leaves it. The mic chip in the herdr app shows when it's listening and pauses it.</div>
 <div class="row" style="margin-top:8px"><div><button type="button" data-act="voiceinstall">Install the voice helper</button></div><div></div></div>
-<div class="mut small" id="vmsg">The first time, this installs a small helper in its own Python environment under ~/.peerlink/dictate and fetches its speech models (about 140 MB). It needs whisper-cli (brew install whisper-cpp). macOS asks once for microphone access.</div>
+<div class="mut small" id="vmsg">The first time, this installs a small helper in its own Python environment under ~/.peerlink/dictate and fetches the speech detector and the speech model you chose (base.en is about 150 MB). It needs no other program: it works on macOS, Windows and Linux, on the GPU on Apple silicon. macOS asks once for microphone access.</div>
 </div></details>
 <details class="plat" id="ssee"><summary><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg></span><span class="ptitle"><b>What agents see</b><span class="psub">The live agent list, summaries and feedback</span></span><span class="chev" aria-hidden="true"></span></summary><div class="pbody">
 <div class="check"><input type="checkbox" name="roster_in_prompt" id="rp"><label for="rp" style="margin:0">Show each agent the live agent list when it changes</label></div>
@@ -1653,9 +1653,16 @@ async function loadCfg(){cfg=await api('/api/config');if(cfg.error&&cfg.max_hops
   $('#guidance').placeholder=cfg.default_guidance||'';
   loadVoice();
 }
-// Voice: the helper's state under its switches, polled while it installs.
+// Voice: the helper's state under its switches, polled while it installs or fetches a speech model.
 let voiceTimer=0;
+function showModels(v){const box=$('#vmodel');if(!box||!v.models)return;
+  if(document.activeElement!==box){box.innerHTML=v.models.map(m=>`<option value="${esc(m.name)}">${esc(m.name)} (${m.mb>=1000?(m.mb/1000).toFixed(1)+' GB':m.mb+' MB'}, ${esc(m.about)})${m.hint?' *':''}</option>`).join('');
+    box.value=v.fetch?v.fetch.model:v.model}
+  const m=v.models.find(x=>x.name===box.value)||{};
+  $('#vmodelhint').textContent=v.fetch?'Fetching '+v.fetch.model+': '+Math.floor(100*v.fetch.done/(v.fetch.total||1))+'%. Voice keeps using '+v.model+' until it is checked.'
+    :(m.hint?'* '+m.hint+'. ':'')+(v.installed&&m.name&&!m.here?'Choosing it fetches it first.':'')}
 async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}if(!v||v.error)return;
+  showModels(v);
   const busy=v.helper==='installing';
   $('#vmsg').textContent=busy?'Installing: '+(v.install||'starting')+'…':v.error?'Voice helper: '+v.error
     :!v.installed?$('#vmsg').textContent:!v.on?'The voice helper is installed. Switch Voice on and save to start listening.'
@@ -1664,7 +1671,9 @@ async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}i
   else if(v.helper==='running'&&v.device&&!v.paused&&v.on)$('#vmsg').textContent='Listening on '+v.device+'.';
   document.querySelector('[data-act=voiceinstall]').textContent=v.installed?'Install the voice helper again':'Install the voice helper';
   if(v.installed)loadInputs();
-  clearTimeout(voiceTimer);if(busy||v.helper==='starting')voiceTimer=setTimeout(loadVoice,1500)}
+  clearTimeout(voiceTimer);if(busy||v.fetch||v.helper==='starting')voiceTimer=setTimeout(loadVoice,1500)}
+$('#vmodel').addEventListener('change',async e=>{const name=e.target.value;$('#vmodelhint').textContent='Switching to '+name+'…';
+  const r=await post('/api/voice/model',{model:name});if(r.error){$('#vmodelhint').textContent=r.error;return}e.target.blur();loadVoice()});
 // The microphones to choose from: "System default" (follows macOS's choice), then each input the helper sees.
 async function loadInputs(){let r;try{r=await api('/api/voice/devices')}catch(e){return}if(!r||r.error)return;
   const box=$('#vin');if(!box||document.activeElement===box)return;const cur=cfg&&cfg.voice_input||'';

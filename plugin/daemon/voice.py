@@ -19,6 +19,8 @@ and ends and turns it into text; the daemon decides where it goes and sends it:
 - An agent mid-turn (or waiting on a dialog) is never typed into: the text waits, "queued for" it, until it finishes.
 - The helper listens to the input chosen in the web UI (the system default unless one is picked; it follows a new
   default), warns when that input sends only silence, and opens it again; voice_pause is the quiet that ends a sentence.
+- voice_model is the speech model (base.en, small.en, large-v3-turbo). Choosing another in the web UI fetches it in the
+  background with progress, checks its sha256, and only then switches to it: the helper keeps the old one until then.
 
 ~/.peerlink/voice.json carries the state for the herdr-app mod (the mic chip and the "heard: ..." line).
 `[voice]` text is only typed into a terminal: it is never a message, so it is never your verified Yes to anything,
@@ -55,7 +57,7 @@ RESTART_MAX_S = 60
 MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten
 
 state = {"helper": "off", "hearing": False, "target": None, "pending": None, "last": None, "error": "", "install": "",
-         "device": "", "warning": "", "devices": [], "default_device": "", "queued": {}}
+         "device": "", "warning": "", "devices": [], "default_device": "", "queued": {}, "fetch": None}
 _lock = threading.RLock()
 _life = threading.RLock()  # the helper's start, stop and supervision: one at a time
 _locked = {}  # utterance id -> the target locked at its speech event, oldest first
@@ -65,7 +67,9 @@ _fails = [0]
 _next_start = [0.0]
 _seq = [0]
 _started = [False]
-_device = [None]  # (input, pause) the running helper was started with; input "" is the system default
+_device = [None]  # (input, pause, model) the running helper was started with; input "" is the system default
+_fetching = [None]  # the model being fetched for a switch, or None
+_machine = []
 
 
 def home():
@@ -84,15 +88,34 @@ def _helper():
     if _mod:
         return _mod[0]
     import importlib.util
-    spec = importlib.util.spec_from_file_location("peerlink_dictate", helper_path())
+    spec = importlib.util.spec_from_file_location("peerlink_dictate", os.path.join(pl._here, "peerlink_dictate.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     _mod.append(mod)
     return mod
 
 
+def model_names():
+    return tuple(_helper().MODELS)
+
+
+def wanted_model():
+    """The speech model chosen in the web UI (base.en unless another was fetched and switched to)."""
+    name = str(pl.config.get("voice_model") or "")
+    return name if name in _helper().MODELS else _helper().DEFAULT_MODEL
+
+
+def machine():
+    if not _machine:
+        try:
+            _machine.append(_helper().machine())
+        except OSError:
+            _machine.append("cpu")
+    return _machine[0]
+
+
 def is_installed():
-    return _helper().installed(home())
+    return _helper().installed(home(), wanted_model())
 
 
 def wanted_input():
@@ -117,7 +140,7 @@ def pause_s():
 
 
 def helper_args():
-    return wanted_input(), pause_s()
+    return wanted_input(), pause_s(), wanted_model()
 
 
 def wanted():
@@ -143,6 +166,8 @@ def snapshot():
             "device": state["device"], "warning": state["warning"], "input": str(c.get("voice_input") or ""),
             "queued": [{"to": q["target"].get("name") or t, "terminal": t, "text": q["text"], "since": q["since"]}
                        for t, q in state["queued"].items()],
+            "model": wanted_model(), "models": _helper().model_choices(home(), machine()), "machine": machine(),
+            "fetch": dict(state["fetch"]) if state["fetch"] else None,
         }
 
 
@@ -605,8 +630,9 @@ def start_helper():
             return  # one is running: never a second
         kill_orphan()
         py = _helper().venv_python(home())
-        device, pause = helper_args()
-        argv = [py, "-I", helper_path(), "listen", "--home", home(), "--pause", f"{pause:g}"] + (["--device", device] if device else [])
+        device, pause, model = helper_args()
+        argv = ([py, "-I", helper_path(), "listen", "--home", home(), "--pause", f"{pause:g}", "--model", model]
+                + (["--device", device] if device else []))
         log = open(os.path.join(home(), "helper.log"), "ab")
         try:
             # Its own process group, so stopping it ends whisper-cli too.
@@ -616,13 +642,13 @@ def start_helper():
         finally:
             log.close()
         _proc[0] = proc
-        _device[0] = (device, pause)
+        _device[0] = (device, pause, model)
         try:
             with open(pidfile(), "w") as f:
                 f.write(str(proc.pid))
         except OSError as err:
             pl.log("voice", "couldn't write helper.pid:", err)
-        pl.log("voice", "helper started, pid", proc.pid, "for", device or "the default input")
+        pl.log("voice", "helper started, pid", proc.pid, "for", device or "the default input", "with", model)
         _set(helper="starting")
         threading.Thread(target=_read, args=(proc,), name="voice-helper", daemon=True).start()
 
@@ -677,8 +703,8 @@ def _tick():
     if proc is not None and proc.poll() is None:
         if _device[0] == helper_args():
             return
-        pl.log("voice", "the input or pause changed to", wanted_input() or "the default input", f"{pause_s():g}s",
-               "- starting the helper again")
+        pl.log("voice", "the input, pause or model changed to", wanted_input() or "the default input", f"{pause_s():g}s",
+               wanted_model(), "- starting the helper again")
         stop_helper()
         _fails[0], _next_start[0] = 0, 0.0
         proc = None
@@ -750,7 +776,7 @@ def install():
 
     def run():
         try:
-            proc = subprocess.Popen([sys.executable, "-I", helper_path(), "install", "--home", home()],
+            proc = subprocess.Popen([sys.executable, "-I", helper_path(), "install", "--home", home(), "--model", wanted_model()],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=home())
             err = ""
             for line in proc.stdout:
@@ -774,6 +800,77 @@ def install():
 
     threading.Thread(target=run, name="voice-install", daemon=True).start()
     return 200, {"ok": True, "installing": True}
+
+
+def _save_model(name):
+    with pl.lock:
+        pl.config["voice_model"] = name
+        pl.save_config()
+
+
+def choose_model(name):
+    """Switch the speech model (the web UI's choice). (code, body) for the route. With the helper not installed yet,
+    the choice is only saved: installing fetches it. Otherwise it is fetched (or the file already here is checked) in the
+    background, by the daemon's own Python, and only a model whose sha256 matches is switched to; until then the
+    helper goes on with the one it has."""
+    if name not in model_names():
+        return 400, {"error": "voice_model is one of " + ", ".join(model_names())}
+    with _lock:
+        if _fetching[0]:
+            if _fetching[0] == name:
+                return 200, {"ok": True, "fetching": name}
+            return 409, {"error": f"still fetching {_fetching[0]}: wait for it, then choose again"}
+        if name == wanted_model() and is_installed():
+            return 200, {"ok": True, "model": name}
+        fetch = _helper().installed(home())  # not installed yet: nothing to fetch for, the install fetches the choice
+        if fetch:
+            _fetching[0] = name
+    if not fetch:
+        _save_model(name)
+        pl.log("voice", "speech model set to", name, "(fetched when the helper is installed)")
+        publish()
+        return 200, {"ok": True, "model": name}
+    os.makedirs(home(), exist_ok=True)
+    total = _helper().MODELS[name]["bytes"]
+    _set(fetch={"model": name, "done": 0, "total": total}, error="")
+
+    def run():
+        err, ok = "", False
+        try:
+            proc = subprocess.Popen([sys.executable, "-I", helper_path(), "model", "--home", home(), "--model", name],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=home(),
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for line in proc.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get("event") == "progress":
+                    _set(fetch={"model": name, "done": int(ev.get("done") or 0), "total": int(ev.get("total") or total)})
+                elif ev.get("event") == "model" and ev.get("model") == name:
+                    ok = True
+                elif ev.get("event") == "error":
+                    err = str(ev.get("error") or "")
+            proc.wait()
+            ok = ok and proc.returncode == 0 and os.path.exists(_helper().model_path(home(), name))
+        except (OSError, subprocess.SubprocessError) as e:
+            err = str(e)
+        finally:
+            with _lock:
+                _fetching[0] = None
+        if ok:
+            _save_model(name)
+            pl.log("voice", "speech model switched to", name)
+            _set(fetch=None, error="")
+        else:
+            pl.log("voice", "fetching the speech model", name, "failed:", err)
+            _set(fetch=None, error=f"couldn't fetch {name}, still using {wanted_model()}: {err or 'the download failed'}"[:300])
+        applied()
+
+    threading.Thread(target=run, name="voice-model", daemon=True).start()
+    return 200, {"ok": True, "fetching": name}
 
 
 def devices():
@@ -817,4 +914,8 @@ def route(rest, method, body, browser):
         if not browser:
             return 403, {"error": "the voice helper is installed only from the web UI, in your browser"}
         return install()
+    if rest == ["model"] and method == "POST":
+        if not browser:
+            return 403, {"error": "the speech model is chosen only from the web UI, in your browser"}
+        return choose_model(str(body.get("model") or ""))
     return 404, {"error": "not found"}

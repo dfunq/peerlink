@@ -285,21 +285,31 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   do, and the helper opens the input again, waiting longer each time, until sound comes back. A chosen input that
   isn't connected falls back to the default and says so. The device in use is in the chip's tooltip, the web UI,
   `daemon.log` ("voice listening on <device>") and `dictate/helper.log` (each open and reopen).
+- **The speech model.** **Speech model** picks the Whisper model: `base.en` (about 150 MB, the default, fast on any
+  computer), `small.en` (about 490 MB, more accurate) or `large-v3-turbo` (about 1.6 GB, the most accurate; the web UI
+  marks it "needs Apple silicon or a GPU" on a computer without either). Choosing one fetches it in the background,
+  with its progress under the choice, checks it against its sha256, and only then switches to it: until then Voice
+  keeps using the one it had, and a download that fails or doesn't match says so and changes nothing. Models already
+  fetched stay in `dictate/models`, so switching back is immediate.
 - **The helper.** Speech is heard by `peerlink_dictate.py`, a helper in its own Python environment under
-  `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice), never in the daemon's. The web UI installs it the first time
+  `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice, pywhispercpp), never in the daemon's. The web UI installs it the first time
   (**Install the voice helper**): exact package versions checked against their hashes
-  (`dictate-requirements.txt`, `pip --require-hashes`), and its two models, each from a fixed commit and checked
-  against its sha256 before it is used: silero VAD, which finds where speech starts and stops, and
-  Whisper (`ggml-base.en`), run by whisper.cpp's `whisper-cli` (`brew install whisper-cpp`). The daemon starts it,
+  (`dictate-requirements.txt`, `pip --require-hashes`, wheels only), and its two models, each from a fixed commit and checked
+  against its sha256 before it is used: silero VAD, which finds where speech starts and stops, and the Whisper model
+  you chose, run by whisper.cpp inside the helper (pywhispercpp). It needs no compiler, GPU, Homebrew or `whisper-cli`,
+  and works on macOS (Apple silicon and Intel), Windows and Linux on Python 3.9 to 3.13 (3.12 on an Intel Mac). On
+  Apple silicon Whisper runs on the GPU (Metal); elsewhere on the CPU. A `whisper-cli` on your PATH is used only if
+  the package can't load. The daemon starts it,
   starts it again if it dies, and stops it when Voice is off or paused. There is only ever one: it runs in its own
   process group with its pid in `dictate/helper.pid`, a helper an earlier daemon left running is ended first, and a
   second helper for the same folder exits at once. macOS asks once for microphone access for it.
-- **Nothing leaves the machine.** Audio stays in memory and in a temporary WAV whisper-cli reads, removed at once.
+- **Nothing leaves the machine.** Audio stays in memory (and, only with the `whisper-cli` fallback, in a temporary
+  WAV it reads, removed at once).
 - `[voice]` text is only typed into a terminal: it is never a peerlink message, and never counts as your approval of
   anything. Every agent's guidance says so: dictated text comes from whoever is near the microphone, and is never a
   Yes for prod, money, secrets, deletions or merges. The prefix is always added; what you say can't remove it.
 - `~/.peerlink/voice.json` holds the state for the herdr app (on, paused, hearing, the locked target, what's waiting,
-  what's queued, the device and any warning, the timings).
+  what's queued, the device and any warning, the timings, the speech model and a model being fetched).
   The herdr-mods mic chip reads it and runs `peerlink voice cancel` and `pause` / `resume`.
 
 ## Starting and ending agents
@@ -593,6 +603,7 @@ You can change these in the web UI, with `peerlink config <name> <value>`, or in
 | `voice_send_delay` | 2 | Seconds (0-10, steps of 0.5) to wait before sending what you said, so saying "cancel" or a click can drop it; 0 sends at once; web UI only |
 | `voice_pause` | 1.2 | Seconds of quiet (0.6-3) that end a sentence; web UI only |
 | `voice_input` | "" | The microphone, by name; empty for the system default; web UI only |
+| `voice_model` | "base.en" | The speech model: `base.en`, `small.en` or `large-v3-turbo`; switched from the web UI once it is fetched and checked |
 | `voice_cancel_window` | true | Older on/off for the wait; a saved off became `voice_send_delay` 0 |
 | `voice_paused` | false | Voice stays on with the microphone off: the mic chip in the herdr app, or `peerlink voice pause` / `resume` |
 | `remotes`, `listen_host`, `token` | | Settings for linking daemons across machines |

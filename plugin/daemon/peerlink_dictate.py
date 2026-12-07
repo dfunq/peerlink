@@ -2,7 +2,8 @@
 """peerlink-dictate: the optional voice helper the daemon starts when Voice is on.
 
 It listens to the microphone, finds where speech starts and stops (silero VAD), turns each utterance into text with a
-local Whisper (whisper.cpp's whisper-cli), and writes one JSON line per event on stdout for the daemon:
+local Whisper (whisper.cpp, in this process through pywhispercpp; a whisper-cli on PATH only when that package can't
+load), and writes one JSON line per event on stdout for the daemon:
 
     {"event": "devices", "devices": [...], ...}   the inputs there are, and the default
     {"event": "ready", "device": "..."}           listening on that input (again, after a warning)
@@ -16,13 +17,16 @@ Every utterance's events carry its id, so its text goes to the tab locked at its
 started before it was transcribed. Only one helper listens per home: a second one exits at once.
 
 It exits when its stdin closes, so it never outlives the daemon. Nothing leaves the machine: the audio stays in memory
-and in a temporary WAV that whisper-cli reads and that is removed at once.
+(and, only for the whisper-cli fallback, in a temporary WAV that is removed at once).
 
-Its own venv (numpy, onnxruntime, sounddevice) is made on first use by `install`, never in the daemon's Python: the
-daemon stays standard-library only. Being its own process also gets it the macOS microphone permission on its own.
+Its own venv (numpy, onnxruntime, sounddevice, pywhispercpp: wheels for macOS, Windows and Linux, so no compiler, GPU
+or Homebrew) is made on first use by `install`, never in the daemon's Python: the daemon stays standard-library only.
+Being its own process also gets it the macOS microphone permission on its own. On Apple silicon pywhispercpp's wheel
+runs Whisper on the GPU (Metal); elsewhere it runs on the CPU.
 
-    peerlink_dictate.py install --home DIR       make DIR/venv and fetch the two models
-    peerlink_dictate.py listen --home DIR        the microphone (run with DIR/venv's python); --device NAME
+    peerlink_dictate.py install --home DIR       make DIR/venv and fetch silero and the speech model (--model NAME)
+    peerlink_dictate.py model --home DIR         fetch one speech model (--model NAME), with progress events
+    peerlink_dictate.py listen --home DIR        the microphone (run with DIR/venv's python); --device, --model
     peerlink_dictate.py devices --home DIR       the inputs there are (opens none)
     peerlink_dictate.py file WAV --home DIR      the same events for a recorded 16 kHz mono WAV
 """
@@ -32,28 +36,46 @@ import hashlib
 import json
 import math
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 import wave
 
 RATE = 16000
 PAUSE_MS = 1200  # this much quiet ends a sentence: short pauses inside one stay in it
 CHUNK = 512  # silero's window at 16 kHz: 32 ms
-PACKAGES = ("numpy", "onnxruntime", "sounddevice")
+PACKAGES = ("numpy", "onnxruntime", "sounddevice", "pywhispercpp")
 # The exact versions of PACKAGES and everything they need, with every file's sha256: pip installs with --require-hashes.
 REQUIREMENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dictate-requirements.txt")
-DEPS_VERSION = 2  # bump when the requirements or the models change, so an old install is made again
+DEPS_VERSION = 3  # bump when the requirements or the models change, so an old install is made again
 # Each model from a fixed commit, checked against its sha256 before it is put in place.
 SILERO_URL = ("https://raw.githubusercontent.com/snakers4/silero-vad/6478567951ae5c9979ad7b234185b5515f4be7a1"
               "/src/silero_vad/data/silero_vad.onnx")  # v5.1.2
 SILERO_SHA256 = "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f"
-WHISPER_MODEL = "ggml-base.en.bin"
-WHISPER_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/" + WHISPER_MODEL
-WHISPER_SHA256 = "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
+WHISPER_COMMIT = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/"
+# The speech models to choose from (the web UI's Voice section), each a single ggml file pinned by commit and sha256.
+MODELS = {
+    "base.en": {"file": "ggml-base.en.bin", "bytes": 147964211,
+                "sha256": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+                "about": "fast on any computer"},
+    "small.en": {"file": "ggml-small.en.bin", "bytes": 487614201,
+                 "sha256": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+                 "about": "more accurate, a little slower"},
+    "large-v3-turbo": {"file": "ggml-large-v3-turbo.bin", "bytes": 1624555275,
+                       "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+                       "about": "the most accurate", "fast_on": "gpu"},
+}
+DEFAULT_MODEL = "base.en"
+for _name, _m in MODELS.items():
+    _m["url"] = WHISPER_COMMIT + _m["file"]
+WHISPER_MODEL = MODELS[DEFAULT_MODEL]["file"]
+WHISPER_URL = MODELS[DEFAULT_MODEL]["url"]
+WHISPER_SHA256 = MODELS[DEFAULT_MODEL]["sha256"]
 WHISPER_CLI = ("whisper-cli", "/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli")
 
 
@@ -73,9 +95,26 @@ class Ids:
         return self.open.pop(0) if self.open else None
 
 
+_out = [None]  # where events go once stdout is kept for them alone (keep_stdout)
+
+
 def emit(event, **fields):
-    sys.stdout.write(json.dumps({"event": event, **fields}) + "\n")
-    sys.stdout.flush()
+    out = _out[0] or sys.stdout
+    out.write(json.dumps({"event": event, **fields}) + "\n")
+    out.flush()
+
+
+def keep_stdout():
+    """Events only on stdout: anything a native library prints there (whisper.cpp) goes to stderr, helper.log, instead
+    of into the daemon's event stream. Only for a real stdout (not one a test has redirected)."""
+    if _out[0] is not None or sys.stdout is not sys.__stdout__:
+        return
+    try:
+        sys.stdout.flush()
+        _out[0] = os.fdopen(os.dup(1), "w", buffering=1)
+        os.dup2(2, 1)
+    except (OSError, ValueError, AttributeError):
+        _out[0] = None
 
 
 # -- Where speech starts and stops --------------------------------------------------------------------------------
@@ -199,6 +238,46 @@ def write_wav(path, pcm16):
         w.writeframes(pcm16)
 
 
+def threads():
+    return max(1, min(8, (os.cpu_count() or 4) - 1))
+
+
+class Whisper:
+    """whisper.cpp in this process (pywhispercpp): the model is loaded once, so each utterance after the first takes
+    tens of milliseconds, where whisper-cli loads it again every time."""
+
+    def __init__(self, path):
+        from pywhispercpp.model import Model  # ImportError when the package isn't here
+        import numpy as np
+        if not os.path.exists(path):
+            raise OSError(f"the speech model {os.path.basename(path)} is missing")
+        self.np = np
+        # These parameters work on 1.2.0 (Intel Macs) and 1.5.x alike.
+        self.model = Model(path, n_threads=threads(), print_progress=False, print_realtime=False)
+
+    def __call__(self, pcm16):
+        np = self.np
+        audio = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
+        segments = self.model.transcribe(audio, language="en")
+        return clean_text("\n".join(str(getattr(s, "text", s)) for s in segments))
+
+
+def transcriber(model, cli=None):
+    """A function from 16 kHz mono s16 audio to text: whisper.cpp in this process, or the whisper-cli given (tests) or
+    found on PATH when the package can't load. RuntimeError when there is neither."""
+    if cli:
+        return lambda pcm16: transcribe(pcm16, model, cli)
+    try:
+        return Whisper(model)
+    except ImportError as err:
+        found = whisper_cli()
+        if found:
+            log("pywhispercpp didn't load (", repr(err), "): using", found)
+            return lambda pcm16: transcribe(pcm16, model, found)
+        raise RuntimeError("the speech-to-text package (pywhispercpp) isn't installed; install the voice helper again "
+                           "from the web UI") from err
+
+
 def transcribe(pcm16, model, cli=None):
     """What whisper-cli hears in this 16 kHz mono s16 audio, '' for nothing. The WAV is removed at once."""
     cli = cli or whisper_cli()
@@ -253,11 +332,15 @@ def run_events(chunks, probs, seg, on_end):
 
 
 def finish_utterance(model, cli=None):
+    """on_end for run_events: each utterance's text (or silence, or the error) as an event. model is the model's path,
+    or a transcriber already made."""
+    engine = model if callable(model) else transcriber(model, cli)
+
     def on_end(chunks, uid=None):
         pcm = b"".join(chunks)
         try:
-            text = transcribe(pcm, model, cli)
-        except (RuntimeError, OSError, subprocess.SubprocessError) as err:
+            text = engine(pcm)
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as err:
             emit("error", error=str(err)[:300], id=uid)
             return
         emit("text", text=text, id=uid) if text else emit("silence", id=uid)
@@ -290,14 +373,48 @@ def cmd_file(args):
             probs = None
     if probs is None:
         probs = [energy_prob(array.array("h", c)) for c in chunks]
-    on_end = finish_utterance(os.path.join(args.home, "models", WHISPER_MODEL), args.whisper) if not args.no_text else (
-        lambda ch, uid=None: emit("utterance", id=uid, ms=int(len(ch) * CHUNK / RATE * 1000)))
+    if args.no_text:
+        def on_end(ch, uid=None):
+            emit("utterance", id=uid, ms=int(len(ch) * CHUNK / RATE * 1000))
+    else:
+        keep_stdout()
+        on_end = finish_utterance(model_path(args.home, args.model), args.whisper)
     run_events(chunks, probs, Segmenter(), on_end)
     return 0
 
 
 def silero_path(home):
     return os.path.join(home, "models", "silero_vad.onnx")
+
+
+def model_path(home, name=DEFAULT_MODEL):
+    return os.path.join(home, "models", MODELS[name]["file"])
+
+
+def machine():
+    """What this computer runs Whisper on: "apple" (Apple silicon: pywhispercpp's wheel uses Metal), "gpu" (an NVIDIA
+    driver is here: a CUDA-built whisper-cli can use it) or "cpu"."""
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        return "apple"
+    if shutil.which("nvidia-smi"):
+        return "gpu"
+    return "cpu"
+
+
+def model_choices(home, kind=None):
+    """The models for the web UI: name, size, what it's for, whether it's here, and a hint when this computer is slow
+    for it."""
+    kind = kind or machine()
+    out = []
+    for name, m in MODELS.items():
+        hint = ""
+        if m.get("fast_on") == "gpu" and kind == "cpu":
+            hint = "needs Apple silicon or a GPU: slow on this computer"
+        elif m.get("fast_on") == "gpu" and kind == "gpu":
+            hint = "uses the GPU only through a CUDA-built whisper-cli; slow on the CPU"
+        out.append({"name": name, "mb": round(m["bytes"] / 1e6), "about": m["about"], "hint": hint,
+                    "here": os.path.exists(model_path(home, name))})
+    return out
 
 
 def stop_on_eof(stop):
@@ -555,6 +672,7 @@ def cmd_listen(args):
     if not held:
         emit("error", error="another voice helper is already listening")
         return 5
+    keep_stdout()
     try:
         import numpy as np
         import sounddevice as sd
@@ -562,15 +680,20 @@ def cmd_listen(args):
     except (ImportError, OSError, RuntimeError) as err:
         emit("error", error=f"the voice helper isn't installed right ({err}); install it again from the web UI")
         return 3
-    model = os.path.join(args.home, "models", WHISPER_MODEL)
-    if not os.path.exists(model) or not whisper_cli():
-        emit("error", error="whisper-cli or its model is missing; install it again from the web UI")
+    model = model_path(args.home, args.model)
+    if not os.path.exists(model):
+        emit("error", error=f"the speech model {args.model} is missing; install the voice helper again from the web UI")
         return 3
+    try:
+        on_end = finish_utterance(model)
+    except (RuntimeError, OSError, ValueError) as err:
+        emit("error", error=str(err)[:300])
+        return 3
+    log("speech model", args.model)
     stop = threading.Event()
     threading.Thread(target=stop_on_eof, args=(stop,), daemon=True).start()
     seg = Segmenter(silence_ms=int(args.pause * 1000))
     log("a pause of", f"{args.pause:g}s", "ends a sentence")
-    on_end = finish_utterance(model)
     work = []
     worker_wake = threading.Condition()
     ids = Ids()
@@ -615,12 +738,22 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def fetch(url, dest, sha256):
-    """url to dest, put in place only when its sha256 is the one expected."""
+def fetch(url, dest, sha256, progress=None):
+    """url to dest, put in place only when its sha256 is the one expected: until then whatever was at dest stays.
+    progress(done, total) is called as it comes, at most a few times a second."""
     tmp = dest + ".part"
     try:
         with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
-            shutil.copyfileobj(r, f, 1 << 20)
+            total = int(r.headers.get("Content-Length") or 0)
+            done, said = 0, 0.0
+            for block in iter(lambda: r.read(1 << 20), b""):
+                f.write(block)
+                done += len(block)
+                if progress and time.monotonic() - said >= 0.5:
+                    said = time.monotonic()
+                    progress(done, total)
+        if progress:
+            progress(done, total)
         got = sha256_of(tmp)
         if got != sha256:
             raise ValueError(f"{os.path.basename(dest)} didn't match its checksum (got {got[:12]}…): not installed")
@@ -639,16 +772,29 @@ def venv_python(home):
     return os.path.join(home, "venv", "Scripts" if os.name == "nt" else "bin", "python.exe" if os.name == "nt" else "python")
 
 
-def installed(home):
+def installed(home, model=None):
+    """The venv is made with the current packages (and, when a model is named, that model's file is here)."""
     try:
         with open(os.path.join(home, "installed.json")) as f:
             mark = json.load(f)
     except (OSError, ValueError):
         return False
-    return mark.get("deps") == DEPS_VERSION and os.path.exists(venv_python(home))
+    if mark.get("deps") != DEPS_VERSION or not os.path.exists(venv_python(home)):
+        return False
+    return not model or (model in MODELS and os.path.exists(model_path(home, model)))
 
 
 SUPPORTED = ((3, 13), (3, 12), (3, 11), (3, 10), (3, 9))  # Pythons onnxruntime ships wheels for, newest first
+
+
+def supported(system=None, arch=None):
+    """The Pythons every pinned package has a wheel for here, newest first. On an Intel Mac, pywhispercpp's last wheels
+    (1.2.0) stop at 3.12."""
+    system = system or sys.platform
+    arch = arch or platform.machine()
+    if system == "darwin" and arch == "x86_64":
+        return tuple(v for v in SUPPORTED if v <= (3, 12))
+    return SUPPORTED
 
 
 def py_version(py):
@@ -665,8 +811,9 @@ def pick_python(given=""):
     own may be too new for onnxruntime's wheels."""
     if given:
         return given
+    ok = supported()
     seen = [sys.executable]
-    for major, minor in SUPPORTED:
+    for major, minor in ok:
         seen += [f"python{major}.{minor}", f"/opt/homebrew/bin/python{major}.{minor}", f"/usr/local/bin/python{major}.{minor}"]
     seen += ["python3", "/usr/bin/python3"]
     found = {}
@@ -674,27 +821,25 @@ def pick_python(given=""):
         path = shutil.which(cand) or (cand if os.path.isabs(cand) and os.access(cand, os.X_OK) else "")
         if path and path not in found.values():
             ver = py_version(path)
-            if ver in SUPPORTED and ver not in found:
+            if ver in ok and ver not in found:
                 found[ver] = path
-    best = next((found[v] for v in SUPPORTED if v in found), "")
+    best = next((found[v] for v in ok if v in found), "")
     return best
 
 
 def cmd_install(args):
     home = args.home
     os.makedirs(os.path.join(home, "models"), exist_ok=True)
-    if not whisper_cli():
-        emit("error", error="whisper-cli isn't installed: run brew install whisper-cpp, then install again")
-        return 2
     emit("install", step="making the helper's own Python environment")
     py = venv_python(home)
-    if os.path.exists(py) and py_version(py) not in SUPPORTED:
+    if os.path.exists(py) and py_version(py) not in supported():
         shutil.rmtree(os.path.join(home, "venv"), ignore_errors=True)  # made by a Python the packages don't support
     if not os.path.exists(py):
         base = pick_python(args.python)
         if not base:
-            emit("error", error="no Python 3.9 to 3.13 found for the voice helper (its speech packages need one): "
-                                "install one, such as brew install python@3.12, then install again")
+            top = "%d.%d" % supported()[0]
+            emit("error", error=f"no Python 3.9 to {top} found for the voice helper (its speech packages need one): "
+                                "install one, such as Python 3.12 from python.org, then install again")
             return 2
         subprocess.run([base, "-m", "venv", os.path.join(home, "venv")], check=True, capture_output=True)
     emit("install", step="installing " + ", ".join(PACKAGES))
@@ -707,22 +852,40 @@ def cmd_install(args):
     if not model_ok(vad, SILERO_SHA256):
         emit("install", step="fetching the speech detector (silero VAD)")
         fetch(SILERO_URL, vad, SILERO_SHA256)
-    model = os.path.join(home, "models", WHISPER_MODEL)
-    if not model_ok(model, WHISPER_SHA256):
-        emit("install", step="fetching the speech-to-text model (about 140 MB)")
-        fetch(WHISPER_URL, model, WHISPER_SHA256)
+    name = args.model
+    m = MODELS[name]
+    if not model_ok(model_path(home, name), m["sha256"]):
+        mb = round(m["bytes"] / 1e6)
+        emit("install", step=f"fetching the speech model {name} ({mb} MB)")
+        fetch(m["url"], model_path(home, name), m["sha256"],
+              lambda done, total: emit("install", step=f"fetching the speech model {name}: "
+                                                       f"{done * 100 // (total or m['bytes'])}% of {mb} MB"))
     with open(os.path.join(home, "installed.json"), "w") as f:
         json.dump({"deps": DEPS_VERSION}, f)
     emit("installed")
     return 0
 
 
+def cmd_model(args):
+    """Fetch one speech model (the web UI's choice), with progress: {"event": "progress", "done", "total"}, then
+    {"event": "model", "model": name}. It is put in place only once its checksum matches, and every other model stays."""
+    os.makedirs(os.path.join(args.home, "models"), exist_ok=True)
+    m = MODELS[args.model]
+    dest = model_path(args.home, args.model)
+    if not model_ok(dest, m["sha256"]):
+        fetch(m["url"], dest, m["sha256"], lambda done, total: emit("progress", done=done, total=total or m["bytes"]))
+    emit("model", model=args.model)
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="peerlink_dictate")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("install", "listen", "file", "devices"):
+    for name in ("install", "listen", "file", "devices", "model"):
         s = sub.add_parser(name)
         s.add_argument("--home", required=True)
+        if name != "devices":
+            s.add_argument("--model", default=DEFAULT_MODEL, choices=sorted(MODELS), help="the speech model")
         if name == "install":
             s.add_argument("--python", default="")
         if name == "listen":
@@ -735,7 +898,8 @@ def main(argv=None):
             s.add_argument("--whisper", default="", help="the whisper-cli to run")
     args = p.parse_args(argv)
     try:
-        return {"install": cmd_install, "listen": cmd_listen, "file": cmd_file, "devices": cmd_devices}[args.cmd](args)
+        return {"install": cmd_install, "listen": cmd_listen, "file": cmd_file, "devices": cmd_devices,
+                "model": cmd_model}[args.cmd](args)
     except (OSError, subprocess.SubprocessError, ValueError) as err:
         emit("error", error=str(err)[:300])
         return 2
