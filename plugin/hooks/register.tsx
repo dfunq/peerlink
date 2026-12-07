@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.30'
+const DAEMON_VERSION = '0.12.31'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -1116,8 +1116,13 @@ function peerLine(p: any) {
 // The live agents, for the model to read beside the prompt; only when the list changed since it last saw it.
 async function rosterContext($: EngineInterface) {
   if (!cfg || cfg.roster_in_prompt === false || cfg.muted) return undefined
-  const res = await call($, 'GET', `/api/peers?exclude=${encodeURIComponent(sessionId)}`)
+  // The peers seen last time go along, so one that moved out of view is told apart from one that ended.
+  const known = lastPeers.size ? `&known=${encodeURIComponent([...lastPeers.keys()].join(','))}` : ''
+  const res = await call($, 'GET', `/api/peers?exclude=${encodeURIComponent(sessionId)}${known}`)
   if (!res.ok) return undefined
+  const peerId = (p: any) => p.remote ? `${p.name}@${p.host}` : p.name
+  const listed = new Set((res.data.peers as any[]).filter(p => !p.muted).map(peerId))
+  const moved: Record<string, { space: string, lead: string }> = res.data.moved ?? {}
   const peers = (res.data.peers as any[]).filter(p => !p.muted).slice(0, 12)
   const roster = peers.map(peerLine).join('\n')
   // Sent again only when who's there, or what they're for, changes: not each time a summary or context moves.
@@ -1126,15 +1131,21 @@ async function rosterContext($: EngineInterface) {
   if (who === lastRoster) return undefined
   const seen = lastRoster ? lastPeers : undefined
   lastRoster = who
-  lastPeers = new Map(peers.map(p => [p.remote ? `${p.name}@${p.host}` : p.name, { who: key(p), line: peerLine(p) }]))
+  lastPeers = new Map(peers.map(p => [peerId(p), { who: key(p), line: peerLine(p) }]))
   if (!peers.length) return 'peerlink: no other agents are live in your space now.'
   const full = `Peer agents now live (send_message to reach one):\n${roster}`
   if (!seen) return full
   // After that, only who came, changed or left: workers come and go all day, and the rest of the list stands.
   const came = [...lastPeers].filter(([id, p]) => seen.get(id)?.who !== p.who).map(([, p]) => p.line)
-  const left = [...seen.keys()].filter(id => !lastPeers.has(id))
-  const diff = `Peer agents changed:${came.length ? `\n${came.join('\n')}` : ''}${left.length ? `\nNo longer live: ${left.join(', ')}.` : ''}`
-  return diff.length < full.length ? diff : full
+  // Only a session that really ended is "no longer live": one moved to a space out of view still runs, and one past
+  // the list's cap is still here.
+  const gone = [...seen.keys()].filter(id => !lastPeers.has(id) && !listed.has(id))
+  const away = gone.filter(id => moved[id]).map(id => `${id} moved to space ${moved[id].space || '(none)'} (out of your view; reach it via ${moved[id].lead ? `${moved[id].lead}, that space's lead` : `that space's lead, or your user`}).`)
+  const left = gone.filter(id => !moved[id])
+  const diff = `Peer agents changed:${came.length ? `\n${came.join('\n')}` : ''}${away.length ? `\n${away.join('\n')}` : ''}${left.length ? `\nNo longer live: ${left.join(', ')}.` : ''}`
+  // The full list alone would drop where a moved peer went, so it carries that too.
+  const whole = away.length ? `${full}\n${away.join('\n')}` : full
+  return diff.length < whole.length ? diff : whole
 }
 
 async function postSummary($: EngineInterface, next: string, kind: 'seed' | 'model' | 'manual', headline = '') {
@@ -1990,6 +2001,10 @@ export const register: Register = (on, options) => {
           effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'], description: 'Its reasoning effort (--effort); your user\'s default if left out' },
           harness: { type: 'string', enum: ['claude', 'cursor'], description: 'What it runs in: claude (the default) or cursor, the Cursor CLI, when your user has turned on Cursor agents' },
           resume: { type: 'string', description: 'With harness cursor: a Cursor chat id to resume' },
+          force: {
+            type: 'boolean',
+            description: 'true to start it even though an agent is running in that folder (in any space) or went offline there lately: refused without it, naming that agent, since it may only have moved out of your view, or a new start may resume its conversation and split it',
+          },
           worker: {
             type: 'boolean',
             description: "true to hire a worker for one piece of work: it counts against your user's cap on workers running at once (queued past it), can't start agents or schedules itself, and calls retire when done. Leave it out to start or restart a standing agent",
@@ -2345,7 +2360,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'mcp__peerlink__request_spawn' }, async ($, e) => {
     const input = e as any
-    const res = await call($, 'POST', '/api/spawns', { by: sessionId, dir: input.dir, purpose: input.purpose, first_prompt: input.first_prompt, space: input.space, name: input.name, role: input.role, worker: !!input.worker, worktree: input.worktree, model: input.model, effort: input.effort, harness: input.harness, resume: input.resume })
+    const res = await call($, 'POST', '/api/spawns', { by: sessionId, dir: input.dir, purpose: input.purpose, first_prompt: input.first_prompt, space: input.space, name: input.name, role: input.role, worker: !!input.worker, worktree: input.worktree, model: input.model, effort: input.effort, harness: input.harness, resume: input.resume, force: !!input.force })
     if (!res.ok) return text(`Not asked: ${res.data.error ?? res.status}`)
     if (res.data.status === 'queued') return text(`${res.data.id} is queued without asking: your user's cap on workers running at once is reached. It starts when one retires, and you'll be told.`)
     if (res.data.status !== 'pending') return text(`${res.data.id} ${res.data.status === 'started' ? 'started' : `didn't start (${res.data.status})`} without asking: your user lets you start agents.${res.data.note ?? ''}`)

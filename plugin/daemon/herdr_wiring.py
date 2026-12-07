@@ -828,7 +828,9 @@ def herdr_tree():
         tag = model_tag(r.get("model"), r.get("effort"))
         if tag:
             models[addr] = tag
-    return {"models": dict(sorted(models.items())), "names": dict(sorted(names.items())), "parents": herdr_parents()}
+    refused = {hid: r for hid, r in _nest_refused.items() if herdr_space_ref(hid)[1] is not None}
+    return {"models": dict(sorted(models.items())), "names": dict(sorted(names.items())), "parents": herdr_parents(),
+            **({"refused": dict(sorted(refused.items()))} if refused else {})}
 
 
 def herdr_parents():
@@ -858,6 +860,10 @@ NEST_KEY = "peerlink.nest"
 NEST_MAX_AGE_S = 600  # an older request (a shared.json left from long ago) is never replayed
 NEST_SKEW_S = 60  # a request stamped further ahead is dropped: it would raise herdr_nest_at and block every later one
 _nest_seen = [None]  # (mtime, size) of shared.json last read
+# Nests refused lately, for the spaces list to show why the space stayed put: {herdr space id: {"why", "parent", "at"}},
+# "at" being the request's own stamp (ms) so the list matches it to its drop. Kept until that space's next nest from
+# herdr applies (in memory: a daemon restart forgets it).
+_nest_refused = {}
 
 
 def herdr_space_ref(hid):
@@ -869,27 +875,40 @@ def herdr_space_ref(hid):
     return "", None
 
 
+def walled_at(space):
+    """The lead_only_spaces space that `space` is, or sits inside (by space_parents), else ''. Called with the lock held."""
+    walled = {pl.clean_space(x) for x in str(pl.config.get("lead_only_spaces") or "").split(",")} - {""}
+    seen = set()
+    while space and space not in seen:
+        if space in walled:
+            return space
+        seen.add(space)
+        space = pl.space_parent(space)
+    return ""
+
+
 def nest_refusal(space, ref, parent, pref):
-    """Why herdr may not put `space` inside `parent` ('' for the top level), '' when it may. Called with the lock held."""
+    """Why herdr may not put `space` inside `parent` ('' for the top level), '' when it may. Called with the lock held.
+    A nest asked in herdr counts as one set in the web UI, for any space linked on this machine (herdr-first): only
+    another machine's space, a loop, or a move into or out of a lead_only_spaces space is refused. Those spaces keep
+    their own lead's say over hires, so only the web UI moves them."""
     if not space or ref is None:
         return "that herdr space isn't linked to a peerlink space"
     if ref.get("machine") != pl.HOSTNAME:
         return f"the {space} space is on {ref.get('machine')}: its own machine nests it"
-    if space not in (pl.config.get("herdr_made") or {}):
-        return f"the {space} space wasn't made in herdr, so only the peerlink web UI nests it"
-    if has_lead(space):
-        return f"the {space} space has a lead, so only the peerlink web UI nests it"
-    c = pl.config
-    if space in set((c.get("folder_spaces") or {}).values()) | set((c.get("agent_spaces") or {}).values()):
-        return f"the {space} space was placed in peerlink (web UI or /peerlink-spaces), so only the web UI nests it"
-    for r in pl.sessions.values():
-        if pl.is_live(r) and pl.space_of(r)[0] == space and (r.get("declared") or pl.space_of(r)[1] in ("agent", "file")):
-            return f"a named agent or a .peerlink file places agents in the {space} space, so only the web UI nests it"
+    wall = walled_at(space)
+    if wall:
+        return (f"{space} is a lead-only space" if wall == space else f"{space} sits inside {wall}, a lead-only space") + \
+            ", so only the peerlink web UI moves it"
     if parent:
         if pref is None:
             return "the space to nest it under isn't linked to a peerlink space"
         if pref.get("machine") != ref.get("machine"):
             return "spaces on different machines can't be nested"
+        wall = walled_at(parent)
+        if wall:
+            return (f"{parent} is a lead-only space" if wall == parent else f"{parent} sits inside {wall}, a lead-only space") + \
+                ", so only the peerlink web UI nests spaces in it"
         seen, p = {space}, parent
         while p:
             if p in seen:
@@ -899,9 +918,10 @@ def nest_refusal(space, ref, parent, pref):
     return ""
 
 
-def nest_from_herdr(hid, parent_hid):
+def nest_from_herdr(hid, parent_hid, at=None):
     """Apply one nesting asked for in herdr: herdr space hid inside parent_hid (None: the top level). Logged either
-    way. True when space_parents changed. Called with the lock held."""
+    way; a refusal is shown in herdr each time, with why, since each request is one drop and is read once. True when
+    space_parents changed. Called with the lock held."""
     space, ref = herdr_space_ref(hid)
     parent, pref = herdr_space_ref(parent_hid) if parent_hid else ("", None)
     if parent_hid and parent == space:
@@ -910,14 +930,110 @@ def nest_from_herdr(hid, parent_hid):
         why = nest_refusal(space, ref, parent, pref)
     if why:
         pl.log("herdr", "nest refused:", space or hid, "->", parent or parent_hid or "(top)", "-", why)
-        tell_once(hid, parent_hid or "", why, f"peerlink kept {space or 'the space'} where it was", f"Not nested: {why}.")
+        herdr_notify(f"peerlink kept {space or 'the space'} where it was", f"Not nested: {why}.")
+        _nest_refused[hid] = {"why": why, "parent": parent_hid or None, "at": at if at is not None else time.time() * 1000}
         return False
+    _nest_refused.pop(hid, None)
     parents = pl.config.setdefault("space_parents", {})
     if space in parents and parents[space] == parent:
+        _nest_asking.pop(hid, None)
         return False
+    if occupied(space):
+        ask_nest(hid, parent_hid, space, parent, at)
+        return False
+    _nest_asking.pop(hid, None)
     parents[space] = parent
     pl.log("herdr", "parent", space, "->", parent or "(top)", "- asked in herdr")
     return True
+
+
+# Nests from herdr waiting on your answer on screen: {herdr space id: the request's stamp}. A later request for the
+# same space replaces it, and the earlier answer then applies nothing.
+_nest_asking = {}
+
+
+def occupied(space):
+    """Whether `space`, or a space inside it, has a lead or a live agent. space_parents decides which lead's hires
+    skip your approval (nested_in), and any process of yours can write herdr's shared.json, so moving such a space
+    from herdr is asked on screen. An empty leadless one moves at once. Called with the lock held."""
+    def inside(s):
+        seen = set()
+        while s and s not in seen:
+            if s == space:
+                return True
+            seen.add(s)
+            s = pl.space_parent(s)
+        return False
+    led = {s for s in (pl.config.get("space_leads") or {}) if pl.space_lead(s)[0]}
+    live = {pl.space_of(r)[0] for r in pl.sessions.values() if pl.is_live(r)}
+    return any(inside(s) for s in led | live)
+
+
+def lead_above(space):
+    """(space, lead name) of the nearest space at or above `space` that has a lead, stopping at a lead_only_spaces
+    wall (nested_in stops there too); ('', '') when none. Called with the lock held."""
+    seen = set()
+    while space and space not in seen:
+        folder = pl.space_lead(space)[0]
+        if folder:
+            rec = pl.lead_rec(space)
+            return space, (pl.display_name(rec) if rec else pl.folder_name(folder))
+        if walled_at(space) == space:
+            break
+        seen.add(space)
+        space = pl.space_parent(space)
+    return "", ""
+
+
+def nest_question(space, parent):
+    """What the screen asks before a herdr nest moves an occupied space. Called with the lock held."""
+    if not parent:
+        return (f"herdr asks to move the {space} space to the top level, out of {pl.space_parent(space) or 'its parent'}. "
+                f"Leads above it then no longer start agents in {space} without asking you.")
+    above, lead = lead_above(parent)
+    gives = (f"{lead}, the lead of {above}, can then start agents in {space} without asking you, and sees it."
+             if lead else f"No lead above {parent} gains a say over {space} now; a lead set there later would.")
+    return f"herdr asks to nest the {space} space inside {parent}. {gives}"
+
+
+def ask_nest(hid, parent_hid, space, parent, at):
+    """Ask on screen, in the background (the lock is held), before an occupied space moves; apply it on yes, checked
+    again then. Called with the lock held."""
+    at = at if at is not None else time.time() * 1000
+    if _nest_asking.get(hid) == at:
+        return
+    _nest_asking[hid] = at
+    question = nest_question(space, parent)
+    pl.log("herdr", "nest asked on screen:", space, "->", parent or "(top)")
+    start_thread(answer_nest, hid, parent_hid, at, question)
+
+
+def start_thread(fn, *args):
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def answer_nest(hid, parent_hid, at, question):
+    yes, why = pl.confirm_on_screen(question, "Nest it")
+    with pl.lock:
+        if _nest_asking.get(hid) != at:
+            return  # a later drop for this space replaced it
+        _nest_asking.pop(hid, None)
+        space, ref = herdr_space_ref(hid)
+        parent, pref = herdr_space_ref(parent_hid) if parent_hid else ("", None)
+        if yes:
+            why = "a space can't sit inside itself" if parent_hid and parent == space else nest_refusal(space, ref, parent, pref)
+        else:
+            why = f"not confirmed on screen ({why})"
+        if why:
+            pl.log("herdr", "nest refused:", space or hid, "->", parent or parent_hid or "(top)", "-", why)
+            herdr_notify(f"peerlink kept {space or 'the space'} where it was", f"Not nested: {why}.")
+            _nest_refused[hid] = {"why": why, "parent": parent_hid or None, "at": at}
+            return
+        _nest_refused.pop(hid, None)
+        pl.config.setdefault("space_parents", {})[space] = parent
+        pl.log("herdr", "parent", space, "->", parent or "(top)", "- asked in herdr, confirmed on screen")
+        pl.save_config()
+    pl.forget_spaces()
 
 
 def read_nest_requests(now=None):
@@ -953,7 +1069,7 @@ def read_nest_requests(now=None):
         if not todo:
             return
         for at, hid, parent in sorted(todo):
-            nest_from_herdr(hid, parent)
+            nest_from_herdr(hid, parent, at)
         pl.config["herdr_nest_at"] = max(at for at, _, _ in todo)
         pl.save_config()
 

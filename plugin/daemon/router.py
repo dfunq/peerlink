@@ -190,7 +190,28 @@ def route(self, method):
             for p in seen:
                 if p.get("leads") and p.get("space") not in mine:
                     p["inside"] = [o["name"] for o in peers if o["id"] != p["id"] and o.get("space") == p["space"]]
-        return self.reply(200, {"host": pl.HOSTNAME, "space": space, "peers": seen, "leads": pl.leads_view()})
+        leads = pl.leads_view()
+        # Peers the asker saw last time (known=name,name@host) that run on but are out of its view now: where they went,
+        # so a move to another space isn't taken for an ended session (and a duplicate started). `known` comes from the
+        # client, so only names this daemon itself last returned to that session count: any other name would let an
+        # agent probe who runs outside its view, and where.
+        moved = {}
+        known = {n for n in q.get("known", [""])[0].split(",") if n}
+        if mine is not None:
+            shown = {peer_key(p) for p in seen}
+            with pl.lock:
+                known &= _shown_to.get(exclude, set())
+            for p in peers:
+                k = peer_key(p)
+                if k in known and k not in shown and p["id"] != exclude:
+                    lead = leads.get(p.get("space") or "") or {}
+                    moved[k] = {"space": p.get("space") or "", "lead": lead.get("name", "") if lead.get("live") else ""}
+            with pl.lock:
+                _shown_to[exclude] = shown | set(moved)
+                for sid in [s for s in _shown_to if s not in pl.sessions]:
+                    del _shown_to[sid]
+        return self.reply(200, {"host": pl.HOSTNAME, "space": space, "peers": seen, "leads": leads,
+                                **({"moved": moved} if moved else {})})
 
     if rest == ["sessions"] and method == "POST":
         b = self.body()
@@ -931,3 +952,14 @@ def route(self, method):
         return
 
     return self.reply(404, {"error": "not found"})
+
+
+# The peer keys (see peer_key) each agent's last peer list gave it, by session id: what its next `known` may name.
+# In memory: after a daemon restart a moved peer reads as gone once, as before this was kept.
+_shown_to = {}
+
+
+def peer_key(p):
+    """How an agent's peer list names a peer: name, or name@host for one on another machine."""
+    return f"{p['name']}@{p.get('host')}" if p.get("remote") else p["name"]
+

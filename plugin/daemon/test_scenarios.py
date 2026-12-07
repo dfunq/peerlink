@@ -83,6 +83,37 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("starts no real agents", json.dumps(out))
         self.assertEqual(rig.real_claude_runs(), [])
 
+    def test_a_start_in_a_folder_whose_agent_runs_or_just_left_needs_force(self):
+        """A lead lost sight of an agent moved to another space and started a second one in its folder; and a
+        restart while the old session was briefly offline resumed its conversation, split in two."""
+        rig = self.rig(config={"peer_ttl_s": 1})
+        lead = rig.agent("lead", space="top")
+        shop = rig.folder("shop", space="qa")
+        rig.agent("qa", folder=shop)
+        mate = rig.agent("mate", space="qa")
+        ask = {"dir": shop, "purpose": "review", "first_prompt": "Review PR 3", "name": "qa2"}
+        code, out = mate.call("POST", "/api/spawns", ask)
+        self.assertEqual(code, 409, out)
+        self.assertIn("qa (space qa) is already running", out["error"])  # in mate's view: named
+        self.assertIn("force: true", out["error"])
+        code, out = lead.call("POST", "/api/spawns", ask)
+        self.assertEqual(code, 409, out)
+        # Out of the lead's view: neither the agent nor its space is named.
+        self.assertIn("An agent out of your view is running in", out["error"])
+        self.assertNotIn("qa", out["error"].replace(shop, ""))
+        time.sleep(1.6)  # qa misses its heartbeats: offline, not ended
+        for a in (lead, mate):
+            a.call("POST", f"/api/sessions/{a.sid}/heartbeat", {"summary": "here", "secret": a.secret})
+        code, out = lead.call("POST", "/api/spawns", ask)
+        self.assertEqual(code, 409, out)
+        self.assertIn("An agent out of your view went offline", out["error"])
+        self.assertIn("resume its conversation", out["error"])
+        self.assertNotIn("qa", out["error"].replace(shop, ""))
+        code, out = mate.call("POST", "/api/spawns", ask)
+        self.assertIn("qa (space qa) went offline", out["error"])
+        code, out = lead.call("POST", "/api/spawns", {**ask, "force": True})
+        self.assertEqual((code, out.get("status")), (200, "pending"), out)
+
     def test_a_rig_daemon_runs_no_real_claude_even_out_of_test_mode_with_herdr_on(self):
         """The rig itself, not only PEERLINK_TEST, keeps its daemon from a real claude, hc, tmux or Terminal: with test
         mode off, no launch file and use_herdr on, a hire still starts nothing (test_hiring covers a reboot's resume)."""
@@ -480,6 +511,36 @@ class ScenarioTest(unittest.TestCase):
         rig.user("POST", "/api/folders/space", {"cwd": shared, "id": helper.sid, "space": ""})
         self.assertEqual(ops.peers(), {})
         self.assertEqual(sorted(app.peers()), ["helper"])
+
+    def test_a_peer_moved_out_of_view_is_told_apart_from_one_that_ended(self):
+        """An agent moved to a space its old peers can't see still runs; their peer list says where it went
+        and through whom, so nobody starts a second one in its place."""
+        rig = self.rig()
+        shared = rig.folder("app", space="acme")
+        app, helper = rig.agent("app", folder=shared), rig.agent("helper", folder=shared)
+        rig.agent("ops", space="infra")
+        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}")  # what app saw last: helper
+        self.assertEqual([p["name"] for p in out["peers"]], ["helper"])
+        rig.user("POST", "/api/folders/space", {"cwd": shared, "id": helper.sid, "space": "infra"})
+        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=helper,gone,ops")
+        self.assertEqual([p["name"] for p in out["peers"]], [])
+        self.assertEqual(out["moved"], {"helper": {"space": "infra", "lead": "ops"}})
+        # Not asked about, not told: the list never names agents the asker didn't know.
+        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}")
+        self.assertNotIn("moved", out)
+
+    def test_known_names_only_what_the_daemon_showed_that_agent(self):
+        """`known` comes from the client: a name the daemon never listed for the asker gets no `moved` entry, so an
+        agent can't probe which out-of-view agents run, in which space, under which lead."""
+        rig = self.rig()
+        app = rig.agent("app", space="acme")
+        rig.agent("ops", space="infra")
+        rig.agent("vault", space="infra")
+        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=ops,vault")
+        self.assertEqual(out["peers"], [])
+        self.assertNotIn("moved", out)
+        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=ops,vault")  # asking twice doesn't help
+        self.assertNotIn("moved", out)
 
     def test_adding_one_agent_to_another_space_leaves_the_others_in_its_folder(self):
         rig = self.rig()
