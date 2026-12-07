@@ -93,13 +93,21 @@ class Sends:
         self.status = {}  # terminal -> hc status (idle when not set); a terminal set to None is gone
         self.ls_fails = False  # `hc ls` errors
         self.race = {}  # terminal -> status it turns to between the look (hc ls) and the send, once
+        self.ls_reads = 0
+        self.flip = {}  # terminal -> (n, record changes): from the n+1th `hc ls` on, its record has these changes
 
     def run(self, argv, **kw):
         if argv[1:2] == ["ls"]:
             if self.ls_fails:
                 raise subprocess.TimeoutExpired(argv, 10)
-            terms = [dict(t, status=self.status.get(t["address"], "idle")) for t in TERMS
-                     if self.status.get(t["address"], "idle") is not None]
+            self.ls_reads += 1
+            for term, (n, change) in list(self.flip.items()):
+                if self.ls_reads > n:
+                    self.status[term] = change.get("status", self.status.get(term, "idle"))
+            terms = [dict(t, status=self.status.get(t["address"], "idle"),
+                          **{k: v for k, v in self.flip.get(t["address"], (0, {}))[1].items() if k != "status"
+                             and self.ls_reads > self.flip[t["address"]][0]})
+                     for t in TERMS if self.status.get(t["address"], "idle") is not None]
             return subprocess.CompletedProcess(argv, 0, json.dumps(terms), "")
         argv = list(argv)
         guarded = None
@@ -419,6 +427,52 @@ class HeardTest(unittest.TestCase):
         voice.heard("next", self.target)
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] next"]])
         self.assertEqual(self.sends.guarded, [None])
+
+    def test_a_done_agent_that_exits_before_the_send_gets_nothing(self):
+        # hc can't guard a send to done (herdr-core#154), so hc ls is read again right before it. Here the agent
+        # exits between the two reads (its terminal is a bare shell now): nothing is typed, the text is queued.
+        d.config["voice_send_delay"] = 0
+        self.sends.status["t1"] = "done"
+        self.sends.flip["t1"] = (1, {"status": "exited", "agent": ""})
+        voice.heard("next", self.target)
+        self.assertTrue(self.wait_for(lambda: voice.state["queued"].get("t1")))
+        time.sleep(0.3)
+        self.assertGreaterEqual(self.sends.ls_reads, 2, "hc ls was read again before the send")
+        self.assertEqual(self.sends.argv, [], "nothing typed into the shell left behind")
+        self.assertEqual(self.sends.refused, [])
+        self.assertTrue(voice.cancel("click"))
+
+    def test_a_done_agent_replaced_by_another_program_gets_nothing(self):
+        # Still done on the second read, but another agent program runs there now: not the agent it was meant for.
+        d.config["voice_send_delay"] = 0
+        self.sends.status["t1"] = "done"
+        self.sends.flip["t1"] = (1, {"agent": "cursor"})
+        voice.heard("next", self.target)
+        self.assertTrue(self.wait_for(lambda: voice.state["queued"].get("t1")))
+        time.sleep(0.3)
+        self.assertEqual(self.sends.argv, [])
+        self.assertTrue(voice.cancel("click"))
+
+    def test_a_queued_text_rechecks_done_before_its_send(self):
+        # Queued behind a dialog; the dialog ends with the turn done, then the agent exits before the send: it
+        # goes back in the queue, and goes once the agent there is idle again.
+        d.config["voice_send_delay"] = 0
+        self.sends.status["t1"] = "blocked"
+        voice.heard("later", self.target)
+        self.assertTrue(self.wait_for(lambda: voice.state["queued"].get("t1")))
+        checks = []
+        real = voice._still_done
+        with mock.patch.object(voice, "_still_done", lambda t: checks.append(real(t)) or checks[-1]):
+            self.sends.flip["t1"] = (self.sends.ls_reads + 1, {"status": "exited", "agent": ""})
+            self.sends.status["t1"] = "done"
+            self.assertTrue(self.wait_for(lambda: checks))
+            time.sleep(0.3)
+        self.assertEqual(checks[:1], [False], "the second read found it exited")
+        self.assertEqual(self.sends.argv, [])
+        self.assertTrue(voice.state["queued"].get("t1"), "still queued")
+        self.sends.flip.clear()
+        self.sends.status["t1"] = "idle"
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] later"]])
 
     def test_a_text_waits_at_most_the_cap_then_says_it_was_dropped(self):
         d.config["voice_send_delay"] = 0

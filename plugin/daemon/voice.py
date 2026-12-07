@@ -13,7 +13,10 @@ and ends and turns it into text; the daemon decides where it goes and sends it:
 - It is sent as `hc send --if idle <terminal> "[voice] <text>"` (paste and Enter; hc holds it while you're typing a
   draft). An agent mid-turn ("working") gets it at once too, as `hc send --if working`: Claude Code queues what is
   typed mid-turn by itself and shows it as a queued message, so the turn isn't interrupted. hc refuses either send if
-  the status changed between the look and the send (a dialog opened, say), and nothing is typed.
+  the status changed between the look and the send (a dialog opened, say), and nothing is typed. hc can't guard a
+  send to a done agent (--if done is asked for upstream, herdr-core#154), so for done hc ls is read again right
+  before the send, and the text goes only if the agent is still done and the same program runs there; otherwise it
+  is queued. That narrows the race with an agent exiting in between, but doesn't close it.
 - An agent waiting on a dialog or permission prompt (blocked), or one whose status hc can't give, is never typed
   into: typed text or Enter could answer the dialog. The text waits, "queued for" it, up to an hour, and goes once
   the agent is idle, working or done.
@@ -48,7 +51,8 @@ PREFIX = "[voice] "
 CANCEL_S = 2.0  # the default wait before sending (voice_send_delay)
 # Only these are typed into; anything else (busy, a status hc couldn't give: "unknown") waits. idle goes through
 # `hc send --if idle`, so a turn that starts between the look and the send is refused, not typed into. hc's --if
-# can't name done (a finished turn not yet looked at), so done is sent plainly.
+# can't name done (a finished turn not yet looked at), so done is sent plainly, after hc ls is read once more
+# (_still_done): that narrows the race with an agent exiting in between, pending herdr-core#154 (send --if done).
 FREE = ("idle", "done", "working")  # typed at once; a working agent's Claude Code queues it itself
 GUARD = {"idle": "idle", "working": "working"}  # hc send --if <this>; hc's --if can't name done
 QUEUE_POLL_S = 1.0
@@ -350,9 +354,8 @@ def speaking_to(terminal):
         return any((t or {}).get("terminal") == terminal for t in _locked.values())
 
 
-def terminal_status(terminal):
-    """hc's status for the terminal (idle, working, blocked, done ...); None when it's gone or hc isn't there;
-    "unknown" when hc couldn't say (an error, bad JSON, no status), which counts as busy."""
+def _terminal_record(terminal):
+    """hc ls's record for the terminal: None when it's gone (or not live) or hc isn't there; {} when hc couldn't say."""
     hc = pl.find_hc()
     if not hc:
         return None
@@ -360,12 +363,43 @@ def terminal_status(terminal):
         out = subprocess.run([hc, "ls", "--json"], capture_output=True, text=True, timeout=10, env=hc_env()).stdout
         data = json.loads(out or "[]")
     except (OSError, subprocess.SubprocessError, ValueError):
-        return "unknown"
+        return {}
     terms = data if isinstance(data, list) else (data.get("terminals") if isinstance(data, dict) else []) or []
     rec = next((r for r in terms if isinstance(r, dict) and r.get("address") == terminal), None)
     if not rec or str(rec.get("state") or "live") != "live":
         return None
+    return rec
+
+
+def terminal_status(terminal):
+    """hc's status for the terminal (idle, working, blocked, done ...); None when it's gone or hc isn't there;
+    "unknown" when hc couldn't say (an error, bad JSON, no status), which counts as busy."""
+    rec = _terminal_record(terminal)
+    if rec is None:
+        return None
     return str(rec.get("status") or "unknown")
+
+
+def _still_done(target):
+    """Read hc ls again right before a plain send to a done agent: True only if it is still done and the same agent
+    program (one in AGENT_PROGRAMS) still runs there. A send to done can't be guarded by hc (its --if can't name
+    done; asked for upstream, herdr-core#154), so in the time between the first look and the send the agent could
+    exit and leave a shell that the text would be typed into. This second look narrows that window; it can't close it
+    until hc can send --if done."""
+    rec = _terminal_record(target["terminal"])
+    if not rec or str(rec.get("status") or "") != "done":
+        return False
+    agent = str(rec.get("agent") or "")
+    return agent in AGENT_PROGRAMS and agent == str(target.get("agent") or agent)
+
+
+def _send_free(target, text, status):
+    """Send to an agent whose status is in FREE: idle and working through hc's --if guard, done after _still_done.
+    REFUSED when the status changed in between; nothing was typed."""
+    if status == "done" and not _still_done(target):
+        pl.log("voice", "held back from", target["terminal"], "(no longer done, or another program runs there): queued")
+        return REFUSED
+    return send(target, text, only_if=GUARD.get(status))
 
 
 def deliver(target, text):
@@ -382,7 +416,7 @@ def deliver(target, text):
     if status is None:
         return send(target, text)  # hc says why: no hc, or no such tab
     if status in FREE:
-        sent = send(target, text, only_if=GUARD.get(status))
+        sent = _send_free(target, text, status)
         if sent is not REFUSED:
             return sent
         status = "changed before the send"
@@ -422,7 +456,7 @@ def _wait_and_send(terminal, poll=None, max_s=None):
                 return None  # cancelled meanwhile
             if status is None:
                 return _drop(terminal, q, "the agent's tab closed")
-            sent = send(q["target"], q["text"], only_if=GUARD.get(status))
+            sent = _send_free(q["target"], q["text"], status)
             if sent is not REFUSED:
                 return sent
             with _lock:  # the status changed between the look and the send: wait again, ahead of anything newer
