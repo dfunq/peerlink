@@ -233,6 +233,13 @@ def declared_argv(sp, argv):
     return [ps, "-NoLogo", "-Command", f"$env:PEERLINK_AGENT={ps_quote(name)}; & " + " ".join(ps_arg(ps, a) for a in argv)] if ps else argv
 
 
+def restart_note(sp):
+    if not sp.get("restarts"):
+        return ""
+    return (f" It comes back as the {sp['name']} that leads the {sp['space']} space, and stays its lead, when it starts in the "
+            "herdr tab or tmux pane peerlink opens for it; started any other way it is a new agent.")
+
+
 def launch_note(sp):
     args = launch_args(sp)
     return f" It starts with {' '.join(args)}." if args else ""
@@ -241,11 +248,50 @@ def launch_note(sp):
 OFFLINE_WARN_S = 3600  # an agent seen in the folder this lately, and not running now, may be resumed by a new one
 
 
-def folder_taken(folder, by):
+def pinned_lead(name, folder):
+    """(space, agent id) of the space lead a start named `name` in `folder` would be: the agent a space's lead is pinned
+    to, going by that name and kept in that folder. ('', '') for any other start. A named agent (AGENT.md) isn't one:
+    it starts as itself by its own name. Called with the lock held."""
+    low = str(name or "").strip().lower()
+    for space, entry in sorted((pl.config.get("space_leads") or {}).items()):
+        a = pl.agents.get((entry or {}).get("agent") or "")
+        if (low and a and not a.get("declared") and entry.get("how") in ("set", "only") and str(a.get("name") or "").lower() == low
+                and pl.same_folder(entry.get("cwd") or "", folder) and pl.same_folder(a.get("cwd") or "", folder)):
+            return space, a["id"]
+    return "", ""
+
+
+def leads_above(by, space):
+    """Whether `by` leads a space that holds `space`, at any depth, by the parents you set in the web UI: the lead that
+    may start that space's lead again as itself. A space's own .peerlink can't put it under a lead, and lead_only_spaces
+    doesn't wall it off here: that setting is about which hires skip your approval, and such a start still waits for it
+    unless auto-approve covers it. Called with the lock held."""
+    own = pl.space_of(by)[0]
+    if not own or own == pl.DEFAULT_SPACE or not pl.leads(by) or worker_spawn(by):
+        return False
+    parents, seen = pl.config.get("space_parents") or {}, {space}
+    while True:
+        space = parents.get(space, "")
+        if not space or space in seen:
+            return False
+        if space == own:
+            return True
+        seen.add(space)
+
+
+def started_by_pane(sp, pid):
+    """Whether process `pid` runs under the herdr terminal or tmux pane a spawn started: proof it is that spawn's agent,
+    which a session that only registered fresh in the same folder (a claude an agent ran itself, say) never has."""
+    pane = pl.tmux_pane_pid(sp["tmux"]) if sp.get("tmux") else pl.hc_pid(sp["hc"]) if sp.get("hc") else 0
+    return bool(pane) and pl.descends_from(pid, pane)
+
+
+def folder_taken(folder, by, restarts=""):
     """Why starting another agent in `folder` needs force: an agent of it running there now (in any space, the asker
     aside), or one that went offline there lately, whose conversation a new start may resume and split in two.
     '' when neither. An agent the asker can't see (out of its spaces, not linked) is never named, nor its space: the
-    answer would show who runs where outside its view. Called with the lock held."""
+    answer would show who runs where outside its view. `restarts`: the agent this start brings back, whose own sessions
+    there going offline are the reason for it. Called with the lock held."""
     now = time.time()
     mine, linked = pl.reach(by), pl.links_of(by)
 
@@ -265,7 +311,8 @@ def folder_taken(folder, by):
         return (f"An agent out of your view is running in {pl.tilde_path(folder)}. Ask your space's lead about it "
                 "instead. To start another agent there anyway, ask again with force: true")
     gone = [r for r in pl.sessions.values() if r.get("cwd") == folder and r["id"] != by["id"] and not pl.is_live(r, now)
-            and now - r["last_seen"] < OFFLINE_WARN_S and not (r.get("agent") and pl.agent_session(r["agent"]))]
+            and now - r["last_seen"] < OFFLINE_WARN_S and not (r.get("agent") and pl.agent_session(r["agent"]))
+            and not (restarts and r.get("agent") == restarts)]
     if gone:
         r = max(gone, key=lambda r: r["last_seen"])
         mins = int((now - r["last_seen"]) // 60)
@@ -330,18 +377,44 @@ def request_spawn(body):
         why = name and pl.name_refused(name)
         if why:
             return 400, {"error": f"name: {why}"}
-        why = "" if body.get("force") else folder_taken(folder, by)
+        # A space's lead started again by its name, in its folder: the start brings that agent back, so the space keeps
+        # its lead (i94). Only a lead above its space asks for that; anyone else's start is a new agent, which your user
+        # can make the lead again in one click (offer_repins). No start ever makes an agent a lead it wasn't.
+        restarts, led, lead_note = "", "", ""
+        if name and not cursor:
+            led, lead_id = pinned_lead(name, folder)
+            live = pl.agent_session(lead_id) if lead_id else None
+            seen = live and (pl.reach(live) & pl.reach(by) or lead_id in pl.links_of(by))
+            if live:
+                if not seen:  # out of the asker's view: neither named nor placed, as folder_taken says it
+                    return 409, {"error": f"An agent out of your view is running in {pl.tilde_path(folder)}. Ask your space's "
+                                          "lead about it instead, or start another agent there under another name"}
+                return 409, {"error": f"{name} leads the {led} space and is running in {pl.tilde_path(folder)}: message it "
+                                      "instead. To start it again, end it first (your user can, in the web UI or chat), then "
+                                      "ask again; or start another agent under another name"}
+            if lead_id and worker:
+                return 400, {"error": f"name: {name} is the name of a space's lead; a worker goes by its own"}
+            if lead_id and leads_above(by, led):
+                restarts = lead_id
+            elif lead_id:
+                led, lead_note = "", (f" It starts as a new agent, not as the {name} that led its space: only a lead of a space "
+                                      "above that one starts it again as itself. Your user is offered to make it the lead again.")
+        why = "" if body.get("force") else folder_taken(folder, by, restarts)
         if why:
             return 409, {"error": why}
         role = str(body.get("role") or "").strip()[:pl.ROLE_MAX]
         if running and not role:
             role = purpose[:pl.ROLE_MAX]  # not the folder's role: that one is the running agent's
+        if restarts:
+            role = str(body.get("role") or "").strip()[:pl.ROLE_MAX]  # its own role comes back with it
         sp = {"id": f"s{n}", "dir": folder, "purpose": purpose[:1000], "prompt": prompt[:8000], "name": name, "role": role,
-              "space": pl.clean_space(body.get("space") or "") or pl.space_of(by)[0],
+              "space": led or pl.clean_space(body.get("space") or "") or pl.space_of(by)[0],
               "requester": {"id": by["id"], "agent": by.get("agent") or "", "name": pl.display_name(by), "cwd": by.get("cwd", "")},
               "status": "pending", "created": time.time(), "updated": time.time(), "note": ""}
         if worker:
             sp["worker"] = True
+        if restarts:
+            sp["restarts"] = restarts
         if model:
             sp["model"] = model
         if effort:
@@ -368,7 +441,7 @@ def request_spawn(body):
         pl.decide_spawn(sp["id"], True, "auto-approve")
         if channel and pl.chat_ready(channel):
             pl.post_async([(channel, f"**{sp['requester']['name']}** {'queued' if sp['status'] == 'queued' else 'started'} {sp['name'] or pl.folder_name(folder)}", None)])
-        return 200, {"id": sp["id"], "status": sp["status"], "note": f" Auto-approved: {sp['note']}{launch_note(sp)}", **launch_opts(sp)}
+        return 200, {"id": sp["id"], "status": sp["status"], "note": f" Auto-approved: {sp['note']}{restart_note(sp)}{lead_note}{launch_note(sp)}", **launch_opts(sp)}
     if channel and pl.chat_ready(channel):
         try:
             sent = pl.chat_post(channel,
@@ -379,7 +452,7 @@ def request_spawn(body):
                 save_spawns()
         except pl.ChatError as err:
             pl.log("discord", "spawn post failed:", err)
-    note = (f" An agent is already running there ({pl.display_name(running)})." if running else "") + launch_note(sp) + pl.terminal_approval_note(sp["id"], channel)
+    note = (f" An agent is already running there ({pl.display_name(running)})." if running else "") + restart_note(sp) + lead_note + launch_note(sp) + pl.terminal_approval_note(sp["id"], channel)
     return 200, {"id": sp["id"], "status": "pending", "note": note, **launch_opts(sp)}
 
 

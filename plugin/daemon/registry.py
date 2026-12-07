@@ -448,6 +448,13 @@ def agent_for(rec, old=None):
     open_id = pl.unsecured(rec["id"]) or bool(old and pl.unsecured(old))
     lost = ""
     claim = str(rec.pop("_claim", "") or "").lower()
+    # A space's lead its lead above started again (spawns.request_spawn), in the pane the spawn opened: that agent, so
+    # its space keeps its lead (i94). Its old session may still hold its secret, hung or ended without a word; one
+    # that is still live keeps it (the holder check below), and the start is a new agent.
+    restarts = next((sp["restarts"] for sp in pl.spawns.values() if sp.get("restarts") and sp.get("agent_id") == rec["id"]
+                     and not sp.get("agent")), "") if not rec.get("declared") and not aid else ""
+    if restarts in pl.agents:
+        aid = restarts
     if rec.get("declared"):
         aid = named_record(rec)["id"]
     elif (pl.agents.get(aid) or {}).get("declared"):
@@ -456,14 +463,14 @@ def agent_for(rec, old=None):
     # An agent runs in one session. One still running in another terminal keeps it, and this session is another agent:
     # two sessions sharing one would take turns as it (its name, its lead badge) on every heartbeat.
     was = (pl.agents.get(aid) or {}).get("lost")  # the agent this one was before another session took it: back once let go
-    if was in pl.agents and not agent_kept(was, rec["id"]) and not any(r.get("agent") == was and r["id"] != rec["id"] and pl.is_live(r)
+    if was in pl.agents and aid != restarts and not agent_kept(was, rec["id"]) and not any(r.get("agent") == was and r["id"] != rec["id"] and pl.is_live(r)
                                                                    and pl.pid_alive(r.get("pid")) for r in pl.sessions.values()):
         aid = was
     holder = next((r for r in pl.sessions.values() if aid and r.get("agent") == aid and running_elsewhere(r, rec)), None)
     if holder:
         split_warning(aid, holder, rec)
         aid = None
-    elif agent_kept(aid, rec["id"]):  # an id it once had is no proof of being it
+    elif agent_kept(aid, rec["id"]) and aid != restarts:  # an id it once had is no proof of being it
         pl.log("agent", rec["id"], "isn't", aid, "which still runs: it didn't show that session's secret")
         lost = aid if open_id else ""
         aid = None
@@ -488,6 +495,12 @@ def agent_for(rec, old=None):
     if rec.get("terminal") and not held:
         a["terminal"] = rec["terminal"]
     rec["agent"] = pl.agent_of[rec["id"]] = aid
+    if aid == restarts:
+        pl.log("agent", rec["id"], "is", a["name"], aid, "again: its lead above started it again")
+        # Its old session, quiet now, is let go: should that process beat again it registers anew, and with this one
+        # running as the agent, it is the new agent then. What it was handed and never acked waits for this one (adopt).
+        for old_sid in [r["id"] for r in pl.sessions.values() if r.get("agent") == aid and r["id"] != rec["id"] and not pl.is_live(r)]:
+            pl.session_gone(old_sid)
     if lost:
         if not pl.agents[lost].get("declared"):  # a named one is its again by starting as it
             a["lost"] = lost
