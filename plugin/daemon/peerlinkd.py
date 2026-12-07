@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.36"
+VERSION = "0.12.37"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -430,7 +430,7 @@ web_sessions = {}  # cookie_id(cookie) -> expiry; kept on disk, so a daemon rest
 WEB_SESSIONS_PATH = os.path.join(HOME, "web_sessions.json")
 
 
-def write_file(path, text, backup=True, mode=0o600, newline=None):
+def write_file(path, text, backup=True, mode=0o600, newline=None, encoding=None):
     """Write a state file so a crash at any point leaves the old file or the new one, whole, never a mix or nothing: a
     tmp file of its own (two writers never share one), fsynced, then renamed over it, and the folder fsynced. With
     backup, the file it replaces is kept as path.bak first, what read_json falls back to if this one is ever damaged."""
@@ -439,7 +439,7 @@ def write_file(path, text, backup=True, mode=0o600, newline=None):
     try:
         if hasattr(os, "fchmod"):  # not on Windows before Python 3.13, where the mode means nothing anyway
             os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", newline=newline) as f:  # newline="": as written, with no \r\n added on Windows
+        with os.fdopen(fd, "w", newline=newline, encoding=encoding) as f:  # newline="": as written, no \r\n added on Windows
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -709,6 +709,32 @@ def remember_dir(rec):
         pass
 
 
+def launcher_cmd(python, daemon, folder):
+    """peerlink.cmd's bytes, for a file in folder. cmd.exe decodes each line of a batch file in the console's code page
+    (OEM, such as 437), or another with no console, so a path with a character outside ASCII (a user folder like Zoë)
+    would name a file that isn't there. A path is written relative to %~dp0, the folder cmd.exe found the file in, which
+    it expands without decoding: a user folder that holds both the launcher and its targets drops out. A path still
+    outside ASCII after that (on another drive, say) runs with the console switched to UTF-8 (65001) and back after,
+    keeping the exit code; that needs a console, which a program that starts it hidden still gives it."""
+    def spell(path):
+        try:
+            rel = ntpath.relpath(path, folder)
+        except ValueError:  # another drive
+            rel = ""
+        base, path = ("%~dp0", rel) if not path.isascii() and rel.isascii() and rel else ("", path)
+        return '"' + base + path.replace("%", "%%") + '"'  # %% keeps a % in a path literal
+    line = f"{spell(python)} {spell(daemon)} %*"
+    if line.isascii():
+        return f"@{line}\r\n".encode()
+    head = ("@echo off\r\nsetlocal\r\n"
+            "for /f \"tokens=2 delims=:.\" %%c in ('chcp 2^>nul') do set \"peerlink_cp=%%c\"\r\n"
+            "chcp 65001 >nul 2>&1\r\n")
+    tail = ("set \"peerlink_rc=%errorlevel%\"\r\n"
+            "if defined peerlink_cp chcp %peerlink_cp% >nul 2>&1\r\n"
+            "exit /b %peerlink_rc%\r\n")
+    return head.encode() + line.encode("utf-8") + b"\r\n" + tail.encode()
+
+
 def write_launcher(windows=None):
     """~/.peerlink/bin/peerlink runs this file, wherever the plugin is installed: a sh script, and on Windows also
     peerlink.cmd beside it, since Windows can't run a sh script. launch.json says the same for programs that would
@@ -717,17 +743,19 @@ def write_launcher(windows=None):
     windows = os.name == "nt" if windows is None else windows
     python, daemon = voice.helper_python(sys.executable or "python3", windows), os.path.abspath(__file__)
     os.makedirs(os.path.dirname(LAUNCHER_PATH), exist_ok=True)
-    cmd = f'@"{python.replace("%", "%%")}" "{daemon.replace("%", "%%")}" %*\r\n'  # %% keeps a % in a path literal
-    files = [(LAUNCH_JSON, json.dumps({"python": python, "daemon": daemon}, indent=2) + "\n", 0o644),
-             (LAUNCHER_PATH, f'#!/bin/sh\nexec "{python}" "{daemon}" "$@"\n', 0o755)]
-    for path, text, mode in files + ([(LAUNCHER_CMD, cmd, 0o755)] if windows else []):
+    files = [(LAUNCH_JSON, json.dumps({"python": python, "daemon": daemon}, indent=2) + "\n", 0o644, "utf-8"),
+             (LAUNCHER_PATH, f'#!/bin/sh\nexec "{python}" "{daemon}" "$@"\n', 0o755, "utf-8")]
+    if windows:  # bytes, ASCII or UTF-8 (see launcher_cmd): latin-1 writes each byte as it is
+        cmd = launcher_cmd(python, daemon, os.path.dirname(LAUNCHER_CMD))
+        files.append((LAUNCHER_CMD, cmd.decode("latin-1"), 0o755, "latin-1"))
+    for path, text, mode, encoding in files:
         try:
-            with open(path, newline="") as f:
+            with open(path, newline="", encoding=encoding) as f:
                 if f.read() == text:
                     continue
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             pass
-        write_file(path, text, False, mode, newline="")  # the sh script stays LF on Windows, for Git Bash
+        write_file(path, text, False, mode, newline="", encoding=encoding)  # the sh script stays LF, for Git Bash
         if mode == 0o755:
             os.chmod(path, mode)
 
