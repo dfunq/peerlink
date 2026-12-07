@@ -3,6 +3,7 @@ restart. Run: python3 -m unittest discover -s plugin/daemon"""
 import os
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -341,6 +342,78 @@ class ScenarioTest(unittest.TestCase):
             self.assertIn("socket_delivery_agents is set only from the web UI", out["error"])
         self.assertEqual(rig.user("GET", "/api/config")["socket_delivery_agents"], [])
         self.assertEqual(rig.user("PUT", "/api/config", {"socket_delivery_agents": "alex, bo"})["socket_delivery_agents"], ["alex", "bo"])
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "unix sockets")
+    def test_a_message_between_register_and_the_mark_echo_waits_in_the_inbox_and_none_is_lost(self):
+        """A session that just started has no config yet, so its hook would refuse a socket delivery as a stranger's.
+        Until it echoes its delivery mark, the inbox carries its mail; after, the socket does. Same again when it
+        restarts. Every message arrives exactly once, by one path or the other."""
+        rig = self.rig()
+        rig.user("PUT", "/api/config", {"socket_delivery": True})
+        sender = rig.agent("alex", space="acme")
+        folder = tempfile.mkdtemp(prefix="pls", dir="/tmp" if os.path.isdir("/tmp") else None)  # short: a socket path has a limit
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "s")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(8)
+        self.addCleanup(srv.close)
+        lines = []
+
+        def accept():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                with conn:
+                    data = b""
+                    while chunk := conn.recv(65536):
+                        data += chunk
+                lines.append(data.decode())
+        threading.Thread(target=accept, daemon=True).start()
+        sock = {"messaging_socket": path, "messaging_token": "tok-rig"}
+        tools = rig.agent("tools", space="acme")
+        tools.register(**sock)  # registered with its socket, but no echo yet
+        mark = tools.config["delivery_mark"]
+        self.assertTrue(mark.startswith("pl-"))
+
+        def heartbeat(**extra):
+            code, out = rig.call("POST", f"/api/sessions/{tools.sid}/heartbeat", {"busy": False, "ack": [], "secret": tools.secret, **extra})
+            self.assertEqual(code, 200, out)
+            inbox = [m["text"] for m in out.get("inbox", [])]
+            rig.call("POST", f"/api/sessions/{tools.sid}/ack", {"ids": [m["id"] for m in out.get("inbox", [])], "secret": tools.secret})
+            return inbox
+
+        def socketed():
+            return [line for line in lines if "cross-session-message" in line]
+
+        heartbeat()  # what it's told on joining
+        sender.send(to="tools", text="Sent in the window.")
+        time.sleep(0.3)
+        self.assertEqual(socketed(), [])  # the socket wasn't touched: the hook would have refused it
+        self.assertEqual(heartbeat(marked=mark), ["Sent in the window."])  # the echo's heartbeat brings it from the inbox
+        sender.send(to="tools", text="Sent after the echo.")
+        got = rig.wait(socketed, "the socket to get the message sent after the echo")
+        self.assertEqual(len(got), 1)
+        self.assertIn(mark, got[0])
+        self.assertIn("Sent after the echo.", got[0])
+        self.assertNotIn("tok-rig", rig.output())
+        self.assertEqual(heartbeat(marked=mark), [])  # not in the inbox as well
+
+        # Killed and started again: the new session registers with no echo, and the window opens again.
+        tools.restart()
+        tools.register(**sock)
+        mark = tools.config["delivery_mark"]
+        heartbeat()
+        sender.send(to="tools", text="Sent while it restarts.")
+        time.sleep(0.3)
+        self.assertEqual(len(socketed()), 1)
+        self.assertEqual(heartbeat(marked=mark), ["Sent while it restarts."])
+        sender.send(to="tools", text="Sent once it's back.")
+        rig.wait(lambda: len(socketed()) == 2, "the socket to get the message sent once it's back")
+        self.assertIn("Sent once it's back.", socketed()[1])
+        self.assertEqual(heartbeat(marked=mark), [])
 
     def test_work_goes_down_a_tree_of_tasks_and_word_comes_back_without_a_relay(self):
         rig = self.rig()
