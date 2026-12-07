@@ -189,7 +189,7 @@ that isn't a registered session.
 
 | Route | What |
 | --- | --- |
-| `GET /peers` | live agents here and on linked machines (`?exclude=`, `?local=`); a remote daemon gets this machine's only |
+| `GET /peers` | live agents here and on linked machines (`?exclude=`, `?local=`); a remote daemon gets this machine's only. `?known=a,b@host` (with `exclude`): `moved` gives `{space, lead}` for each named peer that still runs but is out of the asker's view. Only names this daemon listed in that agent's previous answer count |
 | `POST /messages` | send: `{from, to, text, expects_reply, reply_to, kind, options, files, ...}`; also how remote daemons deliver |
 | `GET /messages?session={sid}` | that session's own mail, with its secret. Without `session`: **owner**, the whole log |
 | `GET /conversation` | **owner**: two parties' messages |
@@ -218,7 +218,7 @@ that isn't a registered session.
 | `POST /tasks/{id}`, `POST /tasks/{id}/note` | update a task you own (`status`, `note`), add a note |
 | `GET /schedules?session={sid}`, `POST /schedules` | list yours, create |
 | `POST /schedules/{id}`, `/enable`, `/cancel` | change, switch, cancel |
-| `GET /spawns`, `POST /spawns` | list, ask to start an agent (`request_spawn`) |
+| `GET /spawns`, `POST /spawns` | list, ask to start an agent (`request_spawn`); 409 when an agent runs in the folder or went offline there lately, unless `force`; one out of the asker's view isn't named |
 | `GET /rules?by={sid}`, `POST /rules`, `POST /rules/{id}` | standing rules; changes are **owner** |
 | `POST /rules/lead`, `POST /rules/lead/confirm` | the rules lead proposes a change and confirms it |
 | `GET /issues`, `POST /issues`, `POST /issues/{id}` | the feedback queue |

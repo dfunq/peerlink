@@ -68,6 +68,7 @@ class HerdrSyncTest(unittest.TestCase):
             d.herdr_doc[0] = kept[4]
             herdr_wiring._terms.clear()
             herdr_wiring._told.clear()
+            herdr_wiring._nest_refused.clear()
             d.config.pop("name_holds", None)
 
         self.addCleanup(restore)
@@ -723,6 +724,15 @@ class HerdrNestTest(unittest.TestCase):
         p = mock.patch.object(d, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a))))
         p.start()
         self.addCleanup(p.stop)
+        # Never a real dialog: the screen's answer is canned (no unless a test says yes), and the ask runs inline.
+        self.asked, self.answer = [], (False, "Cancel pressed")
+        p = mock.patch.object(d, "confirm_on_screen", side_effect=lambda q, ok: (self.asked.append(q), self.answer)[1])
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(herdr_wiring, "start_thread", side_effect=lambda fn, *a: fn(*a))
+        p.start()
+        self.addCleanup(p.stop)
+        herdr_wiring._nest_asking.clear()
 
     def ask(self, **moves):
         """Set peerlink.nest as the spaces list would, each move newer than the last, and let the daemon read it."""
@@ -784,24 +794,82 @@ class HerdrNestTest(unittest.TestCase):
         self.assertNotIn("gamma", self.parents())
         self.assertTrue(any(line.startswith("herdr nest refused: alpha -> beta") for line in self.logged))
 
-    def test_only_spaces_herdr_made_move(self):
-        d.config["herdr_made"].pop("beta")  # an existing peerlink space herdr took over
-        self.ask(sp2="sp1")
-        self.assertNotIn("beta", self.parents())
-        self.ask(sp1="sp2")  # it can still be a parent
-        self.assertEqual(self.parents()["alpha"], "beta")
-
-    def test_lead_and_web_ui_spaces_dont_move(self):
-        d.config["space_leads"]["beta"] = {"agent": "x", "how": "set"}
+    def test_any_empty_space_on_this_machine_moves_without_asking(self):
+        # herdr-first: a drop in herdr nests a space herdr didn't make, or one placed in the web UI, as the web UI would.
+        d.config["herdr_made"].pop("beta")
         d.config["folder_spaces"]["/work/g"] = "gamma"
         self.ask(sp2="sp1", sp3="sp1")
-        self.assertNotIn("beta", self.parents())
-        self.assertNotIn("gamma", self.parents())
+        self.assertEqual(self.parents()["beta"], "alpha")
+        self.assertEqual(self.parents()["gamma"], "alpha")
+        self.assertEqual(self.asked, [])
+        self.assertNotIn("refused", herdr_wiring.herdr_tree())
 
-    def test_named_agent_space_doesnt_move(self):
-        self.session("a", "t1", declared="ada", herdr={"space": "beta"})
-        self.ask(sp2="sp1")
+    def test_a_led_space_moves_only_on_a_yes_on_screen(self):
+        # space_parents decides whose hires skip your approval, and any process of yours can write shared.json.
+        d.config["space_leads"]["beta"] = {"agent": "x", "cwd": "/work/b", "how": "set"}
+        d.config["space_leads"]["alpha"] = {"agent": "y", "cwd": "/work/boss", "how": "set"}
+        self.ask(sp2="sp1")  # a request written straight into shared.json, no yes
         self.assertNotIn("beta", self.parents())
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("nest the beta space inside alpha", self.asked[0])
+        self.assertIn("boss, the lead of alpha, can then start agents in beta without asking you", self.asked[0])
+        self.assertIn("not confirmed on screen", herdr_wiring.herdr_tree()["refused"]["sp2"]["why"])
+        self.answer = (True, "")
+        self.ask(sp2="sp1")
+        self.assertEqual(self.parents()["beta"], "alpha")
+        self.assertNotIn("refused", herdr_wiring.herdr_tree())
+        self.assertIn("herdr parent beta -> alpha - asked in herdr, confirmed on screen", self.logged)
+
+    def test_a_space_with_a_live_agent_at_it_or_below_is_asked(self):
+        self.session("a", "t1", declared="ada", herdr={"space": "gamma"})
+        d.config["space_parents"] = {"gamma": "beta"}
+        self.ask(sp2="sp1")  # beta is empty, but gamma inside it isn't
+        self.assertNotIn("beta", self.parents())
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("No lead above alpha gains a say", self.asked[0])
+        self.ask(sp3=None)  # out to the top level is asked too
+        self.assertEqual(self.parents()["gamma"], "beta")
+        self.assertIn("move the gamma space to the top level, out of beta", self.asked[1])
+
+    def test_a_yes_is_checked_again_before_it_applies(self):
+        d.config["space_leads"]["beta"] = {"agent": "x", "cwd": "/work/b", "how": "set"}
+        self.answer = (True, "")
+        real = herdr_wiring.answer_nest
+
+        def wall_meanwhile(*a):
+            d.config["lead_only_spaces"] = "alpha"  # walled while the dialog was up
+            real(*a)
+        with mock.patch.object(herdr_wiring, "start_thread", side_effect=lambda fn, *a: wall_meanwhile(*a)):
+            self.ask(sp2="sp1")
+        self.assertNotIn("beta", self.parents())
+        self.assertIn("lead-only", herdr_wiring.herdr_tree()["refused"]["sp2"]["why"])
+
+    def test_lead_only_spaces_move_only_in_the_web_ui(self):
+        d.config["lead_only_spaces"] = "beta"
+        self.ask(sp2="sp1")  # out from the top level into another
+        self.assertNotIn("beta", self.parents())
+        self.ask(sp3="sp2")  # into it
+        self.assertNotIn("gamma", self.parents())
+        d.config["space_parents"] = {"gamma": "beta"}
+        self.ask(sp3=None)  # out of it
+        self.assertEqual(self.parents()["gamma"], "beta")
+        self.assertTrue(any("gamma sits inside beta, a lead-only space" in line for line in self.logged))
+
+    def test_a_refusal_shows_in_herdr_each_time(self):
+        d.config["lead_only_spaces"] = "beta"
+        notices = []
+        with mock.patch.object(herdr_wiring, "herdr_notify", side_effect=lambda t, b: notices.append(b)):
+            self.ask(sp2="sp1")
+            self.ask(sp2="sp1")  # the same drop again is told again, not dropped as already said
+        self.assertEqual(len(notices), 2)
+        self.assertIn("beta is a lead-only space", notices[0])
+        refused = herdr_wiring.herdr_tree()["refused"]
+        self.assertEqual(refused["sp2"]["parent"], "sp1")
+        self.assertEqual(refused["sp2"]["at"], self.at)  # the request's own stamp, for the list to match its drop
+        self.assertIn("lead-only", refused["sp2"]["why"])
+        d.config["lead_only_spaces"] = ""
+        self.ask(sp2="sp1")  # a later drop that applies clears it
+        self.assertNotIn("refused", herdr_wiring.herdr_tree())
 
     def test_not_across_machines(self):
         d.config["space_refs"]["alpha"] = [{"source": "herdr", "machine": "other-box", "id": "sp1"}]

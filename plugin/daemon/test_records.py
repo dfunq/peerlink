@@ -845,7 +845,7 @@ class SpawnToldTest(unittest.TestCase):
             p.start()
         peerlinkd.inboxes.clear()
         try:
-            status, out = peerlinkd.request_spawn({"by": "s-work", "dir": folder, "purpose": "click-through", "first_prompt": "Run it."})
+            status, out = peerlinkd.request_spawn({"by": "s-work", "dir": folder, "purpose": "click-through", "first_prompt": "Run it.", "force": True})
             self.assertEqual((status, out["status"]), (200, "started"))
             told = [m["text"] for m in peerlinkd.inboxes.get("s-work", [])]
             self.assertTrue(any("was approved automatically" in t and "your first prompt is waiting" in t for t in told), told)

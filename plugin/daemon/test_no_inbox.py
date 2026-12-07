@@ -113,7 +113,7 @@ class WhereThingsForYouGoTest(unittest.TestCase):
 
     # Approvals: answerable either way, never approved by themselves
     def spawn(self, frm):
-        return peerlinkd.request_spawn({"by": "s-" + frm, "dir": self.dirs["web"], "purpose": "review", "first_prompt": "Review PR 3"})
+        return peerlinkd.request_spawn({"by": "s-" + frm, "dir": self.dirs["web"], "purpose": "review", "first_prompt": "Review PR 3", "force": True})
 
     def test_off_without_a_channel_a_start_waits_and_the_agent_says_how_to_answer_it(self):
         code, out = self.spawn("quiet")

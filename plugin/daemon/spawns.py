@@ -238,6 +238,45 @@ def launch_note(sp):
     return f" It starts with {' '.join(args)}." if args else ""
 
 
+OFFLINE_WARN_S = 3600  # an agent seen in the folder this lately, and not running now, may be resumed by a new one
+
+
+def folder_taken(folder, by):
+    """Why starting another agent in `folder` needs force: an agent of it running there now (in any space, the asker
+    aside), or one that went offline there lately, whose conversation a new start may resume and split in two.
+    '' when neither. An agent the asker can't see (out of its spaces, not linked) is never named, nor its space: the
+    answer would show who runs where outside its view. Called with the lock held."""
+    now = time.time()
+    mine, linked = pl.reach(by), pl.links_of(by)
+
+    def in_view(r):
+        return bool(pl.reach(r) & mine) or (r.get("agent") or "") in linked
+
+    live = [r for r in pl.sessions.values() if r.get("cwd") == folder and r["id"] != by["id"] and pl.is_live(r, now)]
+    if live:
+        named = sorted((r for r in live if in_view(r)), key=lambda r: pl.display_name(r))
+        if named:
+            who = ", ".join(f"{pl.display_name(r)} (space {pl.space_of(r)[0]})" for r in named)
+            who += f" {'is' if len(named) == 1 else 'are'} already running in {pl.tilde_path(folder)}."
+            if len(named) < len(live):
+                who += " So is an agent out of your view."
+            return (f"{who} Message it, or its space's lead, instead. "
+                    "To start another agent there anyway, ask again with force: true")
+        return (f"An agent out of your view is running in {pl.tilde_path(folder)}. Ask your space's lead about it "
+                "instead. To start another agent there anyway, ask again with force: true")
+    gone = [r for r in pl.sessions.values() if r.get("cwd") == folder and r["id"] != by["id"] and not pl.is_live(r, now)
+            and now - r["last_seen"] < OFFLINE_WARN_S and not (r.get("agent") and pl.agent_session(r["agent"]))]
+    if gone:
+        r = max(gone, key=lambda r: r["last_seen"])
+        mins = int((now - r["last_seen"]) // 60)
+        when = f"{mins} min ago" if mins else "moments ago"
+        who = f"{pl.display_name(r)} (space {pl.space_of(r)[0]})" if in_view(r) else "An agent out of your view"
+        return (f"{who} went offline in {pl.tilde_path(folder)} {when} "
+                "and may come back by itself. A new agent there may resume its conversation, and the two then split "
+                "it. To start one anyway, ask again with force: true")
+    return ""
+
+
 def request_spawn(body):
     by = pl.sessions.get(body.get("by") or "")
     if by is None:
@@ -291,6 +330,9 @@ def request_spawn(body):
         why = name and pl.name_refused(name)
         if why:
             return 400, {"error": f"name: {why}"}
+        why = "" if body.get("force") else folder_taken(folder, by)
+        if why:
+            return 409, {"error": why}
         role = str(body.get("role") or "").strip()[:pl.ROLE_MAX]
         if running and not role:
             role = purpose[:pl.ROLE_MAX]  # not the folder's role: that one is the running agent's
