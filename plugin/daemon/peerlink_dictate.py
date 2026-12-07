@@ -825,10 +825,26 @@ def supported(system=None, arch=None):
 def py_version(py):
     try:
         out = subprocess.run([py, "-c", "import sys; print(sys.version_info[0], sys.version_info[1])"],
-                             capture_output=True, text=True, timeout=20).stdout.split()
+                             capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL).stdout.split()
         return int(out[0]), int(out[1])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
+
+
+def py_launcher_pythons(ok):
+    """On Windows, the Pythons the py launcher knows, by version: {(3, 12): path}."""
+    found = {}
+    if os.name != "nt" or not shutil.which("py"):
+        return found
+    for major, minor in ok:
+        try:
+            out = subprocess.run(["py", f"-{major}.{minor}", "-c", "import sys; print(sys.executable)"],
+                                 capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if out and os.path.exists(out):
+            found[(major, minor)] = out
+    return found
 
 
 def pick_python(given=""):
@@ -840,38 +856,75 @@ def pick_python(given=""):
     seen = [sys.executable]
     for major, minor in ok:
         seen += [f"python{major}.{minor}", f"/opt/homebrew/bin/python{major}.{minor}", f"/usr/local/bin/python{major}.{minor}"]
-    seen += ["python3", "/usr/bin/python3"]
+    seen += ["python3", "python", "/usr/bin/python3"]
     found = {}
     for cand in seen:
         path = shutil.which(cand) or (cand if os.path.isabs(cand) and os.access(cand, os.X_OK) else "")
+        if os.name == "nt" and path and os.path.basename(path).lower() == "pythonw.exe":
+            path = os.path.join(os.path.dirname(path), "python.exe")
         if path and path not in found.values():
+            emit("install", step=f"finding a Python for the helper: trying {path}")
             ver = py_version(path)
             if ver in ok and ver not in found:
                 found[ver] = path
+    for ver, path in py_launcher_pythons([v for v in ok if v not in found]).items():
+        found.setdefault(ver, path)
     best = next((found[v] for v in ok if v in found), "")
     return best
 
 
+BUSY_EVERY_S = 10  # a long step says it is still going this often, so the daemon knows the install isn't stuck
+
+
+def run_step(argv, step, limit):
+    """Run one long step (making the venv, pip), saying every BUSY_EVERY_S that it is still going. A
+    CompletedProcess; TimeoutExpired, the process ended, after limit seconds."""
+    started = time.time()
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        while True:
+            try:
+                proc.wait(BUSY_EVERY_S)
+                break
+            except subprocess.TimeoutExpired:
+                took = time.time() - started
+                if took > limit:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(argv, limit)
+                emit("install", step=f"{step} ({int(took) // 60}m{int(took) % 60:02d}s)")
+        out.seek(0)
+        text = out.read().decode("utf-8", "replace")
+    return subprocess.CompletedProcess(argv, proc.returncode, text, "")
+
+
 def cmd_install(args):
     home = args.home
+    emit("install", step="the installer is running")
     os.makedirs(os.path.join(home, "models"), exist_ok=True)
-    emit("install", step="making the helper's own Python environment")
     py = venv_python(home)
     if os.path.exists(py) and py_version(py) not in supported():
         shutil.rmtree(os.path.join(home, "venv"), ignore_errors=True)  # made by a Python the packages don't support
     if not os.path.exists(py):
+        top = "%d.%d" % supported()[0]
+        emit("install", step=f"finding a Python 3.9 to {top} for the helper")
         base = pick_python(args.python)
         if not base:
-            top = "%d.%d" % supported()[0]
             emit("error", error=f"no Python 3.9 to {top} found for the voice helper (its speech packages need one): "
                                 "install one, such as Python 3.12 from python.org, then install again")
             return 2
-        subprocess.run([base, "-m", "venv", os.path.join(home, "venv")], check=True, capture_output=True)
-    emit("install", step="installing " + ", ".join(PACKAGES))
-    pip = subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--require-hashes",
-                          "--only-binary=:all:", "-r", REQUIREMENTS], capture_output=True, text=True)
+        step = f"making the helper's own Python environment with {base}"
+        emit("install", step=step)
+        made = run_step([base, "-m", "venv", os.path.join(home, "venv")], step, 600)
+        if made.returncode != 0 or not os.path.exists(py):
+            emit("error", error=f"{base} couldn't make the helper's environment: " + made.stdout.strip()[-300:])
+            return 2
+    step = "installing " + ", ".join(PACKAGES)
+    emit("install", step=step)
+    pip = run_step([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--require-hashes",
+                    "--only-binary=:all:", "-r", REQUIREMENTS], step, 1800)
     if pip.returncode != 0:
-        emit("error", error="pip failed: " + (pip.stderr or pip.stdout).strip()[-300:])
+        emit("error", error="pip failed: " + pip.stdout.strip()[-300:])
         return 2
     vad = silero_path(home)
     if not model_ok(vad, SILERO_SHA256):
@@ -879,6 +932,7 @@ def cmd_install(args):
         fetch(SILERO_URL, vad, SILERO_SHA256)
     name = args.model
     m = MODELS[name]
+    emit("install", step=f"checking the speech model {name}")
     if not model_ok(model_path(home, name), m["sha256"]):
         mb = round(m["bytes"] / 1e6)
         emit("install", step=f"fetching the speech model {name} ({mb} MB)")

@@ -166,9 +166,17 @@ class HeardTest(unittest.TestCase):
 
     def test_a_non_agent_tab_gets_nothing(self):
         shell = voice.resolve_target(view(pane="pb"), doc(), TERMS)
-        self.assertIsNone(voice.heard("ls -la", shell))
-        # Checked at once: heard() records the drop itself, and an earlier test's send finishing later may overwrite it.
-        self.assertEqual(voice.state["last"]["error"], voice.NO_AGENT)
+        # heard() records the drop itself. Read what it set, not voice.state afterwards: an earlier test's send
+        # finishing on another thread can overwrite state["last"] at any moment on a slow runner.
+        lasts, real_set = [], voice._set
+        def spy(**kw):
+            if threading.current_thread() is me and "last" in kw:
+                lasts.append(kw["last"])
+            return real_set(**kw)
+        me = threading.current_thread()
+        with mock.patch.object(voice, "_set", spy):
+            self.assertIsNone(voice.heard("ls -la", shell))
+        self.assertEqual([x.get("error") for x in lasts], [voice.NO_AGENT])
         time.sleep(0.5)
         self.assertNotIn(["/bin/hc", "send", "pb", "[voice] ls -la"], self.sends.argv)
         self.assertFalse(any("ls -la" in " ".join(a) for a in self.sends.argv), self.sends.argv)
@@ -555,6 +563,8 @@ class SupervisorTest(unittest.TestCase):
         voice.tick()
         first = voice._proc[0]
         first.wait(5)
+        # Its "ready" is read on another thread: wait for it, or it can land after the restart below and say running.
+        self.assertTrue(self.until(lambda: voice.state["helper"] == "running"))
         voice.tick()
         self.assertEqual(voice.state["helper"], "restarting")
         self.assertGreater(voice._next_start[0], time.time())
@@ -1084,7 +1094,7 @@ class PinnedTest(unittest.TestCase):
         with mock.patch.object(helper, "whisper_cli", lambda: "/bin/whisper-cli"), \
                 mock.patch.object(helper, "py_version", lambda p: (3, 12)), \
                 mock.patch.object(helper.os.path, "exists", lambda p: True), \
-                mock.patch.object(helper.subprocess, "run", run):
+                mock.patch.object(helper, "run_step", lambda argv, step, limit: run(argv)):
             events(lambda: helper.cmd_install(mock.Mock(home=tmp, python="", model="base.en")))
         pip = next(c for c in calls if "pip" in c)
         self.assertIn("--require-hashes", pip)
@@ -1144,7 +1154,7 @@ class InstallPlanTest(unittest.TestCase):
                 mock.patch.object(helper, "pick_python", lambda given="": "/py/12"), \
                 mock.patch.object(helper, "venv_python", lambda home: os.path.join(home, "py")), \
                 mock.patch.object(helper, "fetch", lambda url, dest, sha, progress=None, size=0: fetched.append((url, sha)) or open(dest, "w").close()), \
-                mock.patch.object(helper.subprocess, "run", run):
+                mock.patch.object(helper, "run_step", lambda argv, step, limit: run(argv)):
             open(os.path.join(tmp, "py"), "w").close()
             evs = events(lambda: helper.main(["install", "--home", tmp, "--model", "small.en"]))
             self.assertTrue(helper.installed(tmp, "small.en"))
@@ -1214,7 +1224,7 @@ class InstallPlanTest(unittest.TestCase):
                 mock.patch.object(helper, "model_ok", lambda path, sha: path.endswith("silero_vad.onnx")), \
                 mock.patch.object(helper, "free_bytes", lambda folder: 10 * 1000 * 1000), \
                 mock.patch.object(helper.urllib.request, "urlopen", lambda *a, **k: opened.append(a) or 1 / 0), \
-                mock.patch.object(helper.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")):
+                mock.patch.object(helper, "run_step", lambda argv, step, limit: subprocess.CompletedProcess(argv, 0, "", "")):
             open(os.path.join(tmp, "py"), "w").close()
             evs = events(lambda: helper.main(["install", "--home", tmp, "--model", "base.en"]))
         self.assertEqual(opened, [])
@@ -1324,6 +1334,19 @@ class ModelSwitchTest(unittest.TestCase):
         self.assertIsNone(voice.snapshot()["fetch"])
         self.assertIsNone(voice._fetching[0], "a later choice isn't blocked")
 
+    def test_a_model_already_here_needs_no_free_space(self):
+        self.write_fake("print(json.dumps({'event':'model','model':name}),flush=True)\n")
+        path = voice._helper().model_path(voice.home(), "small.en")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.truncate(voice._helper().MODELS["small.en"]["bytes"])
+        self.addCleanup(os.remove, path)
+        with mock.patch.object(voice._helper(), "installed", lambda home, model=None: True), \
+                mock.patch.object(voice._helper(), "free_bytes", lambda folder: 0):
+            code, body = voice.choose_model("small.en")
+            self.assertEqual((code, body), (200, {"ok": True, "fetching": "small.en"}), "the helper checks its sha256")
+            self.assertTrue(self.until(lambda: voice._fetching[0] is None))
+
     def test_before_the_helper_is_installed_the_choice_is_only_saved(self):
         with mock.patch.object(voice._helper(), "installed", lambda home, model=None: False):
             self.assertEqual(voice.choose_model("small.en"), (200, {"ok": True, "model": "small.en"}))
@@ -1348,6 +1371,147 @@ class ModelSwitchTest(unittest.TestCase):
             self.assertEqual(body["model"], "base.en")
             self.assertEqual([m["name"] for m in body["models"]], ["base.en", "small.en", "large-v3-turbo"])
             self.assertIn(body["machine"], ("apple", "gpu", "cpu"))
+
+
+class InstallStallTest(unittest.TestCase):
+    """The web UI's "Install the voice helper", driven through voice.install() with a stand-in installer: the status
+    names the step from the start, a quiet installer is ended and the error names the step it stalled at, and nothing
+    leaves the status stuck at a step that isn't running."""
+
+    def setUp(self):
+        scratch_home()
+        self.addCleanup(lambda: voice.state.update(helper="off", install="", error=""))
+        self.dir = tempfile.mkdtemp()
+        self.fake = os.path.join(self.dir, "fake_install.py")
+        for p in (mock.patch.object(voice, "helper_path", lambda: self.fake),
+                  mock.patch.object(voice, "INSTALL_STALL_S", 1.5),
+                  mock.patch.object(voice, "applied", lambda: None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write_fake(self, body):
+        with open(self.fake, "w") as f:
+            f.write("import json,os,sys,time\ndef step(s): print(json.dumps({'event':'install','step':s}),flush=True)\n" + body)
+
+    def finished(self, timeout=15):
+        end = time.time() + timeout
+        while voice._installing[0] and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(voice._installing[0], "the install ended")
+        with voice._lock:
+            return dict(voice.state)
+
+    def test_the_status_names_the_step_from_the_start(self):
+        self.write_fake("time.sleep(0.5)\n")
+        voice.install()
+        first = voice.snapshot()
+        self.assertEqual(first["helper"], "installing")
+        self.assertTrue(first["install"].startswith("starting the installer ("), first["install"])
+        self.assertIn(voice.helper_python(), first["install"], "which Python runs it")
+        self.finished()
+
+    def test_an_installer_that_never_speaks_is_ended_and_the_error_names_the_step(self):
+        self.write_fake("time.sleep(60)\n")
+        started = time.time()
+        voice.install()
+        v = self.finished()
+        self.assertLess(time.time() - started, 15)
+        self.assertEqual((v["helper"], v["install"]), ("off", ""))
+        self.assertIn('stalled at "starting the installer (', v["error"])
+        self.assertIn("install.log", v["error"])
+
+    def test_a_stall_mid_install_names_that_step(self):
+        self.write_fake("step('installing numpy, onnxruntime, sounddevice, pywhispercpp')\ntime.sleep(60)\n")
+        voice.install()
+        v = self.finished()
+        self.assertIn('stalled at "installing numpy, onnxruntime, sounddevice, pywhispercpp"', v["error"])
+        with open(voice.install_log()) as f:
+            self.assertIn("installing numpy", f.read(), "what it printed is kept")
+
+    def test_a_busy_installer_that_keeps_reporting_is_not_ended(self):
+        self.write_fake("for i in range(5):\n    step('installing (%ds)' % i); time.sleep(0.6)\nsys.exit(3)\n")
+        voice.install()
+        v = self.finished()
+        self.assertNotIn("stalled", v["error"])
+        self.assertIn("exited (3)", v["error"])
+
+    def test_a_crash_says_what_it_printed(self):
+        self.write_fake("step('checking the speech model base.en')\nraise RuntimeError('boom from the installer')\n")
+        voice.install()
+        v = self.finished()
+        self.assertIn("boom from the installer", v["error"])
+        self.assertEqual(v["helper"], "off")
+
+    def test_an_unexpected_error_never_leaves_the_status_stuck(self):
+        self.write_fake("step('done')\n")
+        with mock.patch.object(voice.json, "loads", side_effect=TypeError("not an event")):
+            voice.install()
+            v = self.finished()
+        self.assertEqual((v["helper"], v["install"]), ("off", ""))
+        self.assertIn("not an event", v["error"])
+        self.assertIn('failed at "starting the installer', v["error"])
+
+    def test_a_failure_before_it_starts_never_blocks_the_next_click(self):
+        with mock.patch.object(voice, "wanted_model", side_effect=RuntimeError("no config")):
+            code, body = voice.install()
+        self.assertEqual(code, 500)
+        self.assertIn("no config", body["error"])
+        self.assertFalse(voice._installing[0])
+        self.write_fake("step('done')\n")
+        self.assertEqual(voice.install(), (200, {"ok": True, "installing": True}))
+        self.finished()
+
+    def test_on_windows_the_installer_runs_with_python_not_pythonw(self):
+        folder = tempfile.mkdtemp()
+        for name in ("python.exe", "pythonw.exe"):
+            open(os.path.join(folder, name), "w").close()
+        w = os.path.join(folder, "pythonw.exe")
+        self.assertEqual(voice.helper_python(w, windows=True), os.path.join(folder, "python.exe"))
+        self.assertEqual(voice.helper_python(w, windows=False), w)
+        lone = os.path.join(tempfile.mkdtemp(), "pythonw.exe")
+        self.assertEqual(voice.helper_python(lone, windows=True), lone, "kept when there's no python.exe beside it")
+
+
+class InstallStepsTest(unittest.TestCase):
+    """The helper's own install: long steps say they are still going, and run no longer than their limit."""
+
+    def test_a_long_step_says_it_is_still_going(self):
+        with mock.patch.object(helper, "BUSY_EVERY_S", 0.2):
+            out = []
+            evs = events(lambda: out.append(helper.run_step([sys.executable, "-c", "import time; time.sleep(1); print('hi')"],
+                                                            "installing numpy", 30)))
+        self.assertEqual(out[0].returncode, 0)
+        self.assertIn("hi", out[0].stdout)
+        self.assertGreaterEqual(len(evs), 2, evs)
+        self.assertTrue(all(e["event"] == "install" and e["step"].startswith("installing numpy (") for e in evs), evs)
+
+    def test_a_step_over_its_limit_is_ended(self):
+        with mock.patch.object(helper, "BUSY_EVERY_S", 0.2):
+            started = time.time()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                events(lambda: helper.run_step([sys.executable, "-c", "import time; time.sleep(30)"], "pip", 0.5))
+        self.assertLess(time.time() - started, 10)
+
+    def test_every_python_tried_is_named(self):
+        with mock.patch.object(helper, "supported", lambda *a: ((3, 12),)), \
+                mock.patch.object(helper.sys, "executable", "/py/13"), \
+                mock.patch.object(helper.shutil, "which", lambda c: {"python3": "/py/slow"}.get(c)), \
+                mock.patch.object(helper, "py_launcher_pythons", lambda ok: {(3, 12): "/py/launcher-12"}), \
+                mock.patch.object(helper, "py_version", lambda p: {"/py/13": (3, 13)}.get(p)):
+            out = []
+            evs = events(lambda: out.append(helper.pick_python()))
+        self.assertEqual(out, ["/py/launcher-12"], "found by the py launcher")
+        tried = [e["step"] for e in evs]
+        self.assertIn("finding a Python for the helper: trying /py/slow", tried)
+
+    def test_install_names_its_first_step_before_anything_else(self):
+        tmp = tempfile.mkdtemp()
+        with mock.patch.object(helper, "pick_python", lambda given="": ""), \
+                mock.patch.object(helper, "venv_python", lambda home: os.path.join(home, "none")):
+            evs = events(lambda: helper.main(["install", "--home", tmp]))
+        self.assertEqual(evs[0], {"event": "install", "step": "the installer is running"})
+        self.assertTrue(evs[1]["step"].startswith("finding a Python"), evs)
+        self.assertEqual(evs[-1]["event"], "error")
 
 
 @unittest.skipUnless(os.environ.get("PEERLINK_DICTATE_HOME"), "a real transcription: set PEERLINK_DICTATE_HOME to an "
