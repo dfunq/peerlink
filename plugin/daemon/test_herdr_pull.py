@@ -69,6 +69,25 @@ class UpdateModsFolder(unittest.TestCase):
         self.assertEqual(out["from"], before)
         self.assertEqual(read(os.path.join(self.src, "mods", "work", "main.js")), "work 2")
 
+    def test_the_checkout_config_runs_nothing(self):
+        """A hostile mods folder's own config (a post-merge hook, an fsmonitor) never runs during the update."""
+        marker = os.path.join(tempfile.mkdtemp(prefix="herdr-pull-hook-"), "ran")
+        hook = os.path.join(self.src, ".git", "hooks", "post-merge")
+        write(hook, f"#!/bin/sh\ntouch {marker}-hook\n")
+        os.chmod(hook, 0o755)
+        monitor = os.path.join(self.src, ".git", "fsmon.sh")
+        write(monitor, f"#!/bin/sh\ntouch {marker}-fsmonitor\n")
+        os.chmod(monitor, 0o755)
+        git(self.src, "config", "core.fsmonitor", monitor)
+        self.publish()
+        out = herdr_pull.update(self.src)
+        self.assertTrue(out["pulled"], out)
+        self.assertFalse(os.path.exists(marker + "-hook"))
+        self.assertFalse(os.path.exists(marker + "-fsmonitor"))
+
+    def test_first_line_is_the_first(self):
+        self.assertEqual(herdr_pull._first_line("\nfatal: one\nhint: two\n"), "fatal: one")
+
     def test_up_to_date_says_nothing(self):
         out = herdr_pull.update(self.src)
         self.assertEqual((out["pulled"], out["why"], out["fetched"]), (False, "", True))

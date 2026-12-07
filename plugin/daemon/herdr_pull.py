@@ -24,13 +24,19 @@ def _env():
     return env
 
 
+# The mods folder is a checkout peerlink doesn't control: its own config must not run anything (hooks, an fsmonitor,
+# askpass or credential helpers, ext:: remotes).
+SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.askPass=", "-c", "credential.helper=",
+        "-c", "protocol.ext.allow=never")
+
+
 def _git(src, *args, timeout=GIT_TIMEOUT_S):
     """(ok, stdout stripped, stderr stripped). A missing git or a timeout is a failure, never an exception."""
     git = shutil.which("git")
     if not git:
         return False, "", "git isn't installed"
     try:
-        r = subprocess.run([git, "-C", src, *args], capture_output=True, text=True, timeout=timeout, env=_env(),
+        r = subprocess.run([git, "-C", src, *SAFE, *args], capture_output=True, text=True, timeout=timeout, env=_env(),
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, "", f"git {args[0]} took longer than {timeout} seconds"
@@ -49,7 +55,7 @@ def _version(src):
 
 def _first_line(text):
     lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
-    return (lines[-1] if lines else "")[:200]
+    return (lines[0] if lines else "")[:200]
 
 
 def update(src, anyway=False):
