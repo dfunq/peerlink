@@ -809,7 +809,7 @@ def installed(home, model=None):
     return not model or (model in MODELS and os.path.exists(model_path(home, model)))
 
 
-SUPPORTED = ((3, 13), (3, 12), (3, 11), (3, 10), (3, 9))  # Pythons onnxruntime ships wheels for, newest first
+SUPPORTED = ((3, 14), (3, 13), (3, 12), (3, 11), (3, 10), (3, 9))  # Pythons onnxruntime ships wheels for, newest first
 
 
 def supported(system=None, arch=None):
