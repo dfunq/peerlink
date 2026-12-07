@@ -272,8 +272,10 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   talking, or start the next one before the first has been transcribed (each utterance carries its own id). Only a tab running an agent (Claude Code or Cursor, as hc reports it) gets text. A shell, a file or a board
   gets nothing, and the herdr app says "no agent here".
 - **How it arrives.** As `[voice] <what you said>`, pasted and submitted with `hc send`. If you're typing a draft in
-  that tab, hc waits until you stop. An agent mid-turn, or waiting on a dialog, is never typed into: the text waits,
-  shown as "queued for <agent> (busy)", and goes when the turn ends. More for that tab joins it. If the tab closes
+  that tab, hc waits until you stop. An agent mid-turn gets it at once, the same as typing: Claude Code queues it and
+  shows it as a queued message, so the turn isn't interrupted. An agent waiting on a dialog or permission prompt, or
+  one whose status hc can't give, is never typed into (the text could answer the dialog): the text waits, shown as
+  "queued for <agent> (busy)", and goes once the dialog is closed. More for that tab joins it. If the tab closes
   first, the herdr app says it wasn't sent.
 - **The wait before sending.** **Wait before sending** (0 to 10 s, 2 by default): what you said shows in the herdr
   app as "heard: … sending to … in 2s · say cancel or click to drop" first. Saying "cancel", clicking the chip or the
