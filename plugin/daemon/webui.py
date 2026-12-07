@@ -507,6 +507,7 @@ b,strong{font-weight:600}
 <div class="mut small">An agent without a session socket keeps the MCP inbox. To try it on one agent, fill the list above first: with the list empty, every agent switches.</div>
 <div class="row" style="margin-top:14px"><div><label for="hms">herdr mods folder (a clone of your mods repo)</label><input type="text" name="herdr_mods_source" id="hms" placeholder="~/Repos/herdr-mods"></div><div></div></div>
 <div class="row" style="margin-top:8px"><div><button type="button" data-act="herdrmods">Update &amp; install herdr mods</button></div><div></div></div>
+<div class="small" id="hmver" style="margin:6px 0"></div>
 <div class="mut small" id="hmmsg">Copies mods/&lt;name&gt;/ into the herdr app's mods, a layout from layouts/ when you don't have it yet, and _home/.herdr-*/ folders into your home folder (never a dotfile like .zshrc). Files it replaces are backed up under ~/.peerlink/backups first. Sign-ins and secrets (tokens.json, app.json) and logs are never copied. It pulls the latest first when the folder is a git checkout on its main branch with nothing uncommitted; it never resets or discards your changes.</div>
 </div></details>
 <details class="plat" id="svoice"><summary><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg></span><span class="ptitle"><b>Voice</b><span class="psub">Say what to type into the agent tab in focus in the herdr app</span></span><span class="chev" aria-hidden="true"></span></summary><div class="pbody">
@@ -1375,8 +1376,9 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
   if(act==='herdrmods'||act==='herdrmodsanyway'){const src=$('#hms').value.trim(),anyway=act==='herdrmodsanyway',m=$('#hmmsg');m.textContent=anyway?'Pulling and installing…':'Updating and installing…';
     const r=await post('/api/herdr/install-mods',{source:src,pull_anyway:anyway}),p=r.pull,pl=n=>`${n} new commit${n===1?'':'s'}`;
     const pulled=!p?'':p.pulled?`Pulled ${pl(p.commits)} from ${p.upstream}${p.from_version&&p.to_version&&p.from_version!==p.to_version?` (version ${p.from_version} → ${p.to_version})`:` (${p.from} → ${p.to})`}. `:p.why?`Not pulled: ${p.why}. `:p.fetched?'Already the latest from git. ':'';
-    m.textContent=pulled+(r.error?'Not installed: '+r.error:(r.copied.length?`Installed ${r.mods.join(', ')||'your files'}: ${r.copied.length} file${r.copied.length===1?'':'s'} copied, ${r.unchanged} unchanged.`:`${(r.layout_upgrades||[]).length?'No mod files changed':'Already up to date'} (${r.unchanged} files).`)+(r.backup?' Replaced files are in '+r.backup+'.':'')+(r.layouts_kept.length?` Your own ${r.layouts_kept.join(', ')} was kept.`:'')+((r.home_skipped||[]).length?` Not copied to your home (only .herdr-* folders go there): ${r.home_skipped.join(', ')}.`:'')+((r.layout_upgrades||[]).length?` Layout upgrades: ${r.layout_upgrades.join(', ')} (restart the herdr app to see them).`:'')+((r.layout_notes||[]).length?` ${r.layout_notes.join('. ')}.`:'')+(r.version?` Source version ${r.version}.`:'')+(!p&&r.clone_differs?` Your mods folder isn't at origin/${r.clone.branch} (${r.clone.head} vs ${r.clone.origin} as last fetched): pull it to get the newest.`:''));
-    if(p&&p.can_pull_anyway){const b=document.createElement('button');b.type='button';b.className='ghost';b.dataset.act='herdrmodsanyway';b.textContent='Pull anyway';b.style.marginLeft='8px';m.append(' ',b)}return}
+    m.textContent=pulled+(r.error?'Not installed: '+r.error:(r.copied.length?`Installed ${r.before&&r.installed&&modsVer(r.before)!==modsVer(r.installed)?modsVer(r.before)+' → '+modsVer(r.installed)+', ':r.installed?modsVer(r.installed)+', ':''}${r.copied.length} file${r.copied.length===1?'':'s'} copied, ${r.unchanged} unchanged.`:`${(r.layout_upgrades||[]).length?'No mod files changed':'Already up to date'}${r.installed?' at '+modsVer(r.installed):''} (${r.unchanged} files).`)+(r.backup?' Replaced files are in '+r.backup+'.':'')+(r.layouts_kept.length?` Your own ${r.layouts_kept.join(', ')} was kept.`:'')+((r.home_skipped||[]).length?` Not copied to your home (only .herdr-* folders go there): ${r.home_skipped.join(', ')}.`:'')+((r.layout_upgrades||[]).length?` Layout upgrades: ${r.layout_upgrades.join(', ')} (restart the herdr app to see them).`:'')+((r.layout_notes||[]).length?` ${r.layout_notes.join('. ')}.`:'')+(!r.installed&&r.version?` Source version ${r.version}.`:'')+(!p&&r.clone_differs?` Your mods folder isn't at origin/${r.clone.branch} (${r.clone.head} vs ${r.clone.origin} as last fetched): pull it to get the newest.`:''));
+    if(p&&p.can_pull_anyway){const b=document.createElement('button');b.type='button';b.className='ghost';b.dataset.act='herdrmodsanyway';b.textContent='Pull anyway';b.style.marginLeft='8px';m.append(' ',b)}
+    loadHerdrMods();setTimeout(loadHerdrMods,4000);return}
   if(act==='voiceinstall'){$('#vmsg').textContent='Installing…';const r=await post('/api/voice/install',{});
     if(r.error){$('#vmsg').textContent='Not installed: '+r.error;return}loadVoice();return}
   if(act==='restart'){await post('/api/restart');$('#ctlmsg').textContent='Restarting…';setTimeout(()=>location.reload(),2500)}});
@@ -1735,7 +1737,7 @@ async function loadCfg(){cfg=await api('/api/config');if(cfg.error&&cfg.max_hops
   for(const el of f.elements){if(!el.name)continue;const v=cfg[el.name];
     if(el.type==='checkbox')el.checked=!!v;else if(el.name==='remotes')el.value=(v||[]).join('\n');else if(el.name==='socket_delivery_agents')el.value=(v||[]).join(', ');else el.value=v??''}
   $('#guidance').placeholder=cfg.default_guidance||'';
-  loadVoice();
+  loadVoice();loadHerdrMods();
 }
 // Voice: the helper's state under its switches, polled while it installs or fetches a speech model.
 let voiceTimer=0;
@@ -1745,6 +1747,15 @@ function showModels(v){const box=$('#vmodel');if(!box||!v.models)return;
   const m=v.models.find(x=>x.name===box.value)||{};
   $('#vmodelhint').textContent=v.fetch?'Fetching '+v.fetch.model+': '+Math.floor(100*v.fetch.done/(v.fetch.total||1))+'%. Voice keeps using '+v.model+' until it is checked.'
     :(m.hint?'* '+m.hint+'. ':'')+(v.installed&&m.name&&!m.here?'Choosing it fetches it first.':'')}
+// herdr mods: what's installed, what the herdr app loaded (its Spaces list records it), what the mods folder has.
+const modsVer=x=>x&&x.version?x.version+(x.commit?' ('+x.commit.slice(0,7)+')':''):'';
+async function loadHerdrMods(){let v;try{v=await api('/api/herdr/mods')}catch(e){return}if(!v||v.error)return;
+  const e=$('#hmver'),parts=[],i=v.installed,l=v.loaded,s=v.source,when=t=>{const d=new Date(t);return isNaN(d)?'':' on '+d.toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})};
+  parts.push('Installed: '+(i?esc(modsVer(i))+when(i.installed_at):v.app?'not known yet (install once to record it)':"none (the herdr app isn't set up here)"));
+  parts.push('Loaded in herdr: '+(l?esc(modsVer(l)):'not known (the Spaces list records it when herdr starts)'));
+  if(v.restart)parts.push(`<b style="color:var(--warn)">Restart herdr to load ${esc(modsVer(i))}</b>`);
+  if(s)parts.push('Mods folder: '+(s.version?esc(modsVer(s)):'no VERSION file')+(v.newer?' (not installed yet)':'')+(s.behind?` · origin/${esc(s.clone.branch)} has newer commits (as last fetched)`:''));
+  e.innerHTML=parts.join(' · ')}
 async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}if(!v||v.error)return;
   showModels(v);
   const busy=v.helper==='installing';

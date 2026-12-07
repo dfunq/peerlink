@@ -146,7 +146,8 @@ All under `/api`. `{sid}` is a session id, `{id}` the object's id.
 | `POST /restart`, `POST /shutdown`, `POST /key/rotate` | key asks you on screen; browser acts | the daemon itself |
 | `POST /web/link`, `POST /web/logout` | key asks you on screen | sign the browser in or out |
 | `POST /clean` | **owner** | start parts over: `spaces`, `agents`, `history`, `tasks`, `schedules` |
-| `POST /herdr/install-mods` | **owner** | fast-forward the mods folder when safe (`pull_anyway: true` also pulls a clean checkout on another branch that is behind), then copy herdr mods; `pull` in the reply says what was pulled or why not |
+| `GET /herdr/mods` | key | herdr mods versions: `installed` (what Install herdr mods wrote to herdr-app's `mods/peerlink-version.json`), `loaded` (what the herdr app's Spaces list recorded at start, shared key `herdr-mods.loaded`), `source` (the mods folder's version, commit, and whether origin is ahead), `restart` and `newer` |
+| `POST /herdr/install-mods` | **owner** | fast-forward the mods folder when safe (`pull_anyway: true` also pulls a clean checkout on another branch that is behind), then copy herdr mods; `pull` in the reply says what was pulled or why not, `before` and `installed` the versions it replaced and installed |
 | `POST /limit/resume` | key | resume agents paused at a usage limit |
 | `GET /voice` | key | Voice's state: `{on, paused, cancel_window, installed, helper, hearing, target, pending, last, error}` |
 | `POST /voice/cancel`, `POST /voice/pause` | key | drop what's waiting to be sent; `{paused}` turns the microphone off or back on while Voice is on |

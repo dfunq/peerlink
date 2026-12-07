@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.31"
+VERSION = "0.12.32"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -803,6 +803,7 @@ def install_herdr_mods(source=None, pull=True, pull_anyway=False):
         return 400, {"error": f"nothing to install in {tilde_path(src)}: it needs mods/<name>/, layouts/ or _home/",
                      "pull": update}
     backup = os.path.join(HOME, "backups", time.strftime("herdr-mods-%Y%m%d-%H%M%S"))
+    before = herdr_layouts.read_stamp(app)
     copied, kept = [], []
     for dest, full in plan:
         with open(full, "rb") as f:
@@ -834,12 +835,42 @@ def install_herdr_mods(source=None, pull=True, pull_anyway=False):
                                              back_up_layout)
     version, clone = herdr_layouts.source_version(src), herdr_layouts.clone_state(src)
     behind = bool(clone and clone["head"] != clone["origin"])
+    # Say what's installed now, beside the mods, so the Spaces list and the web UI can tell it from what herdr loaded.
+    stamp = {"version": version, "commit": herdr_layouts.head_commit(src), "source": tilde_path(src)}
+    if version and (copied or upgrades["ran"] or not herdr_layouts.same(before, stamp)
+                    or (before or {}).get("source") != stamp["source"]):
+        stamp["installed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        try:
+            herdr_layouts.write_stamp(app, stamp)
+        except OSError as e:
+            log("herdr", "couldn't write", herdr_layouts.STAMP, str(e))
     log("herdr", "installed", len(copied), "mod files", f"and {len(upgrades['ran'])} layout upgrades" if upgrades["ran"] else "",
         "from", tilde_path(src), f"version {version}" if version else "", f"(backup {tilde_path(backup)})" if kept else "")
     return 200, {"mods": names, "copied": copied, "unchanged": len(plan) - len(copied),
                  "backup": tilde_path(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped,
                  "layout_upgrades": upgrades["ran"], "layout_notes": upgrades["notes"], "version": version,
-                 "clone": clone, "clone_differs": behind, "pull": update}
+                 "clone": clone, "clone_differs": behind, "pull": update,
+                 "before": before, "installed": herdr_layouts.read_stamp(app), "loaded": herdr_layouts.read_loaded(app)}
+
+
+def herdr_mods_versions():
+    """Which herdr mods are installed in the herdr app, which it has loaded, and which the mods folder has."""
+    app = herdr_app_home()
+    src = os.path.expanduser(str(config.get("herdr_mods_source") or ""))
+    source = None
+    if src and os.path.isdir(src):
+        clone = herdr_layouts.clone_state(src)
+        source = {"path": tilde_path(src), "version": herdr_layouts.source_version(src),
+                  "commit": herdr_layouts.head_commit(src), "clone": clone,
+                  "behind": bool(clone and clone["head"] != clone["origin"])}
+    installed, loaded = herdr_layouts.read_stamp(app), herdr_layouts.read_loaded(app)
+    return 200, {"installed": installed, "loaded": loaded, "source": source,
+                 "app": os.path.isdir(os.path.join(app, "mods")),
+                 # herdr runs older mods than are installed: restarting it loads them
+                 "restart": bool(installed and loaded and not herdr_layouts.same(installed, loaded)),
+                 # the mods folder has a version that isn't installed yet
+                 "newer": bool(source and source["version"] and installed
+                               and not herdr_layouts.same(installed, {"version": source["version"], "commit": source["commit"]}))}
 
 
 # Settings that must be at least 1: zero would reap every agent at once or block every message.
