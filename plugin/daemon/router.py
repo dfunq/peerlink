@@ -479,8 +479,13 @@ def route(self, method):
             return self.reply(404, {"error": "unknown agent"})
         # From /peerlink-spaces in that agent: its own space (other agents in its folder stay put), or the parent of the
         # space it's in. From the agent itself, it's a self-move, which a place you set and its herdr tab outrank.
+        # Only that session (its secret) or you move it: the key alone is every agent's, and its move would read as the
+        # agent's own. Checked here too, not only by the sessions gate above, since a self-move is recorded as one.
+        owner = bool(browser) and not self.key_ok()
+        if not owner and not self.acts_as(rest[1]):
+            return self.reply(403, pl.NOT_THAT_SESSION)
         b = self.body()
-        by = "user" if browser else "self"
+        by = "user" if owner else "self"
         code, out = pl.set_parent(pl.space_of(rec)[0], b.get("parent")) if "parent" in b else pl.set_agent_space(rec["id"], b.get("space"), by=by)
         with pl.lock:
             return self.reply(code, {**out, "config": pl.client_config(rec["id"])})
