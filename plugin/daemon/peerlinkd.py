@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.41"
+VERSION = "0.12.42"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -5243,6 +5243,9 @@ LIMIT_FALLBACK_S = 5 * 3600  # how long a limit with no reset time holds before 
 # drained the next window. lifting: {"at": when it lifted, "next": the next free start, "slots": agent id -> its start}.
 lifting = {}
 LIFT_STAGGER_S = 60
+# When the limit last lifted: a worker's idle stretch starts again from it, since a worker held by the limit could
+# only wait (idle_since). Kept after lifting is cleared.
+limit_lifted = {"at": 0}
 
 
 def hit_limit(rec, body):
@@ -5284,6 +5287,7 @@ def lift_limit(why):
         usage_limit.clear()
         now = time.time()
         lifting.update({"at": now, "next": now, "slots": {}})
+        limit_lifted["at"] = now
     log("limit", "lifted:", why)
     close_buttons(was)
     out = was.get("discord_out") or {}
@@ -5514,19 +5518,21 @@ def idle_text(s):
 
 
 def idle_since(rec):
-    """Since when this agent has done nothing: its last turn ended, or a message last came to it, whichever is later;
-    None while a turn runs. Called with the lock held."""
-    if rec.get("busy"):
+    """Since when this agent has done nothing: its last turn ended, a message last came to it, or the usage limit last
+    lifted, whichever is later; None while a turn runs or the limit holds, since an agent held by it can only wait.
+    Called with the lock held."""
+    if rec.get("busy") or usage_limit:
         return None
     sid = rec["id"]
     waiting = [m["ts"] for m in inboxes.get(sid, [])] + [m["ts"] for m, _ in handed.get(sid, {}).values()]
-    return max([rec.get("busy_since") or 0, rec.get("last_msg_in") or 0] + waiting) or None
+    return max([rec.get("busy_since") or 0, rec.get("last_msg_in") or 0, limit_lifted["at"]] + waiting) or None
 
 
 def sweep_idle_workers(now):
     """Nudge the lead of a worker idle IDLE_NUDGE_S, once per stretch of idling; return the workers idle
     IDLE_RETIRE_S, each with its spawn, for the caller to retire outside the lock. Standing agents are never
-    looked at: only spawns started with worker: true are. Called with the lock held."""
+    looked at: only spawns started with worker: true are. While the usage limit holds no worker is idle, and once it
+    lifts each one's stretch starts again from then (idle_since). Called with the lock held."""
     out = []
     for sp in live_workers(now):
         rec = agent_session(spawn_agent(sp))

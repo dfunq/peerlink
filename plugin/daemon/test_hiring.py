@@ -628,6 +628,53 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(d.spawns[second]["status"], "started")
         self.assertEqual(self.launched, [first, second])
 
+    def hold_limit(self):
+        """The account's usage limit holds from now, as an agent's turn that died on it reports."""
+        for store in (d.usage_limit, d.lifting, d.limit_lifted):
+            self.addCleanup(store.update, dict(store))
+            self.addCleanup(store.clear)
+        d.usage_limit.update({"since": time.time(), "resets_at": None, "kind": "", "by": "w0"})
+
+    def test_a_worker_idle_past_the_retire_time_while_the_limit_holds_is_kept_and_its_lead_not_nudged(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        self.hold_limit()
+        self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+        d.reap()
+        d.reap()
+        self.assertEqual(d.spawns[sp]["status"], "started")
+        self.assertFalse(d.sessions[sid].get("terminate"))
+        self.assertEqual(self.nudges(), [])
+
+    def test_once_the_limit_lifts_a_worker_is_nudged_and_retired_only_counting_from_the_lift(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        self.hold_limit()
+        self.idle_for(sid, 3 * d.IDLE_RETIRE_S)
+        d.reap()
+        clock = [time.time()]
+
+        def wait(s):
+            """s seconds pass, with every agent still connected, then the sweep runs."""
+            clock[0] += s
+            for x in ("s-lead", "s-other", sid):
+                d.sessions[x]["last_seen"] = clock[0]
+            d.reap()
+        with unittest.mock.patch.object(d.time, "time", lambda: clock[0]):
+            d.lift_limit("a test")
+            wait(0)
+            # Idle for an hour and a half, but only just now could it do anything.
+            self.assertEqual(d.spawns[sp]["status"], "started")
+            self.assertEqual(self.nudges(), [])
+            wait(d.IDLE_NUDGE_S + 5)
+            self.assertEqual(len(self.nudges()), 1)
+            wait(d.IDLE_RETIRE_S - d.IDLE_NUDGE_S - 30)
+            self.assertEqual(d.spawns[sp]["status"], "started")
+            self.assertFalse(d.sessions[sid].get("terminate"))
+            wait(60)
+        self.assertEqual(d.spawns[sp]["status"], "retired")
+        self.assertTrue(d.sessions[sid]["terminate"].get("idle"))
+
     def repo(self):
         root = tempfile.mkdtemp(prefix="wt-")
         repo = os.path.join(root, "app")
