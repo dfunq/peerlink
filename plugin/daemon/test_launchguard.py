@@ -22,6 +22,23 @@ class LaunchGuardTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_wrappers_are_looked_through(self):
+        """env, nohup, setsid and xargs run another command: a real claude behind them is still refused,
+        and declared_argv's own shape (env VAR=x claude ...) is caught."""
+        root = testdirs.ROOT
+        for argv in (["/usr/bin/env", "PEERLINK_AGENT=x", "claude", "--agent", "x"], ["nohup", "claude"],
+                     ["setsid", "-f", "tmux", "new-session"], ["xargs", "-0", "claude"], ["env", "-i", "A=1", "nohup", "hc", "run"],
+                     ["timeout", "10", "claude"]):
+            self.assertTrue(launchguard.refused(argv, root=root), argv)
+        stub = os.path.join(root, "bin", "claude")
+        for argv in (["env", "A=1", stub], ["nohup", "true"], ["env", "LC_ALL=C", "git", "status"]):
+            self.assertFalse(launchguard.refused(argv, root=root), argv)
+
+    def test_declared_argv_is_refused(self):
+        # declared_argv's shape on macOS and Linux (spawns.declared_argv).
+        argv = ["/usr/bin/env", "PEERLINK_AGENT=ada", "claude", "--model", "opus"]
+        self.assertTrue(launchguard.refused(argv, root=testdirs.ROOT), argv)
+
     def test_real_programs_are_refused_and_stubs_under_the_root_are_not(self):
         root = testdirs.ROOT
         stub = os.path.join(root, "bin", "claude")

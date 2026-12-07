@@ -15,6 +15,8 @@ import sys
 
 PROGRAMS = {"claude", "hc", "tmux", "osascript", "herdr-app", "herdr"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "pwsh", "powershell", "cmd"}
+# Commands that run the rest of their arguments as another command: the guard looks through them.
+WRAPPERS = {"env", "nohup", "setsid", "xargs", "sudo", "time", "nice", "timeout", "stdbuf", "caffeinate", "arch", "exec"}
 NAMED = re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, sorted(PROGRAMS))) + r")(?![\w.-])")
 LOG = "blocked-launches.jsonl"
 
@@ -65,6 +67,13 @@ def refused(argv, shell=False, root=None):
     prog = _base(argv[0])
     if prog in PROGRAMS:
         return "" if root and _inside(argv[0], root) else f"a real {prog} ({argv[0]})"
+    if prog in WRAPPERS:
+        # env VAR=x claude ..., nohup claude ..., xargs -0 claude ...: what follows is the command that runs.
+        for i in range(1, len(argv)):
+            why = refused(argv[i:], root=root)
+            if why:
+                return f"{prog} running {why}"
+        return ""
     if prog in SHELLS:
         for a in argv[1:]:
             m = NAMED.search(a)
