@@ -494,7 +494,9 @@ b,strong{font-weight:600}
 </div></details>
 <details class="plat" id="svoice"><summary><span class="plogo" style="background:var(--acc-soft)"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg></span><span class="ptitle"><b>Voice</b><span class="psub">Say what to type into the agent tab in focus in the herdr app</span></span><span class="chev" aria-hidden="true"></span></summary><div class="pbody">
 <div class="check" style="margin-top:0"><input type="checkbox" name="voice" id="vce"><label for="vce" style="margin:0">Listen to my microphone and type what I say into the herdr agent tab in focus</label></div>
-<div class="check"><input type="checkbox" name="voice_cancel_window" id="vcw"><label for="vcw" style="margin:0">Wait 2 seconds before sending, so Esc or saying "cancel" can stop it</label></div>
+<div class="row" style="margin-top:8px"><div><label for="vin">Microphone</label><select name="voice_input" id="vin" style="width:100%"><option value="">System default</option></select></div><div></div></div>
+<div class="row"><div><label for="vsd">Wait before sending (seconds)</label><input type="number" name="voice_send_delay" id="vsd" min="0" max="10" step="0.5"><div class="mut small">0 to 10. Saying "cancel", or clicking the voice chip or line in the herdr app, drops it in that time. 0 sends at once.</div></div>
+<div><label for="vps">Pause that ends a sentence (seconds)</label><input type="number" name="voice_pause" id="vps" min="0.6" max="3" step="0.1"><div class="mut small">0.6 to 3. Shorter pauses stay in the same sentence.</div></div></div>
 <div class="mut small">Only a tab running an agent gets text, never a shell. Each piece arrives as <code>[voice] …</code>, and replies stay text. Speech is turned into text on this computer (Whisper): nothing leaves it. The mic chip in the herdr app shows when it's listening and pauses it.</div>
 <div class="row" style="margin-top:8px"><div><button type="button" data-act="voiceinstall">Install the voice helper</button></div><div></div></div>
 <div class="mut small" id="vmsg">The first time, this installs a small helper in its own Python environment under ~/.peerlink/dictate and fetches its speech models (about 140 MB). It needs whisper-cli (brew install whisper-cpp). macOS asks once for microphone access.</div>
@@ -1645,6 +1647,7 @@ let rulesAt=0;loadRules().catch(()=>{});
 setInterval(()=>{if(document.hidden)return;const n=Date.now();if(location.hash==='#rules'||n-rulesAt>60000){rulesAt=n;loadRules().catch(()=>{})}},5000);
 async function loadCfg(){cfg=await api('/api/config');if(cfg.error&&cfg.max_hops===undefined)throw new Error('!'+cfg.error);const f=$('#cfg');
   panels({swake:true,sctx:true,sapprove:true,ssee:false,sguide:false,slimits:false,sremote:!!(cfg.remotes||[]).length});
+  const vin=$('#vin');if(vin&&cfg.voice_input&&![...vin.options].some(o=>o.value===cfg.voice_input))vin.add(new Option(cfg.voice_input,cfg.voice_input));
   for(const el of f.elements){if(!el.name)continue;const v=cfg[el.name];
     if(el.type==='checkbox')el.checked=!!v;else if(el.name==='remotes')el.value=(v||[]).join('\n');else if(el.name==='socket_delivery_agents')el.value=(v||[]).join(', ');else el.value=v??''}
   $('#guidance').placeholder=cfg.default_guidance||'';
@@ -1657,8 +1660,18 @@ async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}i
   $('#vmsg').textContent=busy?'Installing: '+(v.install||'starting')+'…':v.error?'Voice helper: '+v.error
     :!v.installed?$('#vmsg').textContent:!v.on?'The voice helper is installed. Switch Voice on and save to start listening.'
     :v.paused?'Installed. Paused from the mic chip in the herdr app.':v.helper==='running'?'Listening.':'Installed; the helper is '+v.helper+'.';
+  if(v.warning&&!busy)$('#vmsg').textContent='Voice: '+v.warning;
+  else if(v.helper==='running'&&v.device&&!v.paused&&v.on)$('#vmsg').textContent='Listening on '+v.device+'.';
   document.querySelector('[data-act=voiceinstall]').textContent=v.installed?'Install the voice helper again':'Install the voice helper';
+  if(v.installed)loadInputs();
   clearTimeout(voiceTimer);if(busy||v.helper==='starting')voiceTimer=setTimeout(loadVoice,1500)}
+// The microphones to choose from: "System default" (follows macOS's choice), then each input the helper sees.
+async function loadInputs(){let r;try{r=await api('/api/voice/devices')}catch(e){return}if(!r||r.error)return;
+  const box=$('#vin');if(!box||document.activeElement===box)return;const cur=cfg&&cfg.voice_input||'';
+  const names=(r.devices||[]).slice();if(cur&&!names.includes(cur))names.push(cur);
+  box.innerHTML='<option value="">System default'+(r.default?' ('+esc(r.default)+')':'')+'</option>'
+    +names.map(n=>`<option value="${esc(n)}">${esc(n)}${(r.devices||[]).includes(n)?'':' (not connected)'}</option>`).join('');
+  box.value=cur}
 $('#cfg').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,b={};
   for(const el of f.elements){if(!el.name)continue;
     b[el.name]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.name==='remotes'?el.value.split('\n').map(s=>s.trim()).filter(Boolean)
