@@ -35,10 +35,11 @@ class Daemon:
         self.home, self.port, self.cookie = home, port, ""
         self.base = f"http://127.0.0.1:{port}"
         # As a login starts it: no PYTHONUNBUFFERED, no console. PEERLINK_TEST hands the sign-in link back (scratch
-        # home only); PEERLINK_NO_LAUNCH keeps it from starting any agent.
+        # home only); PEERLINK_NO_LAUNCH keeps it from starting any agent; PEERLINK_TEST_ANSWER answers its own "Stop
+        # the daemon?" at the end, so nothing is asked on your screen.
         drop = ("PYTHONUNBUFFERED", "PEERLINK_HOME", "PEERLINK_PORT")
         self.env = {**{k: v for k, v in os.environ.items() if k not in drop}, "PEERLINK_HOME": home,
-                    "PEERLINK_PORT": str(port), "PEERLINK_TEST": "1", "PEERLINK_NO_LAUNCH": "1",
+                    "PEERLINK_PORT": str(port), "PEERLINK_TEST": "1", "PEERLINK_NO_LAUNCH": "1", "PEERLINK_TEST_ANSWER": "yes",
                     "PEERLINK_PYTHON": sys.executable}
 
     def start(self):

@@ -291,7 +291,7 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   with its progress under the choice, checks it against its sha256, and only then switches to it: until then Voice
   keeps using the one it had, and a download that fails or doesn't match says so and changes nothing. Before any
   model is fetched (on install or a switch), the free disk space is checked against its size plus 100 MB, and a disk
-  too full is refused at once, saying how much it needs and has. Models already
+  too full is refused at once, saying how much it needs and has (a model already here at its size needs no room). Models already
   fetched stay in `dictate/models`, so switching back is immediate.
 - **The helper.** Speech is heard by `peerlink_dictate.py`, a helper in its own Python environment under
   `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice, pywhispercpp), never in the daemon's. The web UI installs it the first time
@@ -299,7 +299,9 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   (`dictate-requirements.txt`, `pip --require-hashes`, wheels only), and its two models, each from a fixed commit and checked
   against its sha256 before it is used: silero VAD, which finds where speech starts and stops, and the Whisper model
   you chose, run by whisper.cpp inside the helper (pywhispercpp). It needs no compiler, GPU, Homebrew or `whisper-cli`,
-  and works on macOS (Apple silicon and Intel), Windows and Linux on Python 3.9 to 3.13 (3.12 on an Intel Mac). On
+  and works on macOS (Apple silicon and Intel), Windows and Linux on Python 3.9 to 3.13 (3.12 on an Intel Mac). While it installs,
+  the web UI names each step (from which Python runs the installer on); an install that reports nothing for 3 minutes
+  is ended, and its error names the step it stalled at. What the installer printed is in `dictate/install.log`. On
   Apple silicon Whisper runs on the GPU (Metal); elsewhere on the CPU. A `whisper-cli` on your PATH is used only if
   the package can't load; Voice's status then names it by its full path (the web UI, `peerlink voice status` and
   `voice.json`'s `whisper_cli`). The daemon starts it,

@@ -772,40 +772,114 @@ def applied():
     publish()
 
 
+INSTALL_STALL_S = 180  # this long with no word from the installer (it says it is still busy every few seconds): stuck
+
+
+def helper_python(exe=None, windows=None):
+    """The Python that runs the helper's installer: the daemon's own, but on Windows its python.exe rather than the
+    pythonw.exe a login starts the daemon with, whose standard streams aren't a console program's."""
+    exe = exe or sys.executable or "python3"
+    windows = os.name == "nt" if windows is None else windows
+    if windows and os.path.basename(exe).lower() == "pythonw.exe":
+        console = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.exists(console):
+            return console
+    return exe
+
+
+def install_log():
+    return os.path.join(home(), "install.log")
+
+
 def install():
-    """Make the helper's venv and fetch its models, in the background. (code, body) for the route."""
+    """Make the helper's venv and fetch its models, in the background. (code, body) for the route. The status names
+    the step from the start; an installer that goes quiet for INSTALL_STALL_S is ended, and the error names the step
+    it stalled at. Everything it printed goes to dictate/install.log."""
     with _lock:
         if _installing[0]:
             return 200, {"ok": True, "installing": True}
         _installing[0] = True
-    os.makedirs(home(), exist_ok=True)
-    _set(helper="installing", install="starting", error="")
+    try:
+        os.makedirs(home(), exist_ok=True)
+        python = helper_python()
+        argv = [python, "-I", "-X", "utf8", helper_path(), "install", "--home", home(), "--model", wanted_model()]
+        first = f"starting the installer ({python})"
+        _set(helper="installing", install=first, error="")
+        pl.log("voice", "installing the helper:", " ".join(argv))
+    except Exception as e:  # a later click must not find it "installing" forever
+        _installing[0] = False
+        with _lock:
+            state.update(helper="off", install="", error=f"the install couldn't start: {e!r}"[:300])
+        return 500, {"error": state["error"]}
 
     def run():
+        step, err, tail = [first], [""], []
+        heard = [time.time()]
+        stalled = [""]
+        proc = None
+        log = None
         try:
-            proc = subprocess.Popen([sys.executable, "-I", helper_path(), "install", "--home", home(), "--model", wanted_model()],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=home())
-            err = ""
-            for line in proc.stdout:
+            log = open(install_log(), "w", encoding="utf-8", errors="replace")
+            log.write(" ".join(argv) + "\n")
+            log.flush()
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    cwd=home(), env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"},
+                                    **({} if os.name == "nt" else {"start_new_session": True}))
+
+            def watch():  # ends an installer that has gone quiet
+                while proc.poll() is None:
+                    if time.time() - heard[0] > INSTALL_STALL_S:
+                        stalled[0] = step[0]
+                        pl.log("voice", f"the install stalled at {step[0]!r}: ending it")
+                        _kill_group(proc.pid, proc)
+                        return
+                    time.sleep(min(1.0, INSTALL_STALL_S / 4))
+
+            threading.Thread(target=watch, name="voice-install-watch", daemon=True).start()
+            for raw in proc.stdout:
+                heard[0] = time.time()
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                log.write(line + "\n")
+                log.flush()
                 try:
                     ev = json.loads(line)
                 except ValueError:
+                    ev = None
+                if not isinstance(ev, dict):
+                    if line.strip():
+                        tail[:] = (tail + [line.strip()])[-5:]  # not an event: a traceback or a warning
                     continue
-                if ev.get("event") == "install":
-                    _set(install=str(ev.get("step") or ""))
+                if ev.get("event") == "install" and ev.get("step"):
+                    step[0] = str(ev["step"])
+                    _set(install=step[0])
                 elif ev.get("event") == "error":
-                    err = str(ev.get("error") or "")
+                    err[0] = str(ev.get("error") or "")
             proc.wait()
-            ok = proc.returncode == 0 and is_installed()
-            pl.log("voice", "helper installed" if ok else f"helper install failed: {err}")
-            _set(helper="off", install="done" if ok else "", error="" if ok else (err or "the install failed")[:300])
-        except (OSError, subprocess.SubprocessError) as e:
-            _set(helper="off", install="", error=f"the install failed: {e}"[:300])
+            ok = proc.returncode == 0 and not stalled[0] and is_installed()
+            if stalled[0]:
+                why = (f"the install stalled at \"{stalled[0]}\": nothing from it for {INSTALL_STALL_S}s, so it was "
+                       f"ended. Try again; what it printed is in {install_log()}")
+            else:
+                why = err[0] or (f"the installer exited ({proc.returncode})" + (": " + " | ".join(tail[-3:]) if tail else ""))
+            pl.log("voice", "helper installed" if ok else f"helper install failed: {why}")
+            _set(helper="off", install="done" if ok else "", error="" if ok else why[:400])
+        except Exception as e:  # anything at all: never leave the status at a step that isn't running
+            pl.log("voice", "the install failed:", repr(e))
+            if proc is not None and proc.poll() is None:
+                _kill_group(proc.pid, proc)
+            _set(helper="off", install="", error=f"the install failed at \"{step[0]}\": {e}"[:400])
         finally:
+            if log is not None:
+                log.close()
             _installing[0] = False
             applied()
 
-    threading.Thread(target=run, name="voice-install", daemon=True).start()
+    try:
+        threading.Thread(target=run, name="voice-install", daemon=True).start()
+    except Exception as e:
+        _installing[0] = False
+        _set(helper="off", install="", error=f"the install couldn't start: {e!r}"[:300])
+        return 500, {"error": state["error"]}
     return 200, {"ok": True, "installing": True}
 
 
@@ -813,6 +887,14 @@ def _save_model(name):
     with pl.lock:
         pl.config["voice_model"] = name
         pl.save_config()
+
+
+def _model_here(name):
+    """name's file is here at its pinned size (its sha256 is the helper's to check)."""
+    try:
+        return os.path.getsize(_helper().model_path(home(), name)) == _helper().MODELS[name]["bytes"]
+    except OSError:
+        return False
 
 
 def choose_model(name):
@@ -840,7 +922,10 @@ def choose_model(name):
     os.makedirs(home(), exist_ok=True)
     total = _helper().MODELS[name]["bytes"]
     try:
-        _helper().check_space(home(), total, name)  # the helper checks again; this answers the web UI at once
+        # The helper checks again; this answers the web UI at once. A file already here at its pinned size needs no
+        # room: the helper checks its sha256 and fetches (checking the space then) only if it doesn't match.
+        if not _model_here(name):
+            _helper().check_space(home(), total, name)
     except OSError as err:
         with _lock:
             _fetching[0] = None
