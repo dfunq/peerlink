@@ -543,10 +543,11 @@ class PinnedTest(unittest.TestCase):
             self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", sha))
 
     def serve(self, body):
-        url = "file://" + os.path.join(tempfile.mkdtemp(), "m.bin")
-        with open(url[7:], "wb") as f:
+        import pathlib
+        path = os.path.join(tempfile.mkdtemp(), "m.bin")
+        with open(path, "wb") as f:
             f.write(body)
-        return url
+        return pathlib.Path(path).as_uri()
 
     def test_a_download_that_doesnt_match_is_never_put_in_place(self):
         import hashlib

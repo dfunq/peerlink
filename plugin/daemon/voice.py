@@ -350,23 +350,40 @@ def pidfile():
     return os.path.join(home(), "helper.pid")
 
 
+def _command_line(pid):
+    """pid's command line, '' when it isn't running (or can't be read)."""
+    if os.name == "nt":
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"]
+    else:
+        argv = ["ps", "-o", "command=", "-p", str(int(pid))]
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=20,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def _is_our_helper(pid):
     """pid is still a voice helper for this home (not a process that got its number since)."""
-    try:
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
+    cmd = _command_line(pid)
     return os.path.basename(helper_path()) in cmd and " listen " in cmd and home() in cmd
 
 
 def _kill_group(pid, proc=None):
     """End pid's process group (the helper and any whisper-cli it started): TERM, then KILL. proc, when it is ours,
     is reaped as it ends, so its group can empty."""
-    if not hasattr(os, "killpg"):
+    if not hasattr(os, "killpg"):  # Windows: the process and its children
         try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
+            subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=20,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
             pass
+        if proc is not None:
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -445,10 +462,8 @@ def stop_helper():
             proc.wait(3)
         except subprocess.TimeoutExpired:
             pass
-        if os.name != "nt":
+        if os.name != "nt" or proc.poll() is None:
             _kill_group(proc.pid, proc)  # it didn't end, or left a whisper-cli behind
-        elif proc.poll() is None:
-            proc.kill()
         try:
             proc.wait(3)
         except subprocess.TimeoutExpired:
