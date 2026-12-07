@@ -86,9 +86,9 @@ class Sends:
     """hc, patched: each send's argv. `hc ls` answers with TERMS and the status set in self.status."""
 
     def __init__(self):
-        self.argv = []  # each send that typed, without its `--if idle --json` (that's in self.guarded)
-        self.guarded = []  # True for each send in self.argv that went with --if idle
-        self.refused = []  # sends hc held back: --if idle when the status wasn't idle
+        self.argv = []  # each send that typed, without its `--if <status> --json` (that's in self.guarded)
+        self.guarded = []  # for each send in self.argv, the status it went with --if (None without)
+        self.refused = []  # sends hc held back: --if <status> when the status was another
         self.done = threading.Event()
         self.status = {}  # terminal -> hc status (idle when not set); a terminal set to None is gone
         self.ls_fails = False  # `hc ls` errors
@@ -102,15 +102,16 @@ class Sends:
                      if self.status.get(t["address"], "idle") is not None]
             return subprocess.CompletedProcess(argv, 0, json.dumps(terms), "")
         argv = list(argv)
-        guarded = argv[2:5] == ["--if", "idle", "--json"]
-        if guarded:
+        guarded = None
+        if argv[2:3] == ["--if"] and argv[4:5] == ["--json"]:
+            guarded = argv[3]
             del argv[2:5]
         if argv[2] in self.race:
             self.status[argv[2]] = self.race.pop(argv[2])
         status = self.status.get(argv[2], "idle")
-        if guarded and status != "idle":
+        if guarded and status != guarded:
             self.refused.append(argv)
-            err = {"error": {"kind": "status_mismatch", "message": f"{argv[2]} is {status}, not idle"}}
+            err = {"error": {"kind": "status_mismatch", "message": f"{argv[2]} is {status}, not {guarded}"}}
             return subprocess.CompletedProcess(argv, 10, json.dumps(err), "")
         self.guarded.append(guarded)
         self.argv.append(argv)
@@ -285,28 +286,49 @@ class HeardTest(unittest.TestCase):
             voice.on_event({"event": "speech", "id": 2})
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] first"]])
 
-    def test_a_busy_agent_is_never_typed_into_mid_turn(self):
-        # The agent is working: the text waits, shown as queued, and goes once its turn ends. Never dropped.
+    def test_a_working_agent_is_typed_into_at_once(self):
+        # Mid-turn, Claude Code queues typed text itself: sent right away, guarded by hc send --if working.
         self.sends.status["t1"] = "working"
         d.config["voice_send_delay"] = 0
         voice.heard("also check the logs", self.target)
-        end = time.time() + 2
-        while not voice.state["queued"] and time.time() < end:
-            time.sleep(0.02)
-        time.sleep(0.3)
-        self.assertEqual(self.sends.argv, [], "nothing typed while it works")
-        snap = voice.snapshot()
-        self.assertEqual([(q["to"], q["text"]) for q in snap["queued"]], [("work / api", "also check the logs")])
-        voice.heard("and the tests", self.target)  # more for the same busy tab joins what waits
-        self.sends.status["t1"] = "blocked"  # a permission dialog: still not typed into
-        time.sleep(0.3)
-        self.assertEqual(self.sends.argv, [])
-        self.sends.status["t1"] = "done"
-        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] also check the logs and the tests"]])
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] also check the logs"]])
+        self.assertEqual(self.sends.guarded, ["working"])
         self.assertEqual(voice.snapshot()["queued"], [])
 
-    def test_a_queued_text_for_a_tab_that_closed_says_so(self):
+    def test_a_dialog_is_never_typed_into(self):
+        # A permission dialog (blocked): the text waits, shown as queued, and goes once the agent can take it.
+        self.sends.status["t1"] = "blocked"
+        d.config["voice_send_delay"] = 0
+        voice.heard("also check the logs", self.target)
+        self.assertTrue(self.wait_for(lambda: voice.state["queued"]))
+        time.sleep(0.3)
+        self.assertEqual(self.sends.argv, [], "nothing typed into a dialog")
+        snap = voice.snapshot()
+        self.assertEqual([(q["to"], q["text"]) for q in snap["queued"]], [("work / api", "also check the logs")])
+        voice.heard("and the tests", self.target)  # more for the same tab joins what waits
+        time.sleep(0.3)
+        self.assertEqual(self.sends.argv, [])
+        self.sends.status["t1"] = "working"  # the dialog was answered and the turn goes on: sent now
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] also check the logs and the tests"]])
+        self.assertEqual(self.sends.guarded, ["working"])
+        self.assertEqual(voice.snapshot()["queued"], [])
+
+    def test_a_dialog_that_opens_before_the_send_is_not_typed_into(self):
+        # hc ls says working, but a permission dialog opens before hc send: hc refuses (--if working), it waits.
+        d.config["voice_send_delay"] = 0
         self.sends.status["t1"] = "working"
+        self.sends.race["t1"] = "blocked"
+        voice.heard("after this", self.target)
+        self.assertTrue(self.wait_for(lambda: self.sends.refused))
+        self.assertTrue(self.wait_for(lambda: voice.state["queued"]))
+        time.sleep(0.3)
+        self.assertEqual(self.sends.argv, [])
+        self.sends.status["t1"] = "idle"
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] after this"]])
+        self.assertEqual(self.sends.guarded, ["idle"])
+
+    def test_a_queued_text_for_a_tab_that_closed_says_so(self):
+        self.sends.status["t1"] = "blocked"
         d.config["voice_send_delay"] = 0
         voice.heard("one more thing", self.target)
         time.sleep(0.2)
@@ -318,7 +340,7 @@ class HeardTest(unittest.TestCase):
         self.assertEqual((voice.state["last"]["ok"], voice.state["last"]["error"]), (False, "the agent's tab closed"))
 
     def test_cancel_drops_a_queued_text(self):
-        self.sends.status["t1"] = "working"
+        self.sends.status["t1"] = "blocked"
         d.config["voice_send_delay"] = 0
         voice.heard("never mind this", self.target)
         end = time.time() + 2
@@ -340,7 +362,7 @@ class HeardTest(unittest.TestCase):
         d.config["voice_send_delay"] = 0
         voice.heard("go", self.target)
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] go"]])
-        self.assertEqual(self.sends.guarded, [True], "idle goes through hc send --if idle")
+        self.assertEqual(self.sends.guarded, ["idle"], "idle goes through hc send --if idle")
 
     def test_a_status_hc_cant_give_counts_as_busy(self):
         # hc ls errors (or answers without a status): fail closed, the text waits instead of being typed.
@@ -363,27 +385,23 @@ class HeardTest(unittest.TestCase):
                     self.sends.status["t1"] = "idle"
                     self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] hold on"]])
 
-    def test_a_turn_that_starts_before_the_send_is_not_typed_into(self):
-        # hc ls says idle, but a turn starts before hc send: hc refuses (--if idle), and the text waits for it.
+    def test_a_turn_that_starts_before_the_send_gets_it_mid_turn(self):
+        # hc ls says idle, but a turn starts before hc send: hc refuses (--if idle), and it goes as --if working.
         d.config["voice_send_delay"] = 0
         self.sends.race["t1"] = "working"
         voice.heard("after this", self.target)
-        self.assertTrue(self.wait_for(lambda: self.sends.refused))
-        self.assertTrue(self.wait_for(lambda: voice.state["queued"]))
-        time.sleep(0.3)
-        self.assertEqual(self.sends.argv, [])
-        self.assertEqual([q["text"] for q in voice.snapshot()["queued"]], ["after this"])
-        self.sends.status["t1"] = "idle"
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] after this"]])
-        self.assertEqual(voice.snapshot()["queued"], [])
+        self.assertEqual(len(self.sends.refused), 1)
+        self.assertEqual(self.sends.guarded, ["working"])
+        self.assertTrue(self.wait_for(lambda: voice.snapshot()["queued"] == []))
 
-    def test_a_queued_text_refused_at_the_turns_end_waits_again(self):
-        # Queued for a working agent; its turn ends, but another starts before the send: requeued, sent once later.
+    def test_a_queued_text_refused_at_the_dialogs_end_waits_again(self):
+        # Queued behind a dialog; it closes, but another opens before the send: requeued, sent once later.
         d.config["voice_send_delay"] = 0
-        self.sends.status["t1"] = "working"
+        self.sends.status["t1"] = "blocked"
         voice.heard("one", self.target)
         self.assertTrue(self.wait_for(lambda: voice.state["queued"]))
-        self.sends.race["t1"] = "working"
+        self.sends.race["t1"] = "blocked"
         self.sends.status["t1"] = "idle"
         self.assertTrue(self.wait_for(lambda: self.sends.refused))
         voice.heard("two", self.target)  # joins what waits, after it
@@ -400,18 +418,18 @@ class HeardTest(unittest.TestCase):
         self.sends.status["t1"] = "done"
         voice.heard("next", self.target)
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] next"]])
-        self.assertEqual(self.sends.guarded, [False])
+        self.assertEqual(self.sends.guarded, [None])
 
     def test_a_text_waits_at_most_the_cap_then_says_it_was_dropped(self):
         d.config["voice_send_delay"] = 0
-        self.sends.status["t1"] = "working"
+        self.sends.status["t1"] = "blocked"
         with mock.patch.object(voice, "QUEUE_MAX_S", 0.3):
             voice.heard("too late", self.target)
             self.assertTrue(self.wait_for(lambda: (voice.state["last"] or {}).get("error")))
         self.assertEqual(self.sends.argv, [])
         self.assertEqual(voice.state["queued"], {})
         self.assertEqual((voice.state["last"]["ok"], voice.state["last"]["text"]), (False, "too late"))
-        self.assertIn("still busy after", voice.state["last"]["error"])
+        self.assertIn("still waiting on a dialog", voice.state["last"]["error"])
 
     def test_voice_json_is_written_for_the_mod(self):
         voice.heard("hello", self.target)
