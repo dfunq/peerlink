@@ -31,6 +31,13 @@ class LaunchGuardTest(unittest.TestCase):
                      ["pwsh", "-NoLogo", "-Command", "claude --resume x"]):
             self.assertTrue(launchguard.refused(argv, root=root), argv)
         self.assertTrue(launchguard.refused("cd /x && claude", shell=True, root=root))
+        # A command that defines claude as a function running a stub under the root is a stub; one run in a temp folder
+        # (where the leaked sessions ran) or defined elsewhere is not.
+        show = os.path.join(root, "ps5", "show.py")
+        defined = f"function claude {{ & 'python.exe' '{show}' @args }}; claude '--model' 'opus'"
+        self.assertEqual(launchguard.refused(["powershell.EXE", "-NoLogo", "-Command", defined], root=root), "")
+        for cmd in (f"cd '{os.path.join(root, 'hire-x')}' && claude --model opus", "function claude { & '/opt/claude' @args }; claude"):
+            self.assertTrue(launchguard.refused(["pwsh", "-Command", cmd], root=root), cmd)
         for argv in ([stub, "--model", "opus"], [sys.executable, "-c", "pass"], ["git", "status"], ["/bin/sh", "-c", "echo hi"],
                      ["ps", "-p", "1"], ["/bin/zsh", "-lic", "whence -w claudette"]):
             self.assertEqual(launchguard.refused(argv, root=root), "", argv)

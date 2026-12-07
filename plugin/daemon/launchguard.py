@@ -43,6 +43,13 @@ def _inside(path, root):
     return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
 
 
+def _stubbed(text, name, root):
+    """Whether a shell command defines `name` itself, as a function or alias that runs a stub under root (a test of
+    how a PowerShell profile's claude is called does this). Running a real claude in a temp folder is not that."""
+    defines = re.search(r"(?i)(function\s+" + re.escape(name) + r"\s*\{|alias\s+" + re.escape(name) + r"=)", text)
+    return bool(defines and root) and os.path.normcase(os.path.realpath(root)) in os.path.normcase(text)
+
+
 def refused(argv, shell=False, root=None):
     """Why this command may not run under tests, or '' when it may."""
     root = _root if root is None else root
@@ -50,7 +57,7 @@ def refused(argv, shell=False, root=None):
         text = argv.decode(errors="replace") if isinstance(argv, bytes) else argv
         if shell:
             m = NAMED.search(text)
-            return f"a shell command naming {m.group(1)}" if m and not (root and _inside(text.split()[0], root)) else ""
+            return f"a shell command naming {m.group(1)}" if m and not (root and _inside(text.split()[0], root)) and not _stubbed(text, m.group(1), root) else ""
         argv = [text]
     argv = [a.decode(errors="replace") if isinstance(a, bytes) else str(a) for a in (argv or [])]
     if not argv:
@@ -61,7 +68,7 @@ def refused(argv, shell=False, root=None):
     if prog in SHELLS:
         for a in argv[1:]:
             m = NAMED.search(a)
-            if m and not (root and _inside(a.split()[0] if a.split() else a, root)):
+            if m and not (root and _inside(a.split()[0] if a.split() else a, root)) and not _stubbed(a, m.group(1), root):
                 return f"{prog} asked to run {m.group(1)}"
     return ""
 
