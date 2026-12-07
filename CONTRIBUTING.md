@@ -54,6 +54,8 @@ python3 -m unittest discover -s plugin/daemon      # the daemon, Discord bot and
 
 If `claude` is a shell alias with flags, `claude plugin test` refuses to run through it, so use `command claude plugin test plugin`. To run one daemon test module, use `-k <name>`.
 
+Every daemon test module imports `testdirs` first. It keeps the run's temp folders in one place and installs `launchguard.py`, so no test can start a real `claude`, `hc`, `tmux` or Terminal window: those are refused unless they're a stub under the run's temp folder, and a run that tried one fails. A test that drives `launch()` stubs the launchers and turns off the run's `PEERLINK_NO_LAUNCH` default for itself.
+
 Both suites must pass before a change is merged. CI runs them on every pull request, on Ubuntu and macOS. There is no Windows job, so a Windows-only change needs a note in the pull request on how you checked it on Windows. Add a test for a bug fix where you can. For daemon changes with no unit tests, describe in the pull request how you checked the change against a scratch daemon.
 
 ## Making a change

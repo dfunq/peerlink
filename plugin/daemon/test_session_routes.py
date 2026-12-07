@@ -8,6 +8,7 @@ import unittest
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends; no real claude starts)
 
 from rig import Rig  # noqa: E402
 import peerlink_mcp  # noqa: E402
@@ -93,6 +94,26 @@ class SessionRoutes(unittest.TestCase):
         # Clearing it drops the mark too.
         self.assertEqual(self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": ""})[0], 200)
         self.assertEqual(self.config().get("agent_space_by"), {})
+
+    def test_you_move_any_agent_and_a_key_beside_a_cookie_is_no_owner(self):
+        """In the browser you move any agent, told as yours. A key caller is never you, even with your cookie beside
+        the key: without the session's secret it is refused; with it, it's the agent's own move."""
+        self.b.poll()
+        code, out = self.rig.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "yours"}, user=True)
+        self.assertEqual(code, 200, out)
+        self.assertIn("Your user moved you to the yours space", " ".join(m.get("text", "") for m in self.b.poll()))
+        self.assertEqual(self.config().get("agent_space_by"), {})
+        both = {"Cookie": self.rig.signed_in(), "Origin": f"http://127.0.0.1:{self.rig.port}"}
+        for parent in (False, True):
+            with self.subTest(parent=parent):
+                body = {"parent": "stolen"} if parent else {"space": "stolen"}
+                code, out = self.rig.call("POST", f"/api/sessions/{self.b.sid}/space", body, headers=both)
+                self.assertEqual(code, 403, out)
+        self.assertEqual(self.space_of(self.b), "yours")
+        # Its own secret with that cookie beside the key: the agent's own move, which your placement outranks.
+        code, out = self.rig.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "escape"},
+                                  headers={**both, "X-Peerlink-Secret": self.b.secret})
+        self.assertEqual(self.space_of(self.b), "yours", out)
 
     def test_your_placement_outranks_a_self_move(self):
         """Once you put an agent in a space in the web UI, it can't move itself out of it, or clear it; you still can."""

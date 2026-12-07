@@ -155,14 +155,17 @@ class ScheduleIdentity(unittest.TestCase):
         self.assertEqual(self.launched, [])
         t0 = held["ts"]
         # An hour on it's still not taken, and Claude has exited there: held again, and the agent started.
-        told = self.reap(t0 + 3601)
+        shell = {"state": "live", "pid": 811, "foreground": {"pid": 811, "argv": ["zsh"]}}
+        with patched("hc_terminal", lambda addr: shell):
+            told = self.reap(t0 + 3601)
         self.assertEqual(told, [])
         self.assertEqual(d.inboxes["agent:notes"], [held])
         self.assertEqual(held["status"], "queued")
         self.assertEqual(len(self.launched), 1)
         self.assertIn("started notes", c["note"])
         # Another hour and still nobody took it: the run is lost, and whoever made the schedule hears so.
-        told = self.reap(t0 + 2 * 3601)
+        with patched("hc_terminal", lambda addr: shell):
+            told = self.reap(t0 + 2 * 3601)
         self.assertNotIn("agent:notes", d.inboxes)
         self.assertEqual(held["status"], "expired")
         self.assertEqual(len(told), 1)
