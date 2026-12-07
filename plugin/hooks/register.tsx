@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.38'
+const DAEMON_VERSION = '0.12.39'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -506,15 +506,35 @@ async function agentFolder($: EngineInterface, succeeds?: string) {
   return cwd
 }
 
-const secretsOf = async ($: EngineInterface) => ((await $.store.get('secrets').catch(() => undefined)) ?? {}) as Record<string, string>
+// Every session's secret, kept in the store all of this plugin's sessions share, so a reloaded plugin (an update, a
+// /reload-plugins) can show its own again. Kept by age, never by count: a cap let 50 newer sessions push out the
+// secret of one still running, which the daemon then refused once its plugin reloaded. A running session renews its
+// own every hour, and one not renewed for a week (ended, or a resume long after) is let go. An entry from an older
+// plugin (the secret alone) is kept as renewed now, so one still running on it isn't dropped while it reloads.
+type KeptSecret = { s: string; at: number }
+const SECRET_KEPT_MS = 7 * 86400000
+const SECRET_RENEW_MS = 3600000
+let secretKeptAt = 0
+let secretKeptFor = ''
+const secretsOf = async ($: EngineInterface) => ((await $.store.get('secrets').catch(() => undefined)) ?? {}) as Record<string, string | KeptSecret>
+const keptSecret = (kept: string | KeptSecret | undefined) => (typeof kept === 'string' ? kept : kept?.s) ?? ''
 
 async function keepSecret($: EngineInterface, given: string) {
+  const now = await $.clock.now()
+  const same = given === secret && secretKeptFor === sessionId
   secret = given
+  if (same && now - secretKeptAt < SECRET_RENEW_MS) return
   const kept = await secretsOf($)
-  if (kept[sessionId] === given) return
-  delete kept[sessionId]
-  kept[sessionId] = given
-  await $.store.set('secrets', Object.fromEntries(Object.entries(kept).slice(-FOLDERS_KEPT))).catch(() => undefined)
+  const fresh: Record<string, KeptSecret> = {}
+  for (const [id, v] of Object.entries(kept)) {
+    if (id === sessionId || !v) continue
+    if (typeof v === 'string') fresh[id] = { s: v, at: now }
+    else if (typeof v.s === 'string' && now - v.at < SECRET_KEPT_MS) fresh[id] = v
+  }
+  fresh[sessionId] = { s: given, at: now }
+  secretKeptAt = now
+  secretKeptFor = sessionId
+  await $.store.set('secrets', fresh).catch(() => undefined)
 }
 
 // `succeeds`: the session id this conversation ran under before a /clear or resume, whose messages it takes over.
@@ -524,7 +544,7 @@ async function announce($: EngineInterface, succeeds?: string) {
   const repo = await $.session.repo()
   branch = await branchOf($, cwd)
   branchAt = await $.clock.now()
-  secret ||= (await secretsOf($))[succeeds ?? sessionId] ?? ''
+  secret ||= keptSecret((await secretsOf($))[succeeds ?? sessionId])
   const res = await call($, 'POST', '/api/sessions', {
     succeeds,
     // Sent even while empty: it says this plugin keeps one.
@@ -993,6 +1013,8 @@ async function poll($: EngineInterface) {
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
     res = await call($, 'POST', `/api/sessions/${sessionId}/heartbeat`, { secret: secret || undefined, busy, activity: busy ? activity : undefined, context: await contextPercent($), branch: await freshBranch($), reload_queued: reloadQueued, ack, holding, stuck: stuckSince, marked: cfg?.delivery_mark || undefined, model: (await $.session.model().catch(() => '')) || stepModel || undefined, effort: stepEffort || undefined })
     if (!res.ok) unacked.push(...ack)
+    // A long-running session renews its kept secret, so a reload a week from now still finds it.
+    else if (secret) await keepSecret($, secret)
   } catch {
     await ensureDaemon($)
     await announce($)
