@@ -43,6 +43,7 @@ class Daemon:
                     "PEERLINK_PYTHON": sys.executable}
 
     def start(self):
+        refuse_home(self.home)
         os.makedirs(self.home, exist_ok=True)
         with open(os.path.join(self.home, "config.json"), "w") as f:
             json.dump({"use_herdr": False}, f)
@@ -101,6 +102,17 @@ class Daemon:
                 r = err
             self.cookie = (r.headers.get("Set-Cookie") or "").split(";")[0]
         return self.cookie
+
+
+def refuse_home(home):
+    """Stop before touching a home that isn't a fresh scratch one: never ~/.peerlink, and never one that already has a
+    daemon's config.json or key, which start() would overwrite."""
+    real = os.path.realpath(home)
+    if real == os.path.realpath(os.path.expanduser("~/.peerlink")):
+        sys.exit("refused: --home is your real peerlink home (~/.peerlink); give an empty scratch folder")
+    for name in ("config.json", "key"):
+        if os.path.exists(os.path.join(real, name)):
+            sys.exit(f"refused: {real} already has {name}; give an empty scratch folder")
 
 
 def main(argv=None):
