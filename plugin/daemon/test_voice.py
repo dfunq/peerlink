@@ -167,9 +167,11 @@ class HeardTest(unittest.TestCase):
     def test_a_non_agent_tab_gets_nothing(self):
         shell = voice.resolve_target(view(pane="pb"), doc(), TERMS)
         self.assertIsNone(voice.heard("ls -la", shell))
-        time.sleep(0.5)
-        self.assertEqual(self.sends.argv, [])
+        # Checked at once: heard() records the drop itself, and an earlier test's send finishing later may overwrite it.
         self.assertEqual(voice.state["last"]["error"], voice.NO_AGENT)
+        time.sleep(0.5)
+        self.assertNotIn(["/bin/hc", "send", "pb", "[voice] ls -la"], self.sends.argv)
+        self.assertFalse(any("ls -la" in " ".join(a) for a in self.sends.argv), self.sends.argv)
 
     def test_more_speech_to_the_same_tab_joins_and_waits_again(self):
         # A wider window here: a slow runner can take 0.3 s between two short sleeps.
