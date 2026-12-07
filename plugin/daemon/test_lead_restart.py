@@ -123,6 +123,44 @@ class LeadRestart(unittest.TestCase):
         self.assertNotEqual(agent["id"], "a-old")
         self.assertEqual(d.config["space_leads"]["ops"]["agent"], "a-old")
 
+    def register(self, sid, body):
+        """A session registering through the real register route (router.py), as a key holder."""
+        import json
+        import router
+        out = {}
+
+        class Handler:
+            path, headers, _body = "/api/sessions", {}, None
+            is_local = key_ok = host_ok = same_origin = lambda self: True
+            web_session = remote_ok = lambda self: None
+
+            def body(self):
+                return {"id": sid, **body}
+
+            def reply(self, code, data, *a, **k):
+                out.update(code=code, data=data if isinstance(data, dict) else json.loads(data or "{}"))
+        with patched("chat_configured", lambda: False):
+            router.route(Handler(), "POST")
+        return out["code"], out["data"]
+
+    def test_a_start_by_one_not_above_never_takes_the_gone_leads_agent_even_with_its_secret_gone(self):
+        d.session_secrets.pop("s-old")  # the old session's secret is gone: nothing holds the lead's agent now
+        code, out = self.restart(by="s-mate")
+        self.assertEqual(code, 200, out)
+        self.assertIn("starts as a new agent", out["note"])
+        d.spawns[out["id"]].update(status="started", updated=time.time())
+        code, reg = self.register("s-new", {"cwd": self.ops_dir, "pid": 4242, "name": "services", "terminal": "hc:t9@2"})
+        self.assertEqual(code, 200, reg)
+        new = d.sessions["s-new"]
+        self.assertEqual(d.spawns[out["id"]]["agent_id"], "s-new")  # it is that spawn's agent
+        self.assertNotEqual(new["agent"], "a-old")
+        self.assertEqual(d.config["space_leads"]["ops"]["agent"], "a-old")
+        # It only stands in while the pinned lead is away, as any agent of the space in its folder does: the lead
+        # coming back leads again, and the new one doesn't.
+        self.session("s-back", "services", self.ops_dir, "a-old")
+        self.assertEqual(d.lead_rec("ops")["id"], "s-back")
+        self.assertFalse(d.leads(new))
+
     def test_a_lead_of_a_sibling_or_the_same_space_doesnt_count_as_above(self):
         d.config["space_leads"]["ops"]["how"] = "set"
         d.config["agent_spaces"]["a-mate"] = "side"
@@ -191,6 +229,32 @@ class LeadRestart(unittest.TestCase):
         d.sessions.pop("s-services-4")
         self.session("s-x", "billing", self.ops_dir, "a-x")  # another name in its folder isn't it
         self.assertIsNone(d.repin_candidate("ops"))
+
+    def test_a_name_an_agent_gave_itself_is_never_offered(self):
+        mate = self.session("s-m2", "helper", self.ops_dir, "a-m2")
+        code, out = d.rename_self("s-m2", "services-2")
+        self.assertEqual(code, 200, out)
+        self.assertEqual(d.display_name(mate), "services-2")
+        self.assertIsNone(d.repin_candidate("ops"))
+        d.offer_repins()
+        self.assertEqual(self.said, [])
+        d.sessions.pop("s-m2")
+        # Named after a folder you named otherwise: not the lead's name either.
+        self.stand_in()
+        with patched("config", {**d.config, "folder_names": {self.ops_dir: "billing"}}):
+            self.assertIsNone(d.repin_candidate("ops"))
+        # Named after its folder: offered, and the offer says so.
+        d.offer_repins()
+        self.assertIn("services-2 (a-services-2) runs in its folder under its name, named after its folder: likely", self.said[0]["text"])
+
+    def test_the_offer_says_who_started_a_stand_in_under_the_lead_name(self):
+        d.config["folder_names"] = {self.ops_dir: "billing"}
+        self.addCleanup(d.config.pop, "folder_names", None)
+        rec = self.stand_in()
+        d.spawns["s5"] = {"id": "s5", "name": "services", "agent_id": rec["id"], "status": "started", "dir": self.ops_dir,
+                          "requester": {"id": "s-mate", "name": "mate"}}
+        d.offer_repins()
+        self.assertIn("under its name, started by mate under that name: likely the same lead", self.said[0]["text"])
 
     def test_taking_the_offer_moves_it_into_the_space_and_pins_it(self):
         self.stand_in()

@@ -1468,10 +1468,23 @@ def repin_candidate(space):
         return None
     if time.time() - max(a.get("seen") or 0, DAEMON_START) < REPIN_AFTER_S:
         return None
-    name = re.escape(str(a.get("name") or "").lower())
+    low = str(a.get("name") or "").lower()
+    name = re.escape(low)
     found = [r for r in sessions.values() if name and is_live(r) and r.get("agent") and r["agent"] != pinned and not worker_spawn(r)
              and same_folder(r.get("cwd") or "", entry["cwd"]) and re.fullmatch(name + r"(-\d+)?", display_name(r).lower())]
-    return found[0] if len(found) == 1 else None
+    return found[0] if len(found) == 1 and name_given(found[0], low) else None
+
+
+def name_given(rec, name):
+    """How a stand-in came by a gone lead's name (lowercase `name`), said in the re-pin offer: a spawn started it under
+    that name, or it's named after its folder. "" when it renamed itself (or you renamed it): any agent can take a free
+    name, so such a name says nothing about who it is, and it's never offered (i94). With the lock held."""
+    if (config["sessions"].get(rec["id"]) or {}).get("nickname"):
+        return ""
+    sp = next((sp for sp in spawns.values() if sp.get("agent_id") == rec["id"] and str(sp.get("name") or "").lower() == name), None)
+    if sp:
+        return f"started by {(sp.get('requester') or {}).get('name') or 'you'} under that name"
+    return "named after its folder" if rec.get("cwd") and folder_name(rec["cwd"]).lower() == name else ""
 
 
 def offer_repins():
@@ -1491,8 +1504,9 @@ def offer_repins():
         lead = agents[config["space_leads"][space]["agent"]]
         offer = repin_offers[space] = {"sid": cand["id"], "agent": cand["agent"], "name": display_name(cand), "lead": lead["id"]}
         gone = idle_text(time.time() - max(lead.get("seen") or 0, DAEMON_START))
+        how = name_given(cand, str(lead.get("name") or "").lower())
         text = (f"The {space} space's lead, {lead.get('name')} ({lead['id']}), has been gone {gone}, and {offer['name']} "
-                f"({cand['agent']}) runs in its folder under its name, likely the same lead started again as a new agent. "
+                f"({cand['agent']}) runs in its folder under its name, {how}: likely the same lead started again as a new agent. "
                 f"Make {offer['name']} the {space} lead? Until you do, {space} has no lead to reach.")
         log("lead", space, "offered to re-pin:", lead["id"], "->", cand["agent"], offer["name"])
         msg = {"id": f"m{next_msg[0]}", "ts": time.time(), "from": "peerlink", "from_name": "peerlink", "from_host": HOSTNAME,

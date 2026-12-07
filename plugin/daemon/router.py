@@ -275,7 +275,10 @@ def route(self, method):
                 pl.save_config()
             if spawn and spawn.get("name") and not rec.get("name"):
                 rec["name"] = pl.unique_name(spawn["name"], sid)
-                if not spawn.get("worker") and not spawn.get("restarts"):  # a standing agent started again by name; a worker is new each time
+                # A standing agent started again by name; a worker is new each time. A start under a pinned lead's name
+                # that isn't its lead above's restart is a new agent too: a claim would hand it the gone lead's id, and
+                # its space with it, whenever the old session no longer holds its secret (i94).
+                if not spawn.get("worker") and not spawn.get("restarts") and not pl.pinned_lead(spawn["name"], spawn.get("dir") or "")[1]:
                     rec["_claim"] = spawn["name"]
             if b.get("name") and not rec.get("name"):
                 # A guest goes by its folder's last part, as a label only: nothing is kept for the next one there.
