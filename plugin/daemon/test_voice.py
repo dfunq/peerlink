@@ -167,9 +167,11 @@ class HeardTest(unittest.TestCase):
     def test_a_non_agent_tab_gets_nothing(self):
         shell = voice.resolve_target(view(pane="pb"), doc(), TERMS)
         self.assertIsNone(voice.heard("ls -la", shell))
-        time.sleep(0.5)
-        self.assertEqual(self.sends.argv, [])
+        # Checked at once: heard() records the drop itself, and an earlier test's send finishing later may overwrite it.
         self.assertEqual(voice.state["last"]["error"], voice.NO_AGENT)
+        time.sleep(0.5)
+        self.assertNotIn(["/bin/hc", "send", "pb", "[voice] ls -la"], self.sends.argv)
+        self.assertFalse(any("ls -la" in " ".join(a) for a in self.sends.argv), self.sends.argv)
 
     def test_more_speech_to_the_same_tab_joins_and_waits_again(self):
         # A wider window here: a slow runner can take 0.3 s between two short sleeps.
@@ -589,6 +591,18 @@ class InputDeviceTest(unittest.TestCase):
             self.assertIn("sending silence", json.load(f)["warning"], "the mod reads it from voice.json")
         voice.on_event({"event": "ready", "device": "Pods"})
         self.assertEqual(voice.snapshot()["warning"], "")
+
+    def test_the_status_names_the_whisper_cli_fallback_in_use(self):
+        logged = []
+        with mock.patch.object(d, "log", lambda *a: logged.append(" ".join(str(x) for x in a))):
+            voice.on_event({"event": "engine", "whisper_cli": "/opt/homebrew/bin/whisper-cli"})
+        self.assertEqual(voice.snapshot()["whisper_cli"], "/opt/homebrew/bin/whisper-cli")
+        self.assertEqual(voice.route([], "GET", {}, False)[1]["whisper_cli"], "/opt/homebrew/bin/whisper-cli")
+        with open(os.path.join(d.HOME, "voice.json")) as f:
+            self.assertEqual(json.load(f)["whisper_cli"], "/opt/homebrew/bin/whisper-cli")
+        self.assertTrue(any("/opt/homebrew/bin/whisper-cli" in ln for ln in logged), logged)
+        voice.on_event({"event": "engine", "whisper_cli": ""})
+        self.assertEqual(voice.snapshot()["whisper_cli"], "", "in process: no path")
 
     def test_the_inputs_listed_are_kept_for_the_web_ui(self):
         voice.on_event({"event": "devices", "devices": ["USB Audio", "Webcam", 3], "default": "Webcam"})
@@ -1129,7 +1143,7 @@ class InstallPlanTest(unittest.TestCase):
                 mock.patch.object(helper, "py_version", lambda p: (3, 12)), \
                 mock.patch.object(helper, "pick_python", lambda given="": "/py/12"), \
                 mock.patch.object(helper, "venv_python", lambda home: os.path.join(home, "py")), \
-                mock.patch.object(helper, "fetch", lambda url, dest, sha, progress=None: fetched.append((url, sha)) or open(dest, "w").close()), \
+                mock.patch.object(helper, "fetch", lambda url, dest, sha, progress=None, size=0: fetched.append((url, sha)) or open(dest, "w").close()), \
                 mock.patch.object(helper.subprocess, "run", run):
             open(os.path.join(tmp, "py"), "w").close()
             evs = events(lambda: helper.main(["install", "--home", tmp, "--model", "small.en"]))
@@ -1169,6 +1183,44 @@ class InstallPlanTest(unittest.TestCase):
             self.assertEqual(helper.transcriber("m.bin")(b""), "/bin/whisper-cli m.bin")
         with mock.patch.object(helper, "Whisper", lambda path: (lambda pcm: "in process")):
             self.assertEqual(helper.transcriber("m.bin")(b""), "in process")
+
+    def test_the_whisper_cli_fallback_carries_its_path_for_the_status(self):
+        with mock.patch.object(helper, "Whisper", side_effect=ImportError("no pywhispercpp")), \
+                mock.patch.object(helper, "whisper_cli", lambda: "/usr/local/bin/whisper-cli"), redirect_stdout(io.StringIO()):
+            self.assertEqual(helper.transcriber("m.bin").cli, "/usr/local/bin/whisper-cli")
+        with mock.patch.object(helper, "Whisper", lambda path: (lambda pcm: "in process")):
+            self.assertEqual(getattr(helper.transcriber("m.bin"), "cli", ""), "")
+
+    def test_a_disk_too_full_for_the_model_is_refused_before_any_download(self):
+        home = tempfile.mkdtemp()
+        opened = []
+        with mock.patch.object(helper, "free_bytes", lambda folder: 900 * 1000 * 1000), \
+                mock.patch.object(helper.urllib.request, "urlopen", lambda *a, **k: opened.append(a) or 1 / 0):
+            evs = events(lambda: helper.main(["model", "--home", home, "--model", "large-v3-turbo"]))
+        self.assertEqual(opened, [], "nothing was fetched")
+        self.assertEqual(evs[-1]["event"], "error", evs)
+        self.assertIn("not enough free disk space for ggml-large-v3-turbo.bin", evs[-1]["error"])
+        self.assertIn("needs 1.7 GB", evs[-1]["error"])
+        self.assertIn("0.9 GB free", evs[-1]["error"])
+        self.assertEqual(os.listdir(os.path.join(home, "models")), [], "not even a .part")
+        with mock.patch.object(helper, "free_bytes", lambda folder: 10 ** 12):
+            helper.check_space(home, helper.MODELS["large-v3-turbo"]["bytes"], "large-v3-turbo")  # room: no error
+
+    def test_install_checks_the_disk_before_fetching_the_model(self):
+        tmp = tempfile.mkdtemp()
+        opened = []
+        with mock.patch.object(helper, "py_version", lambda p: (3, 12)), \
+                mock.patch.object(helper, "venv_python", lambda home: os.path.join(home, "py")), \
+                mock.patch.object(helper, "model_ok", lambda path, sha: path.endswith("silero_vad.onnx")), \
+                mock.patch.object(helper, "free_bytes", lambda folder: 10 * 1000 * 1000), \
+                mock.patch.object(helper.urllib.request, "urlopen", lambda *a, **k: opened.append(a) or 1 / 0), \
+                mock.patch.object(helper.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")):
+            open(os.path.join(tmp, "py"), "w").close()
+            evs = events(lambda: helper.main(["install", "--home", tmp, "--model", "base.en"]))
+        self.assertEqual(opened, [])
+        self.assertEqual(evs[-1]["event"], "error", evs)
+        self.assertIn("not enough free disk space", evs[-1]["error"])
+        self.assertFalse(helper.installed(tmp))
 
     def test_a_model_that_doesnt_match_its_checksum_is_refused_and_the_old_one_stays(self):
         import pathlib
@@ -1259,6 +1311,18 @@ class ModelSwitchTest(unittest.TestCase):
         self.assertEqual(d.config["voice_model"], "base.en")
         self.assertIn("checksum", voice.state["error"])
         self.assertIn("still using base.en", voice.state["error"])
+
+    def test_a_disk_too_full_is_refused_at_once_and_the_old_model_stays(self):
+        self.write_fake("raise SystemExit('the helper must not run')\n")
+        with mock.patch.object(voice._helper(), "installed", lambda home, model=None: model in (None, "base.en")), \
+                mock.patch.object(voice._helper(), "free_bytes", lambda folder: 500 * 1000 * 1000):
+            code, body = voice.choose_model("large-v3-turbo")
+        self.assertEqual(code, 507, body)
+        self.assertIn("not enough free disk space for large-v3-turbo", body["error"])
+        self.assertIn("needs 1.7 GB", body["error"])
+        self.assertEqual(d.config["voice_model"], "base.en")
+        self.assertIsNone(voice.snapshot()["fetch"])
+        self.assertIsNone(voice._fetching[0], "a later choice isn't blocked")
 
     def test_before_the_helper_is_installed_the_choice_is_only_saved(self):
         with mock.patch.object(voice._helper(), "installed", lambda home, model=None: False):

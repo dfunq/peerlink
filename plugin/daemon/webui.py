@@ -1669,6 +1669,7 @@ async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}i
     :v.paused?'Installed. Paused from the mic chip in the herdr app.':v.helper==='running'?'Listening.':'Installed; the helper is '+v.helper+'.';
   if(v.warning&&!busy)$('#vmsg').textContent='Voice: '+v.warning;
   else if(v.helper==='running'&&v.device&&!v.paused&&v.on)$('#vmsg').textContent='Listening on '+v.device+'.';
+  if(v.whisper_cli&&v.helper==='running'&&!busy)$('#vmsg').textContent+=' Transcribing with '+v.whisper_cli+' (the speech-to-text package didn\'t load).';
   document.querySelector('[data-act=voiceinstall]').textContent=v.installed?'Install the voice helper again':'Install the voice helper';
   if(v.installed)loadInputs();
   clearTimeout(voiceTimer);if(busy||v.fetch||v.helper==='starting')voiceTimer=setTimeout(loadVoice,1500)}

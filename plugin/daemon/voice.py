@@ -57,7 +57,8 @@ RESTART_MAX_S = 60
 MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten
 
 state = {"helper": "off", "hearing": False, "target": None, "pending": None, "last": None, "error": "", "install": "",
-         "device": "", "warning": "", "devices": [], "default_device": "", "queued": {}, "fetch": None}
+         "device": "", "warning": "", "devices": [], "default_device": "", "queued": {}, "fetch": None,
+         "whisper_cli": ""}
 _lock = threading.RLock()
 _life = threading.RLock()  # the helper's start, stop and supervision: one at a time
 _locked = {}  # utterance id -> the target locked at its speech event, oldest first
@@ -168,6 +169,7 @@ def snapshot():
                        for t, q in state["queued"].items()],
             "model": wanted_model(), "models": _helper().model_choices(home(), machine()), "machine": machine(),
             "fetch": dict(state["fetch"]) if state["fetch"] else None,
+            "whisper_cli": state["whisper_cli"],
         }
 
 
@@ -510,6 +512,11 @@ def on_event(ev):
         warning = str(ev.get("warning") or "")[:300]
         pl.log("voice", "warning:", warning)
         _set(warning=warning, device=device or state["device"])
+    elif kind == "engine":
+        cli = str(ev.get("whisper_cli") or "")[:500]
+        if cli:
+            pl.log("voice", "pywhispercpp didn't load: transcribing with", cli)
+        _set(whisper_cli=cli)
     elif kind == "devices":
         names = [str(n)[:200] for n in (ev.get("devices") or []) if isinstance(n, str)][:64]
         _set(devices=names, default_device=str(ev.get("default") or "")[:200])
@@ -649,7 +656,7 @@ def start_helper():
         except OSError as err:
             pl.log("voice", "couldn't write helper.pid:", err)
         pl.log("voice", "helper started, pid", proc.pid, "for", device or "the default input", "with", model)
-        _set(helper="starting")
+        _set(helper="starting", whisper_cli="")
         threading.Thread(target=_read, args=(proc,), name="voice-helper", daemon=True).start()
 
 
@@ -832,6 +839,13 @@ def choose_model(name):
         return 200, {"ok": True, "model": name}
     os.makedirs(home(), exist_ok=True)
     total = _helper().MODELS[name]["bytes"]
+    try:
+        _helper().check_space(home(), total, name)  # the helper checks again; this answers the web UI at once
+    except OSError as err:
+        with _lock:
+            _fetching[0] = None
+        pl.log("voice", "not fetching", name + ":", err)
+        return 507, {"error": str(err)}
     _set(fetch={"model": name, "done": 0, "total": total}, error="")
 
     def run():
