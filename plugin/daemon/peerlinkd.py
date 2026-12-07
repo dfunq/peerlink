@@ -89,6 +89,7 @@ import delivery  # noqa: E402
 import cursor_agents  # noqa: E402
 import owner_pairing  # noqa: E402
 import herdr_layouts  # noqa: E402
+import herdr_pull  # noqa: E402
 import voice  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
@@ -96,7 +97,7 @@ _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
-              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py",
+              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "herdr_pull.py", "auth.py", "registry.py", "router.py",
               "voice.py", "peerlink_dictate.py", "dictate-requirements.txt", "launchguard.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
@@ -744,8 +745,9 @@ def herdr_mods_files(root):
     return out
 
 
-def install_herdr_mods(source=None):
-    """Copy your mods from herdr_mods_source (or `source`, which is then saved as it): mods/<name>/ into herdr-app's
+def install_herdr_mods(source=None, pull=True, pull_anyway=False):
+    """First bring the folder up to date when that's safe (see herdr_pull.py; pull_anyway also pulls a clean checkout
+    on another branch that is simply behind), then copy your mods from herdr_mods_source (or `source`, which is then saved as it): mods/<name>/ into herdr-app's
     mods, layouts/*.json into its layouts when you don't have that layout yet (one you have gets the steps in
     layouts/upgrades.json instead: see herdr_layouts.py), and _home/.herdr-*/ into your home folder (nothing else there). What it replaces is first copied to
     ~/.peerlink/backups/herdr-mods-<time>/, not beside it, since herdr-app runs every folder in mods/. The repo's
@@ -764,6 +766,9 @@ def install_herdr_mods(source=None):
     app, home = herdr_app_home(), os.path.expanduser("~")
     if not os.path.isdir(os.path.join(app, "mods")):
         return 409, {"error": f"the herdr app isn't set up here ({tilde_path(app)} has no mods folder)"}
+    update = herdr_pull.update(src, anyway=bool(pull_anyway)) if pull else None
+    if update and update["pulled"]:
+        log("herdr", "pulled", tilde_path(src), f"{update['from']} -> {update['to']}", f"({update['commits']} commits)")
     plan = []  # (destination, source file)
     mods = os.path.join(src, "mods")
     names = sorted(n for n in os.listdir(mods) if os.path.isdir(os.path.join(mods, n))) if os.path.isdir(mods) else []
@@ -791,7 +796,8 @@ def install_herdr_mods(source=None):
         else:
             home_skipped.append(rel)
     if not plan and not layouts_kept:
-        return 400, {"error": f"nothing to install in {tilde_path(src)}: it needs mods/<name>/, layouts/ or _home/"}
+        return 400, {"error": f"nothing to install in {tilde_path(src)}: it needs mods/<name>/, layouts/ or _home/",
+                     "pull": update}
     backup = os.path.join(HOME, "backups", time.strftime("herdr-mods-%Y%m%d-%H%M%S"))
     copied, kept = [], []
     for dest, full in plan:
@@ -829,7 +835,7 @@ def install_herdr_mods(source=None):
     return 200, {"mods": names, "copied": copied, "unchanged": len(plan) - len(copied),
                  "backup": tilde_path(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped,
                  "layout_upgrades": upgrades["ran"], "layout_notes": upgrades["notes"], "version": version,
-                 "clone": clone, "clone_differs": behind}
+                 "clone": clone, "clone_differs": behind, "pull": update}
 
 
 # Settings that must be at least 1: zero would reap every agent at once or block every message.

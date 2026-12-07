@@ -146,7 +146,7 @@ All under `/api`. `{sid}` is a session id, `{id}` the object's id.
 | `POST /restart`, `POST /shutdown`, `POST /key/rotate` | key asks you on screen; browser acts | the daemon itself |
 | `POST /web/link`, `POST /web/logout` | key asks you on screen | sign the browser in or out |
 | `POST /clean` | **owner** | start parts over: `spaces`, `agents`, `history`, `tasks`, `schedules` |
-| `POST /herdr/install-mods` | **owner** | copy herdr mods |
+| `POST /herdr/install-mods` | **owner** | fast-forward the mods folder when safe (`pull_anyway: true` also pulls a clean checkout on another branch that is behind), then copy herdr mods; `pull` in the reply says what was pulled or why not |
 | `POST /limit/resume` | key | resume agents paused at a usage limit |
 | `GET /voice` | key | Voice's state: `{on, paused, cancel_window, installed, helper, hearing, target, pending, last, error}` |
 | `POST /voice/cancel`, `POST /voice/pause` | key | drop what's waiting to be sent; `{paused}` turns the microphone off or back on while Voice is on |

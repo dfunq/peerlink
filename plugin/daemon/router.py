@@ -100,7 +100,8 @@ def route(self, method):
         # Only you, in the browser: it copies code that herdr-app runs.
         if not browser or self.key_ok():
             return self.reply(403, {"error": "Install herdr mods works only from the web UI in your browser"})
-        return self.reply(*pl.install_herdr_mods(self.body().get("source")))
+        body = self.body()
+        return self.reply(*pl.install_herdr_mods(body.get("source"), pull_anyway=body.get("pull_anyway") is True))
     if rest and rest[0] == "voice":
         return self.reply(*pl.voice.route(rest[1:], method, self.body() if method != "GET" else {}, bool(browser) and not self.key_ok()))
     if rest == ["clean"] and method == "POST":

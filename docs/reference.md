@@ -533,11 +533,12 @@ Requires Python 3 (`python3` on your `PATH`). The daemon runs on the newest Pyth
 
 **Pairs well with [herdr](https://herdr.dev).** herdr is a terminal workspace manager for AI coding agents: it keeps your agents in panes and tabs of one persistent session, so you can watch them all. peerlink lets them talk to each other.
 
-**Your own herdr mods.** Settings → **herdr app** has a folder for a clone of your mods repo, such as [herdr-mods](https://github.com/dfunq/herdr-mods) (`herdr_mods_source`), and an **Install herdr mods** button, both usable only from your browser.
-- The button copies `mods/<name>/` into the herdr app's mods and `_home/` into your home folder.
+**Your own herdr mods.** Settings → **herdr app** has a folder for a clone of your mods repo, such as [herdr-mods](https://github.com/dfunq/herdr-mods) (`herdr_mods_source`), and an **Update & install herdr mods** button, both usable only from your browser.
+- The button first brings the folder up to date when nothing can be lost: it runs `git fetch` and fast-forwards the folder when it's the top of a git checkout, on its default branch, with no uncommitted changes to tracked files, and simply behind. It reports what it pulled (old → new version). Otherwise it doesn't pull and says why in plain words (local changes, another branch, both sides moved on, no remote reachable, not a git checkout); a clean checkout on another branch that is simply behind gets a **Pull anyway** button. It never resets, stashes or discards anything. git runs with a timeout and never prompts.
+- Then it copies `mods/<name>/` into the herdr app's mods and `_home/` into your home folder.
 - It adds a layout from `layouts/` only if you don't have that layout yet.
 - A layout you have gets the upgrades in the folder's `layouts/upgrades.json` instead: named steps that add a block (only if no block with its id exists, so one you moved stays put), remove one, move one under another parent (only while it is still where the step expects, so one you moved elsewhere stays put), or add a layout option you don't have. Each step runs once per machine, recorded in `~/.peerlink/herdr-layout-upgrades.json`, so a block you remove after it was added stays removed. A step whose anchor block is gone is skipped with a note and tried again next time. Steps are data: nothing in the folder is run. Restart the herdr app to see an upgraded layout.
-- It reports the folder's `VERSION`, and warns when the clone isn't at `origin`'s copy of its branch as of its last fetch (it doesn't fetch).
+- It reports the folder's `VERSION`.
 - Replaced files are first copied to `~/.peerlink/backups/herdr-mods-<time>/`.
 - It never copies `tokens.json`, `app.json`, logs or `jsconfig.json`, and it never replaces peerlink's own panel.
 
@@ -618,6 +619,7 @@ plugin/daemon/spawns.py          starting agents: spawn requests, worktrees, fol
 plugin/daemon/approvals.py       your answer to a spawn or a rule, Approve/Deny buttons, worker cap, night guard
 plugin/daemon/herdr_wiring.py    the daemon's side of herdr: hc terminals, the adapter's spaces and agents
 plugin/daemon/herdr_layouts.py   Install herdr mods' layout upgrades (layouts/upgrades.json)
+plugin/daemon/herdr_pull.py      Update & install herdr mods: the safe fetch and fast-forward of the mods folder
 plugin/daemon/auth.py            who a caller is: web sessions, the Host check, the key, session secrets, owner checks
 plugin/daemon/registry.py        sessions and agents: names and name rules, resolving an address, an agent's identity
 plugin/daemon/router.py          Handler.route: the HTTP route dispatch, each path behind its checks
