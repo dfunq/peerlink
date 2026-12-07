@@ -166,9 +166,17 @@ class HeardTest(unittest.TestCase):
 
     def test_a_non_agent_tab_gets_nothing(self):
         shell = voice.resolve_target(view(pane="pb"), doc(), TERMS)
-        self.assertIsNone(voice.heard("ls -la", shell))
-        # Checked at once: heard() records the drop itself, and an earlier test's send finishing later may overwrite it.
-        self.assertEqual(voice.state["last"]["error"], voice.NO_AGENT)
+        # heard() records the drop itself. Read what it set, not voice.state afterwards: an earlier test's send
+        # finishing on another thread can overwrite state["last"] at any moment on a slow runner.
+        lasts, real_set = [], voice._set
+        def spy(**kw):
+            if threading.current_thread() is me and "last" in kw:
+                lasts.append(kw["last"])
+            return real_set(**kw)
+        me = threading.current_thread()
+        with mock.patch.object(voice, "_set", spy):
+            self.assertIsNone(voice.heard("ls -la", shell))
+        self.assertEqual([x.get("error") for x in lasts], [voice.NO_AGENT])
         time.sleep(0.5)
         self.assertNotIn(["/bin/hc", "send", "pb", "[voice] ls -la"], self.sends.argv)
         self.assertFalse(any("ls -la" in " ".join(a) for a in self.sends.argv), self.sends.argv)
