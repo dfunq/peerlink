@@ -10,7 +10,9 @@ and ends and turns it into text; the daemon decides where it goes and sends it:
   names the shown space, its tab and the focused pane; the herdr-app document maps the pane to its terminal; hc says
   whether that terminal runs an agent. Only an agent's terminal (Claude Code or Cursor) gets text. A shell, a file or
   a board gets nothing, and the status says "no agent here": text is never typed into a shell.
-- It is sent as `hc send <terminal> "[voice] <text>"` (paste and Enter; hc holds it while you're typing a draft).
+- It is sent as `hc send --if idle <terminal> "[voice] <text>"` (paste and Enter; hc holds it while you're typing a
+  draft, and refuses it if a turn has started). A busy agent (working, blocked, or a status hc can't give) isn't
+  typed into: the text waits, up to an hour, and goes when the turn ends.
 - It waits voice_send_delay seconds first (2 by default; 0 sends at once): saying "cancel", clicking the chip or the
   line in the herdr app, or its cancel key (`peerlink voice cancel`), drops it. More speech to the same tab in that
   time joins it and restarts the wait, and so does an utterance to that tab that has started but isn't text yet.
@@ -39,8 +41,13 @@ import peerlinkd as pl
 
 PREFIX = "[voice] "
 CANCEL_S = 2.0  # the default wait before sending (voice_send_delay)
-BUSY = ("working", "blocked")  # an agent mid-turn, or waiting on a dialog: what you said waits for it
+# Only these are typed into; anything else (busy, a status hc couldn't give: "unknown") waits. idle goes through
+# `hc send --if idle`, so a turn that starts between the look and the send is refused, not typed into. hc's --if
+# can't name done (a finished turn not yet looked at), so done is sent plainly.
+FREE = ("idle", "done")
 QUEUE_POLL_S = 1.0
+QUEUE_MAX_S = 3600.0  # a text that waited this long for a busy agent is dropped, and says so
+REFUSED = "refused"  # send()'s answer when hc's --if idle found the agent no longer idle: nothing was typed
 AGENT_PROGRAMS = ("claude-code", "claude", "cursor", "cursor-agent")  # hc's `agent` for a terminal that takes text
 NO_AGENT = "no agent here"
 CANCEL_WORDS = ("cancel", "cancel that", "cancel it", "cancel this", "never mind", "nevermind", "scratch that")
@@ -313,7 +320,8 @@ def speaking_to(terminal):
 
 
 def terminal_status(terminal):
-    """hc's status for the terminal (idle, working, blocked, done ...); None when it's gone or hc can't say."""
+    """hc's status for the terminal (idle, working, blocked, done ...); None when it's gone or hc isn't there;
+    "unknown" when hc couldn't say (an error, bad JSON, no status), which counts as busy."""
     hc = pl.find_hc()
     if not hc:
         return None
@@ -326,7 +334,7 @@ def terminal_status(terminal):
     rec = next((r for r in terms if isinstance(r, dict) and r.get("address") == terminal), None)
     if not rec or str(rec.get("state") or "live") != "live":
         return None
-    return str(rec.get("status") or "idle")
+    return str(rec.get("status") or "unknown")
 
 
 def deliver(target, text):
@@ -340,8 +348,13 @@ def deliver(target, text):
             publish()
             return None
     status = terminal_status(terminal)
-    if status not in BUSY:
-        return send(target, text)
+    if status is None:
+        return send(target, text)  # hc says why: no hc, or no such tab
+    if status in FREE:
+        sent = send(target, text, if_idle=status == "idle")
+        if sent is not REFUSED:
+            return sent
+        status = "started a turn"
     with _lock:
         q = state["queued"].get(terminal)
         if q:  # another piece got here first
@@ -355,26 +368,50 @@ def deliver(target, text):
     return None
 
 
-def _wait_and_send(terminal, poll=None):
-    """Hold a queued text until its agent isn't busy, then send it. A tab that closed meanwhile gets nothing, and
-    says so (it is never dropped without a word)."""
+def _drop(terminal, q, why):
+    pl.log("voice", "not sent:", terminal, why)
+    _set(last={"text": q["text"], "to": q["target"].get("name") or terminal, "ok": False, "error": why,
+               "at": time.time()})
+    return False
+
+
+def _wait_and_send(terminal, poll=None, max_s=None):
+    """Hold a queued text until its agent is free, then send it. A tab that closed meanwhile gets nothing, and an
+    agent still busy after QUEUE_MAX_S gets nothing; both say so (it is never dropped without a word). A send hc
+    refuses because a turn started in between goes back in the queue."""
     poll = QUEUE_POLL_S if poll is None else poll
+    deadline = time.monotonic() + (QUEUE_MAX_S if max_s is None else max_s)
     while True:
         status = terminal_status(terminal)
-        if status not in BUSY:
-            break
+        if status is None or status in FREE:
+            with _lock:
+                q = state["queued"].pop(terminal, None)
+            if not q:
+                publish()
+                return None  # cancelled meanwhile
+            if status is None:
+                return _drop(terminal, q, "the agent's tab closed")
+            sent = send(q["target"], q["text"], if_idle=status == "idle")
+            if sent is not REFUSED:
+                return sent
+            with _lock:  # a turn started between the look and the send: wait again, ahead of anything newer
+                newer = state["queued"].get(terminal)
+                if newer:
+                    newer["text"] = f"{q['text']} {newer['text']}"
+                    newer["since"] = min(newer["since"], q["since"])
+                    return None  # the thread that queued it waits for both
+                state["queued"][terminal] = q
+            pl.log("voice", "requeued for", terminal, "(a turn started before the send)")
+            publish()
+        if time.monotonic() >= deadline:
+            with _lock:
+                q = state["queued"].pop(terminal, None)
+            if not q:
+                publish()
+                return None
+            mins = round((QUEUE_MAX_S if max_s is None else max_s) / 60)
+            return _drop(terminal, q, f"the agent was still busy after {mins} min; dropped")
         time.sleep(poll)
-    with _lock:
-        q = state["queued"].pop(terminal, None)
-    if not q:
-        publish()
-        return None  # cancelled meanwhile
-    if status is None:
-        why = "the agent's tab closed"
-        pl.log("voice", "not sent:", terminal, why)
-        _set(last={"text": q["text"], "to": q["target"].get("name") or terminal, "ok": False, "error": why, "at": time.time()})
-        return False
-    return send(q["target"], q["text"])
 
 
 def cancel(how="click"):
@@ -391,23 +428,37 @@ def cancel(how="click"):
     return bool(pend)
 
 
-def send(target, text):
-    """hc send it, with the [voice] prefix. hc pastes and presses Enter, and waits while you type a draft there."""
+def send(target, text, if_idle=False):
+    """hc send it, with the [voice] prefix. hc pastes and presses Enter, and waits while you type a draft there.
+    With if_idle, hc types only if the agent is idle at that moment; REFUSED when it wasn't (nothing typed)."""
     hc = pl.find_hc()
     ok, why = False, ""
     if not hc:
         why = "herdr (hc) isn't installed"
     else:
         try:
-            run = subprocess.run([hc, "send", target["terminal"], PREFIX + text], capture_output=True, text=True,
-                                 timeout=90, env=hc_env())
+            argv = [hc, "send"] + (["--if", "idle", "--json"] if if_idle else []) + [target["terminal"], PREFIX + text]
+            run = subprocess.run(argv, capture_output=True, text=True, timeout=90, env=hc_env())
             ok = run.returncode == 0
+            if not ok and if_idle and _status_mismatch(run):
+                pl.log("voice", "hc held it back from", target["terminal"], "(no longer idle): queued")
+                return REFUSED
             why = "" if ok else (run.stderr or run.stdout).strip()[-200:]
         except (OSError, subprocess.SubprocessError) as err:
             why = str(err)[:200]
     pl.log("voice", "sent to" if ok else "couldn't send to", target["terminal"], f"({len(text)} chars)", why)
     _set(last={"text": text, "to": target.get("name") or target["terminal"], "ok": ok, "error": why, "at": time.time()})
     return ok
+
+
+def _status_mismatch(run):
+    """hc refused an --if send because the status had changed (exit 10, error kind status_mismatch)."""
+    if run.returncode == 10:
+        return True
+    try:
+        return (json.loads(run.stdout or run.stderr or "{}").get("error") or {}).get("kind") == "status_mismatch"
+    except (ValueError, AttributeError):
+        return False
 
 
 def in_background(fn, *args):

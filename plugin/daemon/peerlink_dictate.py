@@ -433,6 +433,7 @@ class Mic:
         self.opened_at = 0.0
         self.last_sound = None
         self.warned = False
+        self.fallback_said = ""  # the "isn't connected" warning said in this reopen streak: said once, not per reopen
         self.reopens = 0  # in a row, without sound between: the wait before the next grows
         self.opens = 0
 
@@ -473,8 +474,9 @@ class Mic:
         log("opened", repr(self.name), "(asked for", repr(self.want or "system default") + ")")
         if not self.warned:
             emit("ready", device=self.name)
-        if why:
+        if why and why != self.fallback_said:
             emit("warning", device=self.name, warning=why)
+        self.fallback_said = why
         return stream
 
     def silent(self):
@@ -521,6 +523,7 @@ class Mic:
         while not self._sleep(stop, self.poll):
             if self.last_sound is not None:
                 self.reopens = 0
+                self.fallback_said = ""
                 if self.warned:
                     self.warned = False
                     log("sound again on", repr(self.name))
