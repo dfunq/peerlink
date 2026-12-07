@@ -55,7 +55,7 @@ class SessionSecret(unittest.TestCase):
         return secret
 
     def agent_of(self, sid):
-        peers = self.rig.call("GET", "/api/peers?local=1")[1]["peers"]
+        peers = self.rig.user("GET", "/api/peers?local=1")["peers"]
         return next((p["agent"] for p in peers if p["id"] == sid), None)
 
     FORGED = ({}, {"secret": ""}, {"secret": "guess"}, {"secret": 7}, {"secret": None})
@@ -439,7 +439,7 @@ class SessionSecret(unittest.TestCase):
                     self.assertEqual(self.mail(rid, "")[0], 403)
                     self.assertNotEqual(self.say(rid, boss.sid, "as " + rid, from_name="alex")[0], 200)
         self.assertEqual(boss.texts(), [])
-        self.assertEqual([p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] in self.NOT_SESSIONS], [])
+        self.assertEqual([p for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] in self.NOT_SESSIONS], [])
         # Controls: ids a session really has still register, with a secret, and read their own mail.
         for sid in ("0b6f2c1e-9a4d-4c4e-8f53-2d1f0e7a6b11", "s-1", "user-1", "my.user"):
             with self.subTest(control=sid):
@@ -465,7 +465,7 @@ class SessionSecret(unittest.TestCase):
     def test_a_session_speaks_only_under_its_own_name(self):
         secret = self.start("s-1")
         boss = self.rig.agent("boss")
-        name = next(p["name"] for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == "s-1")
+        name = next(p["name"] for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == "s-1")
         for forged in ({"from_name": "alex (web UI)"}, {"from_name": "boss"}, {"from_host": "elsewhere"}, {}):
             with self.subTest(forged=forged):
                 self.assertEqual(self.say("s-1", boss.sid, "hi", secret=secret, **forged)[0], 200)
@@ -661,7 +661,7 @@ class SessionSecret(unittest.TestCase):
         secret = self.start("s-1")
         self.reg("s-2", succeeds="s-1", secret=secret)
         self.assertNotIn(secret, self.rig.output())
-        self.assertNotIn(secret, str(self.rig.call("GET", "/api/peers?local=1")[1]))
+        self.assertNotIn(secret, str(self.rig.user("GET", "/api/peers?local=1")))
         for name in os.listdir(self.rig.home):
             path = os.path.join(self.rig.home, name)
             if os.path.isfile(path):

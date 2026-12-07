@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.32"
+VERSION = "0.12.33"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -3911,6 +3911,7 @@ session_secrets = {}
 
 
 NOT_THAT_SESSION = {"error": "this session has a secret you didn't show: restart Claude Code if this is your own session"}
+NOT_YOUR_PEERS = {"error": "every agent is listed in the web UI, in your browser (run `peerlink web`); an agent lists the ones it reaches with GET /api/peers?exclude=<its id> and its secret"}
 
 
 # Words a send reads as something other than a session here: you, peerlink itself, a space or its lead, a chat.
@@ -6381,10 +6382,14 @@ def run_defined(own, claude, cwd, args):
 def cli_agent(args):
     """`peerlink agent`: the named agents; `new NAME [--cwd DIR] [--space S]` makes one; `show NAME`."""
     if not args or args[0] == "list":
-        running = {p.get("name"): p for p in (local_call("GET", "/api/peers?local=1") or {}).get("peers", [])} if health() else {}
+        listed = peers_or_none("/api/peers?local=1") if health() else []
+        running = {p.get("name"): p for p in listed or []}
         for a in map(named_agent, agentfiles.names(HOME)):
             live = running.get(a["name"])
-            print(f"  {a['name']:<20} {'running' if live and live.get('declared') else '-':<8} {a['space'] or DEFAULT_SPACE:<14} {tilde_path(a['cwd']) if a['cwd'] else ''}")
+            state = "?" if listed is None else "running" if live and live.get("declared") else "-"
+            print(f"  {a['name']:<20} {state:<8} {a['space'] or DEFAULT_SPACE:<14} {tilde_path(a['cwd']) if a['cwd'] else ''}")
+        if listed is None:
+            print("Which of these run is shown in the web UI (run `peerlink web`).")
         return
     if args[0] == "show" and len(args) == 2 and named_agent(args[1]):
         print(tilde_path(agentfiles.path(HOME, args[1].lower())))
@@ -6697,9 +6702,25 @@ def cli_issues(args):
     return 0
 
 
+PEERS_IN_WEB_UI = ("Every agent is listed in the web UI (run `peerlink web`): the daemon can't tell a shell's key from an "
+                   "agent's, so the key alone lists none. Inside an agent, its peers tool lists the ones it reaches.")
+
+
+def peers_or_none(path):
+    """The daemon's agent list for a key caller, or None: it lists every agent only to your browser."""
+    try:
+        return local_call("GET", path)["peers"]
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+        return None
+
+
 def cli_peers(args):
     ensure_running()
-    peers = local_call("GET", "/api/peers")["peers"]
+    peers = peers_or_none("/api/peers")
+    if peers is None:
+        sys.exit(PEERS_IN_WEB_UI)
     if not peers:
         print("No live agents.")
     for p in peers:
@@ -6734,7 +6755,10 @@ def cli_session_flag(args, field, value):
         sys.exit(f"usage: peerlink {'mute' if value else 'unmute'} <agent name>")
     ensure_running()
     want = args[0].lower()
-    peers = local_call("GET", "/api/peers?local=1")["peers"]
+    peers = peers_or_none("/api/peers?local=1")
+    if peers is None:
+        sys.exit(f"Agents are muted in the web UI (run `peerlink web`), or with /peerlink-peers {'mute' if value else 'unmute'} "
+                 "<agent> inside an agent: the daemon can't tell a shell's key from an agent's.")
     hits = [p for p in peers if want in (p["name"].lower(), p["id"].lower())]
     if len(hits) != 1:
         sys.exit(f"peerlink: no single live agent named '{args[0]}'")

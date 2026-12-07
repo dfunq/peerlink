@@ -44,14 +44,14 @@ class NamedTest(unittest.TestCase):
     def test_it_is_itself_in_any_folder_and_a_plain_session_in_its_folder_is_a_guest(self):
         web = self.rig.agent("web", "acme", named=True)
         first = web.sid
-        record = next(p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == first)["agent"]
+        record = next(p for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == first)["agent"]
         web.quit()
         plain = Agent(self.rig, "web", web.cwd)
         plain.register()
         self.assertEqual(plain.name, "web-2")
         web.cwd = self.rig.folder("elsewhere")
         web.restart()
-        seen = {p["name"]: p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"]}
+        seen = {p["name"]: p for p in self.rig.user("GET", "/api/peers?local=1")["peers"]}
         self.assertEqual((seen["web"]["agent"], seen["web"]["space"], seen["web"]["declared"]), (record, "acme", "web"))
         self.assertNotEqual(seen["web-2"]["agent"], record)
 
@@ -78,7 +78,7 @@ class NamedTest(unittest.TestCase):
         self.assertEqual(self.reg("s-1", agent="nobody")["declared"], "")
 
     def peers(self):
-        return {p["name"]: p for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"]}
+        return {p["name"]: p for p in self.rig.user("GET", "/api/peers?local=1")["peers"]}
 
     def claim(self, a, space):
         """What any agent holding the key can do: write `leads:` into a named agent's file."""

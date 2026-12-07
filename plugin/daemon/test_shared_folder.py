@@ -36,7 +36,7 @@ class SharedFolder(unittest.TestCase):
 
     def name(self, sid):
         self.rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "holding": [], "secret": self.secrets.get(sid, "")})
-        peers = self.rig.call("GET", "/api/peers?local=1")[1]["peers"]
+        peers = self.rig.user("GET", "/api/peers?local=1")["peers"]
         return next(p for p in peers if p["id"] == sid)
 
     def rename(self, sid, nick):

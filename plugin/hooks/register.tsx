@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.32'
+const DAEMON_VERSION = '0.12.33'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -1541,7 +1541,8 @@ async function setAgentConfig($: EngineInterface, id: string, patch: Record<stri
 }
 
 async function findAgent($: EngineInterface, name: string) {
-  const res = await call($, 'GET', '/api/peers?local=1')
+  // Among the agents this one reaches: the daemon answers a session only with its own view.
+  const res = await call($, 'GET', `/api/peers?local=1&session=${encodeURIComponent(sessionId)}`)
   const want = name.toLowerCase()
   const hits = ((res.data.peers ?? []) as any[]).filter(p => p.name.toLowerCase() === want || p.id === name)
   return hits.length === 1 ? hits[0] : undefined
@@ -1583,7 +1584,8 @@ const USAGE: Record<string, string> = {
 // The spaces on this machine as an org chart: a space lists its own agents and the leads of the spaces under it,
 // the space each lead speaks for indented beneath it. Spaces with spaces inside come first, so the top of the org is at the top.
 async function spaceTree($: EngineInterface) {
-  const res = await call($, 'GET', '/api/peers')
+  // As this agent sees it, itself included: every agent's is the web UI's.
+  const res = await call($, 'GET', `/api/peers?session=${encodeURIComponent(sessionId)}`)
   if (!res.ok) return `Daemon error: ${res.data.error ?? res.status}`
   const peers = res.data.peers as any[]
   const groups: Record<string, any[]> = {}

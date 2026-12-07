@@ -936,7 +936,7 @@ class HerdrSyncRigTest(unittest.TestCase):
             rig.agent("loose")  # not in any herdr tab
 
             def seen():
-                _, out = rig.call("GET", "/api/peers?local=1")
+                out = rig.user("GET", "/api/peers?local=1")
                 return {(p["name"], p.get("space")) for p in out["peers"]}
 
             def placed(want):
@@ -1010,7 +1010,7 @@ class HerdrSyncRigTest(unittest.TestCase):
                 self.in_terminal(rig, a, t)
 
             def peers():
-                _, out = rig.call("GET", "/api/peers?local=1")
+                out = rig.user("GET", "/api/peers?local=1")
                 return {p["name"]: p.get("space") for p in out["peers"]}
 
             def settled():
@@ -1096,7 +1096,7 @@ class HerdrSyncRigTest(unittest.TestCase):
             other = rig.agent("loose")
 
             def seen():
-                _, out = rig.call("GET", "/api/peers?local=1")
+                out = rig.user("GET", "/api/peers?local=1")
                 return {p["name"]: p.get("space") for p in out["peers"]}
 
             def notice():

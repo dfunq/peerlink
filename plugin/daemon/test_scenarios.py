@@ -317,7 +317,8 @@ class ScenarioTest(unittest.TestCase):
         code, out = rig.call("GET", "/api/approvals/da1")
         self.assertEqual(code, 400)
         self.assertIn("needs the message", out["error"])
-        code, out = rig.call("GET", "/api/approvals/da1?message=m1&by=x")
+        x = rig.agent("x")
+        code, out = x.call("GET", f"/api/approvals/da1?message=m1&by={x.sid}")
         self.assertEqual(code, 404)
         self.assertIn("isn't approved", out["error"])
         self.assertEqual(rig.call("POST", "/api/approvals/da1/revoke", {})[0], 404)
@@ -519,14 +520,14 @@ class ScenarioTest(unittest.TestCase):
         shared = rig.folder("app", space="acme")
         app, helper = rig.agent("app", folder=shared), rig.agent("helper", folder=shared)
         rig.agent("ops", space="infra")
-        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}")  # what app saw last: helper
+        _, out = app.call("GET", f"/api/peers?local=1&exclude={app.sid}")  # what app saw last: helper
         self.assertEqual([p["name"] for p in out["peers"]], ["helper"])
         rig.user("POST", "/api/folders/space", {"cwd": shared, "id": helper.sid, "space": "infra"})
-        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=helper,gone,ops")
+        _, out = app.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=helper,gone,ops")
         self.assertEqual([p["name"] for p in out["peers"]], [])
         self.assertEqual(out["moved"], {"helper": {"space": "infra", "lead": "ops"}})
         # Not asked about, not told: the list never names agents the asker didn't know.
-        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}")
+        _, out = app.call("GET", f"/api/peers?local=1&exclude={app.sid}")
         self.assertNotIn("moved", out)
 
     def test_known_names_only_what_the_daemon_showed_that_agent(self):
@@ -536,10 +537,10 @@ class ScenarioTest(unittest.TestCase):
         app = rig.agent("app", space="acme")
         rig.agent("ops", space="infra")
         rig.agent("vault", space="infra")
-        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=ops,vault")
+        _, out = app.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=ops,vault")
         self.assertEqual(out["peers"], [])
         self.assertNotIn("moved", out)
-        _, out = rig.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=ops,vault")  # asking twice doesn't help
+        _, out = app.call("GET", f"/api/peers?local=1&exclude={app.sid}&known=ops,vault")  # asking twice doesn't help
         self.assertNotIn("moved", out)
 
     def test_adding_one_agent_to_another_space_leaves_the_others_in_its_folder(self):
@@ -775,7 +776,7 @@ class ScenarioTest(unittest.TestCase):
             for sid in ("old", "new"):
                 code, out = rig.call("POST", f"/api/sessions/{sid}/heartbeat", {"busy": False, "ack": [], "secret": secrets[sid]})
                 self.assertEqual(code, 200, out)
-        names = {p["id"]: p["name"] for p in rig.call("GET", "/api/peers?local=1")[1]["peers"]}
+        names = {p["id"]: p["name"] for p in rig.user("GET", "/api/peers?local=1")["peers"]}
         self.assertEqual((names.get("old"), names.get("new")), ("shopfront", "shopfront-2"))
         self.assertIn("Two Claude sessions tried to be shopfront", rig.output())
 

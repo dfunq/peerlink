@@ -36,7 +36,7 @@ class NameRules(unittest.TestCase):
         return sid, out["secret"], self.name_of(sid)
 
     def name_of(self, sid):
-        return next(p["name"] for p in self.rig.call("GET", "/api/peers?local=1")[1]["peers"] if p["id"] == sid)
+        return next(p["name"] for p in self.rig.user("GET", "/api/peers?local=1")["peers"] if p["id"] == sid)
 
     # Each reads as the user or as the user's words from the web UI or a chat.
     POSING = ("user", "User", " you ", USER, USER.upper(), f"{USER} (web UI)", f"{USER} (WEB UI)", "x (web UI)",

@@ -344,5 +344,5 @@ class Agent:
         return self.call("GET", path + ("&" if "?" in path else "?") + f"session={self.sid}")
 
     def peers(self):
-        _, out = self.rig.call("GET", f"/api/peers?local=1&exclude={self.sid}")
+        _, out = self.call("GET", f"/api/peers?local=1&exclude={self.sid}")  # its own view, shown with its secret
         return {p["name"]: p for p in out["peers"]}
