@@ -524,8 +524,12 @@ const keptSecret = (kept: string | KeptSecret | undefined) => (typeof kept === '
 // Claude Code, whose read answers the value alone) writes plainly, as before.
 async function writeSecret($: EngineInterface, given: string, now: number) {
   for (let tries = 0; tries < 5; tries++) {
-    // A versioned read may write, so it can fail as a write does (the store's lock not got in time): try again later.
-    const held = (await $.store.get('secrets', { isVersioned: true }).catch(() => null)) as { value: unknown; version: number } | null
+    // A versioned read may write, so it can fail as a write does (the store's lock not got in time). An older engine
+    // may also refuse the option itself, so read plainly then: failing every write would keep no secret at all.
+    const held = (await $.store
+      .get('secrets', { isVersioned: true })
+      .catch(() => $.store.get('secrets'))
+      .catch(() => null)) as { value: unknown; version: number } | null
     if (held === null) return false
     const versioned = typeof held?.version === 'number'
     const kept = ((versioned ? held!.value : held) ?? {}) as Record<string, string | KeptSecret>
@@ -538,7 +542,7 @@ async function writeSecret($: EngineInterface, given: string, now: number) {
     fresh[sessionId] = { s: given, at: now }
     if (!versioned) return $.store.set('secrets', fresh).then(() => true, () => false)
     const res = (await $.store.set('secrets', fresh, { ifVersion: held!.version }).catch(() => null)) as { isSet?: boolean } | null | undefined
-      if (res === null) return false
+    if (res === null) return false
     if (res?.isSet !== false) return true
   }
   return false

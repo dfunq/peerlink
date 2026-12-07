@@ -74,7 +74,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
   return { posted, peers, summaries, state }
 }
 
-function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', installed = '', commits = '', fingerprint = '', pythons = ['python3'], codeAt = {} as Record<string, string>, files = {} as Record<string, string>, transcripts = [] as { name: string; title: string; ageMs: number }[], env = {} as Record<string, string> } = {}) {
+function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', installed = '', commits = '', fingerprint = '', pythons = ['python3'], codeAt = {} as Record<string, string>, files = {} as Record<string, string>, transcripts = [] as { name: string; title: string; ageMs: number }[], env = {} as Record<string, string>, unversioned = false } = {}) {
   const clock = mock.clock(on, { now: 1_000_000 })
   const calls = { model: 0 }
   const ids = { current: 'me-session' }
@@ -92,7 +92,11 @@ function engine(on: any, { turns = 0, percent = 85, readme = '', claudeMd = '', 
   const store: Record<string, unknown> = {}
   // Versioned as the engine's: each write moves a key's version, and a conditional write lands only at the version read.
   const versions: Record<string, number> = {}
-  on('store.get', (_: any, e: any) => (e.isVersioned ? { value: store[e.key], version: versions[e.key] ?? 0 } : { value: store[e.key ?? e] }))
+  // unversioned: an older Claude Code, whose read takes the key alone and refuses an options argument.
+  on('store.get', (_: any, e: any) => {
+    if (e.isVersioned && unversioned) throw new Error('unknown option isVersioned')
+    return e.isVersioned ? { value: store[e.key], version: versions[e.key] ?? 0 } : { value: store[e.key ?? e] }
+  })
   // Another session's write, landing between this one's read and its write (once).
   const race = { key: '', before: undefined as undefined | ((write: (key: string, value: unknown) => void) => void) }
   on('store.set', (_: any, e: any) => {
@@ -1932,6 +1936,14 @@ test('two sessions writing their secrets at once both keep them: the one whose w
     'other-session': { s: 'o', at: 999_500 },
     'me-session': { s: 's3cret', at: 1_000_000 },
   })
+})
+
+test('an older engine that refuses a versioned read still keeps the secret, with a plain read and write', async ($, on) => {
+  const { store } = engine(on, { unversioned: true })
+  store.secrets = { 'other-session': { s: 'o', at: 999_500 } }
+  fakeDaemon(on, 1, null, [], { secret: 's3cret' })
+  await $.session.start(START)
+  expect(store.secrets).toEqual({ 'other-session': { s: 'o', at: 999_500 }, 'me-session': { s: 's3cret', at: 1_000_000 } })
 })
 
 test('a heartbeat puts back this session\'s secret when another session\'s write dropped it', async ($, on) => {
