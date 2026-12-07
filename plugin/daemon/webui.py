@@ -69,6 +69,20 @@ body.wide main{max-width:none}
 .sacts{display:flex;gap:4px;flex-wrap:wrap;font-weight:400}.sacts button.small,.unit-h .sacts button.small{min-height:24px;padding:0 8px;font-size:var(--t-xs)}
 .unit-h{display:flex;flex-direction:column;align-items:center;gap:8px;white-space:normal}.unit-h .sacts{justify-content:center}
 .lgroup-h{font-size:var(--t-xs);color:var(--mut);padding:28px 12px 0}
+.seg[hidden]{display:none}.foldall{display:inline-flex;gap:4px}
+/* A space's or machine's header is a button: a chevron that turns down when open, then the name and counts. */
+button.fold{display:flex;gap:8px;align-items:center;min-height:28px;padding:2px 6px 2px 2px;margin-left:-2px;background:transparent;border:0;border-radius:var(--r-sm);color:inherit;font:inherit;font-weight:inherit;text-align:left;cursor:pointer;flex-wrap:wrap}
+button.fold:hover{background:var(--hover)}button.fold:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button.fold .chev{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;color:var(--mut);transition:transform .12s}
+button.fold[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.lspace-h>button.fold{font-size:var(--t-md)}.finfo{font-weight:400;color:var(--mut)}.finfo.busyn{color:var(--warn)}
+.unit-h>button.fold{justify-content:center}.unit.folded{padding-bottom:4px}.unit.folded>.unit-h{margin-bottom:0}
+/* With agents on several machines, each machine heads its own spaces. */
+.mgroup{flex:1 1 100%;min-width:0}.mgroup+.mgroup{margin-top:16px}
+.mach-h{display:flex;align-items:center;padding:8px 8px;border-bottom:2px solid var(--line);font-weight:600;font-size:var(--t-md);color:var(--fg-hi)}
+.mach-h .sic{width:16px;height:16px;flex:none;color:var(--acc);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.mach-h .kind{font-size:var(--t-xs);font-weight:400;color:var(--mut)}
+.mach-h .cnt{font-weight:400}.badge.here{font-size:var(--t-xs);font-weight:400;line-height:18px;color:var(--acc);background:var(--acc-soft);border-radius:999px;padding:0 8px}
+.mbody.charts{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;padding-top:12px}.mbody.charts>.chart{margin:0;max-width:100%}.mgroup>.empty{padding:12px}
 .lacts{display:flex;justify-content:end}
 .kebab{display:block;position:relative}.kebab>summary{list-style:none;width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:var(--r-sm);color:var(--mut);cursor:pointer}.kebab>summary::-webkit-details-marker{display:none}
 .kebab>summary svg{width:16px;height:16px;fill:currentColor}.kebab>summary:hover,.kebab[open]>summary{color:var(--fg-hi);border-color:var(--line);background:var(--card)}
@@ -358,12 +372,15 @@ b,strong{font-weight:600}
 
 <section id="agents"><h1>Agents</h1><p class="lead">Your live agents, by space. Click a row for details; right-click it, or use its ⋮ button, for its actions.</p>
 <div class="msgbar"><span class="seg" role="group" aria-label="Layout"><button class="ghost small" data-alayout="chart">Chart</button><button class="ghost small" data-alayout="list">List</button></span>
+<span class="seg" id="amachine" role="group" aria-label="Machines" hidden></span>
+<span class="foldall"><button type="button" class="ghost small" data-foldall="1" title="Fold every space to its header">Collapse all</button><button type="button" class="ghost small" data-foldall="0" title="Open every space and machine">Expand all</button></span>
 <input id="asearch" class="search" type="search" placeholder="Search agents" title="Search by name, folder, branch or summary" aria-label="Search agents"></div>
 <details class="how"><summary>How it works</summary><ul>
 <li>Each space shows its lead first, outlined in orange, with its members beneath it. A space can sit inside another: its lead then sits with that space's agents, with its own space beneath it.</li>
 <li>Work sent to a space goes to its lead: the agent you picked, or else the one that was alone in it. Pick a lead with <b>Make lead</b> on an agent's row, or <b>Lead</b> on the space's header. <b>Move</b> on the header sets which space it sits inside; <b>Add space</b> makes a new one inside it.</li>
 <li>An agent only sees and messages agents in its own space. A lead also sees the space its space sits inside. Two agents you link (an agent's details, "Linked with") see and message each other whatever their spaces.</li>
 <li>To move an agent, press <b>Move</b> on its row. It moves alone: other agents in its folder stay where they are. A folder you haven't placed takes the space in the nearest <span class="mono">.peerlink</span> file at or above it, else it's <b>unassigned</b>.</li>
+<li>Click a space's header to collapse it to one line; <b>Collapse all</b> and <b>Expand all</b> do every space. With agents on other machines, each machine heads its own spaces, and the machine toggle shows only those you pick. This browser remembers both.</li>
 <li>The bar is how full the agent's context window is: it turns yellow past half and red past 80%. A yellow dot means it's working, a green one that it's idle. Messages an hour show only when an agent is chatty, 20 or more.</li></ul></details><div class="orgwrap"><div id="peers"></div><div id="detail"></div></div><div id="offagents"></div></section>
 
 <section id="inbox"><h1>Approvals</h1><p class="lead">What needs your yes. Agents ask you everything else on your chat channel, or in their own terminal. In a terminal <span class="mono">/peerlink approvals</span> lists these; <span class="mono">/peerlink approve &lt;id&gt;</span> or <span class="mono">deny &lt;id&gt;</span> answers one, confirmed on your screen.</p>
@@ -753,23 +770,29 @@ async function refresh(force,snap){
   $('#hostline').innerHTML=`${esc(st.host)}<br>${esc(st.version)}`;
   $('#browsers').textContent=`${st.browsers} signed in, links work once and expire after 60 s`;
   $('#keypath').textContent=st.home+'/key';
-  const groups={};for(const x of p.peers)(groups[x.space||'default']??=[]).push(x);
+  // With agents on more than one machine, each machine is a group of its own above its spaces; the filter picks which show.
+  const here=st.host||'',machines=machinesOf(p.peers,here),multi=machines.length>1,mf=machineFilter(aMachine,machines),F=loadFolds();
+  foldKeys=new Set();
+  // The spaces tree of some agents: those of one machine, or all of them. Only the call with every agent (globals) sets
+  // what the space dialogs use; this machine's offline leads (ghosts) and empty spaces belong to this machine alone.
+  const build=(peers,{local=true,empties:withEmpties=true,globals=false}={})=>{
+  const groups={};for(const x of peers)(groups[x.space||'default']??=[]).push(x);
   const lbl=n=>n==='default'?'unassigned':n;
-  const names=[...new Set(p.peers.map(x=>x.space||'default'))];
+  const names=[...new Set(peers.map(x=>x.space||'default'))];
   // An org chart. A space is a box of its own agents; the lead of a space inside it sits in that box too, with
   // its team's box hanging beneath it. Charts with teams in them come first, so the top of the org is at the top.
   // Two sessions open in a lead's folder are both leads: all sit in the parent's box, the team under the first.
   // A lead that's offline keeps its place at the top of its space, greyed, so you can see who work waits for.
   leadOf=p.leads||{};
   const ghost=(n,l)=>({id:'',name:l.name,cwd:l.cwd,space:n,parent:l.parent&&l.parent!==n?l.parent:'',leads:l.how,offline:true,summary:'offline; work for the space waits for it'});
-  const ghosts=Object.entries(leadOf).filter(([n,l])=>!l.live).map(([n,l])=>ghost(n,l));
-  const inside={},kids={},leads={};for(const x of [...p.peers,...ghosts])if(x.parent){(leads[x.space]??=[]).push(x);if(!inside[x.space]){inside[x.space]={parent:x.parent,lead:x.name,peer:x};(kids[x.parent]??=[]).push(x.space)}}
+  const ghosts=local?Object.entries(leadOf).filter(([n,l])=>!l.live).map(([n,l])=>ghost(n,l)):[];
+  const inside={},kids={},leads={};for(const x of [...peers,...ghosts])if(x.parent){(leads[x.space]??=[]).push(x);if(!inside[x.space]){inside[x.space]={parent:x.parent,lead:x.name,peer:x};(kids[x.parent]??=[]).push(x.space)}}
   for(const n in inside)inside[n].lead=leads[n].map(x=>x.name).join(', ');
   // A nested space whose only agent is its offline lead has no live members, but it still gets a box.
   for(const n of [...Object.keys(kids),...Object.keys(inside)])if(!groups[n])groups[n]=[];
   // An agent you added to other spaces shows once, in its own space, with a badge for each space it also joined.
   // The Spaces chart still names it in each of them, with its own space beside it.
-  const joined={};for(const x of p.peers)for(const n of x.also||[])(joined[n]??=[]).push(x);
+  const joined={};for(const x of peers)for(const n of x.also||[])(joined[n]??=[]).push(x);
   const size=(n,seen=new Set())=>{if(seen.has(n))return 0;seen.add(n);return (groups[n]||[]).length+(kids[n]||[]).reduce((t,c)=>t+size(c,seen),0)};
   const order=(a,b)=>a==='default'?1:b==='default'?-1:((kids[b]||[]).length>0)-((kids[a]||[]).length>0)||size(b)-size(a)||a.localeCompare(b);
   const roots=Object.keys(groups).filter(n=>!inside[n]||n===inside[n].parent).sort(order);
@@ -820,8 +843,12 @@ async function refresh(force,snap){
     // A team with no teams under it stacks, so each lead's column stays one card wide.
     const stack=inside[n]&&inside[n].parent!==n&&!branches;
     const row=`<div class="orow${stack?' stack':''}">${cols.join('')||'<span class="mut small">no other live agents</span>'}</div>`;
-    return `<div class="unit"><div class="unit-h"><span>${esc(lbl(n))} <span class="cnt">${count}</span></span>${spaceActs(n)}</div>${top.length?`<div class="orow stack">${top.map(node).join('')}</div>${cols.length?`<div class="under">${row}</div>`:''}`:row}</div>`};
-  $('#n-agents').textContent=p.peers.length||'';$('#n-msgs').textContent=m.messages.length||'';
+    // Folded, the box keeps its header; what's inside it (spaces under it too) was still walked, so none shows twice.
+    const busy=top.filter(x=>x.busy&&!x.offline).length+list.reduce((t,x)=>t+(x.parent&&x.space!==n?leads[x.space].filter(l=>l.busy&&!l.offline).length:x.busy&&!x.offline?1:0),0);
+    const open=!F['space:'+n];foldKeys.add('space:'+n);
+    return `<div class="unit${open?'':' folded'}"><div class="unit-h">${foldBtn('space:'+n,open,`the ${lbl(n)} space`,`<span class="fname">${esc(lbl(n))}</span> <span class="cnt">${count}</span>${open?'':foldInfo(leadName(n),busy)}`)}${spaceActs(n)}</div>${!open?'':top.length?`<div class="orow stack">${top.map(node).join('')}</div>${cols.length?`<div class="under">${row}</div>`:''}`:row}</div>`};
+  // Who leads a space, for its folded header: a live lead, else the one on record (offline).
+  const leadName=n=>[...(groups[n]||[]),...ghosts].find(x=>x.space===n&&x.leads)?.name||(local?leadOf[n]?.name:'')||'';
   // Spaces caught in a parent loop have no root; they are shown at the top level after the rest.
   const all=(fn)=>{const seen=new Set();let out=roots.map(n=>fn(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=fn(n,seen);return out};
   // A space the settings name but no agent runs in (a lead record, a folder, a parent you set, one you just added)
@@ -829,10 +856,10 @@ async function refresh(force,snap){
   const known=[...Object.keys(leadOf),...Object.values(cfg.folder_spaces||{}),...Object.keys(cfg.space_parents||{}),
     ...Object.values(cfg.space_parents||{}),...Object.values(cfg.agent_spaces||{}),...Object.keys(cfg.space_refs||{})];
   // A space whose herdr space closed is archived: kept, not listed until an agent is in it again.
-  const empties=[...new Set(known)].filter(n=>n&&n!=='default'&&!groups[n]&&!(cfg.archived_spaces||{})[n]).sort();
+  const empties=!local?[]:[...new Set(known)].filter(n=>n&&n!=='default'&&!groups[n]&&!(cfg.archived_spaces||{})[n]).sort();
   const upOf=n=>inside[n]?.parent??cfg.space_parents?.[n]??leadOf[n]?.parent??'';
   const emptyKids={},placed=new Set();for(const n of empties){const u=upOf(n);if(u&&u!==n&&(groups[u]||empties.includes(u))){(emptyKids[u]??=[]).push(n);placed.add(n)}}
-  allSpaces=[...new Set([...names,...empties])].filter(n=>n&&n!=='default').sort();spaceGroups=groups;spaceUp=upOf;
+  if(globals){allSpaces=[...new Set([...names,...empties])].filter(n=>n&&n!=='default').sort();spaceGroups=groups;spaceUp=upOf}
   // A space's header acts on the space: its lead, a new space inside it, where it sits, deleting it. Spaces have no rename.
   const spaceActs=n=>{if(n==='default')return '';const l=leadOf[n],live=(groups[n]||[]).some(x=>!x.remote&&!x.offline);
     return acts('sacts','s:'+n,`Actions for the ${n} space`,[live&&['pick',l?`Change the lead of ${n}`:`Pick the agent that leads ${n}`,`data-sact="lead" data-space="${esc(n)}"`,l?'Change lead…':'Pick lead…'],
@@ -878,21 +905,46 @@ async function refresh(force,snap){
     // Counted as the chart counts: a top-level lead and the leads of teams inside sit with this space; a team's own lead sits with its parent.
     const count=head.filter(x=>!x.offline).length+own.filter(x=>!x.offline).length;
     const up=nested?inside[n].parent:groups[n]?'':upOf(n);
-    return `<div class="lspace" style="--d:${d}"><div class="lspace-h" style="--d:${d}"><span><svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span class="kind">space</span> ${esc(lbl(n))} <span class="cnt" title="Live agents listed under this space">${count} agent${count===1?'':'s'}</span>${up?` <span class="small">inside ${esc(up)}</span>`:''}${groups[n]||head.length?'':' <span class="small">no agents running</span>'}</span>${spaceActs(n)}</div>
-      ${head.slice().sort(rank).map(x=>lrow(x,d)).join('')}${!body?'':head.length?`<div class="lsub led">${body}</div>`:`<div class="lflat">${body}</div>`}</div>`};
-  const emptyTail=seen=>{const tops=empties.filter(n=>!seen.has(n)&&!placed.has(n)),rest=()=>empties.filter(n=>!seen.has(n));
+    const busy=head.filter(x=>x.busy&&!x.offline).length+own.filter(x=>x.busy&&!x.offline).length;
+    // Folded, only the header row stays; the spaces inside it were walked above all the same, so none shows twice.
+    const open=!F['space:'+n];foldKeys.add('space:'+n);
+    return `<div class="lspace${open?'':' folded'}" style="--d:${d}"><div class="lspace-h" style="--d:${d}">${foldBtn('space:'+n,open,`the ${lbl(n)} space`,`<svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span class="kind">space</span> <span class="fname">${esc(lbl(n))}</span> <span class="cnt" title="Live agents listed under this space">${count} agent${count===1?'':'s'}</span>${open?'':foldInfo(leadName(n),busy)}${up?` <span class="small">inside ${esc(up)}</span>`:''}${groups[n]||head.length?'':' <span class="small">no agents running</span>'}`)}${spaceActs(n)}</div>
+      ${!open?'':head.slice().sort(rank).map(x=>lrow(x,d)).join('')+(!body?'':head.length?`<div class="lsub led">${body}</div>`:`<div class="lflat">${body}</div>`)}</div>`};
+  const emptyTail=seen=>{if(!withEmpties)return '';const tops=empties.filter(n=>!seen.has(n)&&!placed.has(n)),rest=()=>empties.filter(n=>!seen.has(n));
     const out=tops.map(n=>lspace(n,seen)).join('')+rest().map(n=>lspace(n,seen)).join('');
     return out?`<div class="lgroup-h">Spaces with no agent running</div>${out}`:''};
+  // The list's rows (spaces with no agent running last) and the chart's boxes, each made only when asked for.
+  const list=()=>{const seen=new Set();let out=roots.map(n=>lspace(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=lspace(n,seen);return out+emptyTail(seen)};
+  const chart=()=>all((n,seen)=>{const u=unit(n,seen);return u?`<div class="chart">${u}</div>`:''})+(withEmpties&&empties.length?`<div class="ltree">${emptyTail(new Set())}</div>`:'');
+  return {list,chart,lrow,lhead}};
+  $('#n-agents').textContent=p.peers.length||'';$('#n-msgs').textContent=m.messages.length||'';
+  const g=build(p.peers,{globals:true});
   document.querySelectorAll('[data-alayout]').forEach(b=>{b.classList.toggle('on',b.dataset.alayout===aLayout);b.setAttribute('aria-pressed',b.dataset.alayout===aLayout)});
-  $('#peers').classList.toggle('charts',aLayout==='chart'&&!($('#asearch').value||'').trim());
-  // A search shows the matching agents as a flat list, whichever view is on.
+  // The machine filter shows only with agents on another machine; each machine by name once there are two others.
+  const others=machines.filter(x=>!x.local),mseg=$('#amachine');mseg.hidden=!multi;
+  mseg.innerHTML=!multi?'':[['all','All'],['here','This machine'],['others','Other machines'],...(others.length>1?others.map(x=>['host:'+x.host,x.host]):[])]
+    .map(([v,t])=>`<button type="button" class="ghost small${mf===v?' on':''}" data-amachine="${esc(v)}" aria-pressed="${mf===v}"${v.startsWith('host:')?` title="Only the agents on ${esc(v.slice(5))}"`:''}>${esc(t)}</button>`).join('');
+  // A search shows the matching agents as a flat list, whichever view is on, from the machines the filter shows.
   const aq=($('#asearch').value||'').trim().toLowerCase();
-  const hits=aq?p.peers.filter(x=>[x.name,x.cwd,x.branch,x.summary,x.space].join(' ').toLowerCase().includes(aq)):null;
+  $('#peers').classList.toggle('charts',aLayout==='chart'&&!aq&&!multi);
+  const inView=multi?machines.filter(x=>machineShows(x,mf)).flatMap(x=>x.peers):p.peers;
+  const hits=aq?inView.filter(x=>[x.name,x.cwd,x.branch,x.summary,x.space].join(' ').toLowerCase().includes(aq)):null;
+  // One machine's group: its header (name, this machine, live and busy agents) above its spaces, folded like a space.
+  const machine=x=>{const key='machine:'+(x.local?'':'@')+x.host,open=!F[key],n=x.peers.length,busy=x.peers.filter(y=>y.busy).length;foldKeys.add(key);
+    const head=`<div class="mach-h">${foldBtn(key,open,x.host,`<svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg><span class="kind">machine</span> <span class="fname">${esc(x.host)}</span>${x.local?' <span class="badge here">this machine</span>':''} <span class="cnt">${n} agent${n===1?'':'s'}${busy?`, ${busy} busy`:''}</span>`)}</div>`;
+    if(!open)return {head,list:'',chart:''};
+    const t=build(x.peers,{local:x.local,empties:x.local&&mf==='all'}),none=`<div class="empty">No live agents on ${x.local?'this machine':esc(x.host)}.</div>`;
+    return {head,list:t.list()||none,chart:t.chart()||none}};
+  const groupsHtml=()=>{const shown=machines.filter(x=>machineShows(x,mf)).map(machine);
+    return aLayout==='list'?`<div class="ltree">${g.lhead}${shown.map(x=>`<div class="mgroup">${x.head}${x.list}</div>`).join('')}</div>`
+      :shown.map(x=>`<div class="mgroup">${x.head}${x.chart?`<div class="mbody charts">${x.chart}</div>`:''}</div>`).join('')};
+  const hadFocus=document.activeElement?.closest?.('#peers [data-fold]')?.dataset.fold;
   $('#peers').innerHTML=!p.peers.length?'<div class="empty">No live agents. Start Claude Code with the peerlink plugin.</div>'
-    :hits?`<div class="ltree">${hits.length?lhead:''}<div class="lspace"><div class="lspace-h">${hits.length} match${hits.length===1?'':'es'}</div><div class="lflat">${hits.map(x=>lrow(x)).join('')||'<div class="empty">No agent matches.</div>'}</div></div></div>`
-    :aLayout==='list'?(()=>{const seen=new Set();let out=roots.map(n=>lspace(n,seen)).join('');for(const n of Object.keys(groups).sort())if(!seen.has(n))out+=lspace(n,seen);
-      return `<div class="ltree">${lhead}${out}${emptyTail(seen)}</div>`})()
-    :all((n,seen)=>{const u=unit(n,seen);return u?`<div class="chart">${u}</div>`:''})+(empties.length?`<div class="ltree">${emptyTail(new Set())}</div>`:'');
+    :hits?`<div class="ltree">${hits.length?g.lhead:''}<div class="lspace"><div class="lspace-h">${hits.length} match${hits.length===1?'':'es'}</div><div class="lflat">${hits.map(x=>g.lrow(x)).join('')||'<div class="empty">No agent matches.</div>'}</div></div></div>`
+    :multi?groupsHtml()
+    :aLayout==='list'?`<div class="ltree">${g.lhead}${g.list()}</div>`:g.chart();
+  // A live refresh redraws the list: a header that had the keyboard keeps it.
+  if(hadFocus)[...document.querySelectorAll('#peers [data-fold]')].find(b=>b.dataset.fold===hadFocus)?.focus();
   // Agents not running now: kept 60 days, unless you delete them here. A running one can't be: it registers again.
   const off=offList=p.offline||[],offOpen=$('#offagents details')?.open;
   $('#offagents').innerHTML=off.length?`<details class="how"${offOpen?' open':''}><summary>Offline agents (${off.length})</summary><div class="mlist">${off.map(a=>`<div class="mrow"><span><b>${esc(a.name)}</b> <span class="mut small">${esc(tilde(a.cwd))}, last seen ${a.seen?ago(a.seen)+' ago':'never'}</span></span> <button class="ghost small" data-delagent="${esc(a.id)}" data-name="${esc(a.name)}">Delete</button></div>`).join('')}</div></details>`:'';
@@ -1143,6 +1195,38 @@ const withSubs=list=>{const ids=new Set(list.map(t=>t.id));return byLive(list.fi
 // The board's layout, rows and open cards are this browser's own; storage can be missing (a private window), so every use is guarded.
 const pref=(k,d)=>{try{return localStorage.getItem('peerlink.'+k)??d}catch{return d}};
 var aLayout=pref('alayout','list');
+// fold-state:begin. Which spaces and machines are folded, and which machines show: this browser's own, kept across
+// refreshes and reloads. Nothing here touches the page, so test_webui_folds.py runs this block in node.
+const FOLD_KEY='peerlink.collapsed';
+// Folded headers by key, "space:<name>" or "machine:<host>" ("machine:@<host>" for another machine's): {key: 1}.
+function loadFolds(){try{const o=JSON.parse(localStorage.getItem(FOLD_KEY)||'{}');return o&&typeof o==='object'&&!Array.isArray(o)?o:{}}catch(e){return {}}}
+function setFolds(keys,on){const o=loadFolds();for(const k of keys){if(on)o[k]=1;else delete o[k]}
+  try{Object.keys(o).length?localStorage.setItem(FOLD_KEY,JSON.stringify(o)):localStorage.removeItem(FOLD_KEY)}catch(e){}return o}
+function toggleFold(k){const on=!loadFolds()[k];setFolds([k],on);return on}
+// The machines agents run on: this one first (even with no agent), then the others by name, each with its agents.
+function machinesOf(peers,here){const by=new Map([['',{host:here,local:true,peers:[]}]]);
+  for(const x of peers){const k=x.remote?'@'+(x.host||x.remote):'';if(!by.has(k))by.set(k,{host:x.host||x.remote,local:false,peers:[]});by.get(k).peers.push(x)}
+  return [...by.values()].sort((a,b)=>(b.local-a.local)||a.host.localeCompare(b.host))}
+// The filter in force: all, here, others, or host:<name> while that machine is one of two or more others.
+// With no other machine there is nothing to filter; a machine that's gone falls back to all the others.
+function machineFilter(want,machines){const others=machines.filter(m=>!m.local);want=String(want||'all');
+  if(!others.length)return 'all';
+  if(want==='here'||want==='others')return want;
+  if(want.startsWith('host:'))return others.length>1&&others.some(m=>'host:'+m.host===want)?want:'others';
+  return 'all'}
+function machineShows(m,f){return f==='all'||(f==='here'?m.local:f==='others'?!m.local:!m.local&&'host:'+m.host===f)}
+// fold-state:end
+var aMachine=pref('amachine','all'),foldKeys=new Set();
+const CHEV='<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+// A header's toggle: a button saying whether its group is open, for a click, Enter or Space.
+const foldBtn=(key,open,what,inner)=>`<button type="button" class="fold" data-fold="${esc(key)}" aria-expanded="${open}" title="${open?'Collapse':'Expand'} ${esc(what)}">${CHEV}${inner}</button>`;
+// What a folded space's header adds: who leads it and how many are working.
+const foldInfo=(lead,busy)=>`${lead?` <span class="small finfo">lead ${esc(lead)}</span>`:''}${busy?` <span class="small finfo busyn">${busy} busy</span>`:''}`;
+document.addEventListener('click',e=>{const b=e.target.closest('#peers [data-fold]');if(!b)return;e.preventDefault();toggleFold(b.dataset.fold);refresh(true,lastSnap||undefined)});
+// Collapse all folds every space (machines stay open, so each one's spaces show as headers); Expand all opens everything.
+document.addEventListener('click',e=>{const b=e.target.closest('[data-foldall]');if(!b)return;
+  if(b.dataset.foldall==='1')setFolds([...foldKeys].filter(k=>k.startsWith('space:')),true);else setFolds(Object.keys(loadFolds()),false);refresh(true,lastSnap||undefined)});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-amachine]');if(!b)return;aMachine=b.dataset.amachine;try{localStorage.setItem('peerlink.amachine',aMachine)}catch{};refresh(true,lastSnap||undefined)});
 // Out of its space, whatever its folder's is: it joins the agents in no space.
 // Moving an agent that leads its space hands the lead on, and agents sharing a folder look alike: say which one moves.
 const sureToMove=(d,to)=>{const lead=d.lead,where=to&&to!=='unassigned'?`to ${to}`:'out of every space';
