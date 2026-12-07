@@ -134,7 +134,7 @@ def route(self, method):
         return self.reply(200, {
             "version": pl.VERSION, "pid": os.getpid(), "host": pl.HOSTNAME, "port": pl.PORT,
             "sessions": len(live), "queued": queued, "messages": len(pl.messages),
-            "browsers": browsers, "home": pl.HOME, "launcher": pl.LAUNCHER_PATH,
+            "browsers": browsers, "home": pl.HOME, "launcher": pl.launcher(),
         })
 
     if rest == ["config"]:
