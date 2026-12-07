@@ -149,12 +149,14 @@ class HeardTest(unittest.TestCase):
         self.assertEqual(voice.state["last"]["error"], voice.NO_AGENT)
 
     def test_more_speech_to_the_same_tab_joins_and_waits_again(self):
-        voice.heard("and so", self.target)
-        time.sleep(0.2)
-        voice.heard("my fellow Americans", self.target)
-        time.sleep(0.2)
-        self.assertEqual(self.sends.argv, [], "the window started again")
-        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] and so my fellow Americans"]])
+        # A wider window here: a slow runner can take 0.3 s between two short sleeps.
+        with mock.patch.object(voice, "CANCEL_S", 1.5):
+            voice.heard("and so", self.target)
+            time.sleep(1.0)
+            voice.heard("my fellow Americans", self.target)
+            time.sleep(1.0)
+            self.assertEqual(self.sends.argv, [], "the window started again: 2 s in, still waiting")
+            self.assertEqual(self.wait_send(timeout=5), [["/bin/hc", "send", "t1", "[voice] and so my fellow Americans"]])
 
     def test_speech_to_another_tab_sends_the_waiting_one_to_its_own_tab(self):
         other = voice.resolve_target(view(tab="tb3", pane="pc"), doc(), TERMS)
