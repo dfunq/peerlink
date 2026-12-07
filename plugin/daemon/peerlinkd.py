@@ -274,6 +274,7 @@ DEFAULT_CONFIG = {
     "voice_cancel_window": True,  # older on/off for the wait before sending: voice_send_delay replaces it (off became 0)
     "voice_send_delay": 2.0,  # seconds to wait before sending what you said (0-10), so saying "cancel" can drop it; set only from the web UI
     "voice_pause": 1.2,  # seconds of quiet that end a sentence (0.6-3); set only from the web UI
+    "voice_model": "base.en",  # the speech model (peerlink_dictate.MODELS); switched only from the web UI, once fetched and checked
     "voice_input": "",  # the microphone Voice listens to, by name; empty for the system default (it follows a change); set only from the web UI
     "voice_paused": False,  # Voice stays on but the microphone is off (the mic chip in the herdr app)
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
@@ -853,7 +854,7 @@ BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_s
                          # what every agent is told, and who can reach this daemon: an agent never widens either
                          "guidance", "listen_host", "token", "remotes",
                          # who can type into your agents by voice, and whether you get a moment to stop it
-                         "voice", "voice_cancel_window", "voice_input", "voice_send_delay", "voice_pause")
+                         "voice", "voice_cancel_window", "voice_input", "voice_send_delay", "voice_pause", "voice_model")
 
 
 # Voice's timings: (lowest, highest, step) in seconds.
@@ -892,6 +893,9 @@ def config_value(name, value):
         if not (lo <= value <= hi):
             return None, f"{name} is {lo:g} to {hi:g} seconds"
         return round(round(value / step) * step, 2), None
+    if name == "voice_model":
+        names = voice.model_names()
+        return (value, None) if value in names else (None, "voice_model is one of " + ", ".join(names))
     if name == "voice_input":
         ok = isinstance(value, str) and len(value) <= 200 and value.isprintable()
         return (value.strip(), None) if ok else (None, "voice_input is an input device's name, or empty for the system default")

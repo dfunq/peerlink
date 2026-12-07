@@ -1071,10 +1071,234 @@ class PinnedTest(unittest.TestCase):
                 mock.patch.object(helper, "py_version", lambda p: (3, 12)), \
                 mock.patch.object(helper.os.path, "exists", lambda p: True), \
                 mock.patch.object(helper.subprocess, "run", run):
-            events(lambda: helper.cmd_install(mock.Mock(home=tmp, python="")))
+            events(lambda: helper.cmd_install(mock.Mock(home=tmp, python="", model="base.en")))
         pip = next(c for c in calls if "pip" in c)
         self.assertIn("--require-hashes", pip)
         self.assertEqual(pip[pip.index("-r") + 1], helper.REQUIREMENTS)
+
+
+def marker_true(marker, system, arch):
+    """A requirement line's environment marker, for the platform markers the pins use (sys_platform, platform_machine)."""
+    if not marker.strip():
+        return True
+    expr = marker.replace("sys_platform", repr(system)).replace("platform_machine", repr(arch))
+    if "python" in expr:
+        raise AssertionError("only platform markers expected here: " + marker)
+    return eval(expr, {"__builtins__": {}})  # noqa: S307  (our own file's markers, platform names substituted)
+
+
+class InstallPlanTest(unittest.TestCase):
+    """What install puts where: pywhispercpp with a wheel for every OS, the Pythons it has wheels for, and no
+    whisper-cli or Homebrew needed."""
+
+    PLATFORMS = (("darwin", "arm64", "1.5.1"), ("darwin", "x86_64", "1.2.0"), ("linux", "x86_64", "1.5.1"),
+                 ("linux", "aarch64", "1.5.1"), ("win32", "AMD64", "1.5.1"))
+
+    def pins(self, name):
+        with open(helper.REQUIREMENTS) as f:
+            lines = [ln.rstrip().rstrip("\\").rstrip() for ln in f if ln.lower().startswith(name + "==")]
+        return [(ln.split(";")[0].split("==")[1].strip(), ln.split(";", 1)[1] if ";" in ln else "") for ln in lines]
+
+    def test_each_os_gets_exactly_one_pywhispercpp(self):
+        pins = self.pins("pywhispercpp")
+        self.assertTrue(pins)
+        for system, arch, want in self.PLATFORMS:
+            got = [ver for ver, marker in pins if marker_true(marker, system, arch)]
+            self.assertEqual(got, [want], (system, arch))
+
+    def test_an_intel_mac_gets_a_python_its_last_wheels_have(self):
+        self.assertNotIn((3, 13), helper.supported("darwin", "x86_64"))
+        self.assertIn((3, 12), helper.supported("darwin", "x86_64"))
+        for system, arch in (("darwin", "arm64"), ("linux", "x86_64"), ("win32", "AMD64")):
+            self.assertIn((3, 13), helper.supported(system, arch))
+        vers = {"/py/13": (3, 13), "/py/12": (3, 12)}
+        with mock.patch.object(helper, "supported", lambda *a: helper.SUPPORTED[1:]), \
+                mock.patch.object(helper.sys, "executable", "/py/13"), \
+                mock.patch.object(helper.shutil, "which", lambda c: {"python3.12": "/py/12"}.get(c)), \
+                mock.patch.object(helper, "py_version", lambda p: vers.get(p)):
+            self.assertEqual(helper.pick_python(), "/py/12")
+
+    def test_install_needs_no_whisper_cli_and_fetches_the_chosen_model(self):
+        tmp = tempfile.mkdtemp()
+        calls, fetched = [], []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with mock.patch.object(helper, "whisper_cli", lambda: ""), \
+                mock.patch.object(helper, "py_version", lambda p: (3, 12)), \
+                mock.patch.object(helper, "pick_python", lambda given="": "/py/12"), \
+                mock.patch.object(helper, "venv_python", lambda home: os.path.join(home, "py")), \
+                mock.patch.object(helper, "fetch", lambda url, dest, sha, progress=None: fetched.append((url, sha)) or open(dest, "w").close()), \
+                mock.patch.object(helper.subprocess, "run", run):
+            open(os.path.join(tmp, "py"), "w").close()
+            evs = events(lambda: helper.main(["install", "--home", tmp, "--model", "small.en"]))
+            self.assertTrue(helper.installed(tmp, "small.en"))
+            self.assertFalse(helper.installed(tmp, "large-v3-turbo"), "a model that isn't here isn't installed")
+        self.assertEqual(evs[-1], {"event": "installed"}, evs)
+        self.assertNotIn("error", [e["event"] for e in evs])
+        self.assertEqual([u.rsplit("/", 1)[1] for u, _ in fetched], ["silero_vad.onnx", "ggml-small.en.bin"])
+
+    def test_models_are_pinned_and_the_hint_follows_the_machine(self):
+        import re
+        for name, m in helper.MODELS.items():
+            self.assertRegex(m["url"], r"/resolve/[0-9a-f]{40}/ggml-", name)
+            self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", m["sha256"]), name)
+        tmp = tempfile.mkdtemp()
+        hints = {k: {c["name"]: c["hint"] for c in helper.model_choices(tmp, k)} for k in ("apple", "gpu", "cpu")}
+        self.assertEqual(hints["apple"]["large-v3-turbo"], "")
+        self.assertIn("needs Apple silicon or a GPU", hints["cpu"]["large-v3-turbo"])
+        self.assertIn("CUDA", hints["gpu"]["large-v3-turbo"])
+        self.assertEqual({hints[k]["base.en"] for k in hints}, {""})
+        with mock.patch.object(helper.sys, "platform", "darwin"), mock.patch.object(helper.platform, "machine", lambda: "arm64"):
+            self.assertEqual(helper.machine(), "apple")
+        with mock.patch.object(helper.sys, "platform", "linux"), mock.patch.object(helper.platform, "machine", lambda: "x86_64"):
+            with mock.patch.object(helper.shutil, "which", lambda c: "/usr/bin/nvidia-smi" if c == "nvidia-smi" else None):
+                self.assertEqual(helper.machine(), "gpu")
+            with mock.patch.object(helper.shutil, "which", lambda c: None):
+                self.assertEqual(helper.machine(), "cpu")
+
+    def test_whisper_cli_is_only_the_fallback(self):
+        with mock.patch.object(helper, "Whisper", side_effect=ImportError("no pywhispercpp")), \
+                mock.patch.object(helper, "whisper_cli", lambda: ""):
+            with self.assertRaisesRegex(RuntimeError, "pywhispercpp"):
+                helper.transcriber("m.bin")
+        with mock.patch.object(helper, "Whisper", side_effect=ImportError("no pywhispercpp")), \
+                mock.patch.object(helper, "whisper_cli", lambda: "/bin/whisper-cli"), \
+                mock.patch.object(helper, "transcribe", lambda pcm, model, cli: f"{cli} {model}"), redirect_stdout(io.StringIO()):
+            self.assertEqual(helper.transcriber("m.bin")(b""), "/bin/whisper-cli m.bin")
+        with mock.patch.object(helper, "Whisper", lambda path: (lambda pcm: "in process")):
+            self.assertEqual(helper.transcriber("m.bin")(b""), "in process")
+
+    def test_a_model_that_doesnt_match_its_checksum_is_refused_and_the_old_one_stays(self):
+        import pathlib
+        home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(home, "models"))
+        with open(helper.model_path(home, "base.en"), "w") as f:
+            f.write("the old model")
+        bad = os.path.join(tempfile.mkdtemp(), "ggml-small.en.bin")
+        with open(bad, "wb") as f:
+            f.write(b"not small.en")
+        models = copy.deepcopy(helper.MODELS)
+        models["small.en"]["url"] = pathlib.Path(bad).as_uri()
+        with mock.patch.object(helper, "MODELS", models):
+            evs = events(lambda: helper.main(["model", "--home", home, "--model", "small.en"]))
+        self.assertEqual(evs[-1]["event"], "error")
+        self.assertIn("checksum", evs[-1]["error"])
+        self.assertEqual(sorted(os.listdir(os.path.join(home, "models"))), ["ggml-base.en.bin"])
+        with open(helper.model_path(home, "base.en")) as f:
+            self.assertEqual(f.read(), "the old model")
+
+    def test_a_model_is_fetched_with_progress(self):
+        import hashlib
+        import pathlib
+        home = tempfile.mkdtemp()
+        body = b"x" * 3000000
+        src = os.path.join(tempfile.mkdtemp(), "m.bin")
+        with open(src, "wb") as f:
+            f.write(body)
+        models = copy.deepcopy(helper.MODELS)
+        models["small.en"].update(url=pathlib.Path(src).as_uri(), sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+        with mock.patch.object(helper, "MODELS", models):
+            evs = events(lambda: helper.main(["model", "--home", home, "--model", "small.en"]))
+        self.assertEqual(evs[-1], {"event": "model", "model": "small.en"})
+        self.assertEqual(evs[-2], {"event": "progress", "done": len(body), "total": len(body)})
+        self.assertTrue(os.path.exists(helper.model_path(home, "small.en")))
+
+
+class ModelSwitchTest(unittest.TestCase):
+    """The web UI's model choice: fetched and checked in the background, switched to only then, and the helper started
+    again with it; a failed fetch keeps the old model."""
+
+    def setUp(self):
+        scratch_home()
+        kept = copy.deepcopy(d.config)
+        self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
+        self.addCleanup(lambda: voice.state.update(fetch=None, error=""))
+        self.dir = tempfile.mkdtemp()
+        self.fake = os.path.join(self.dir, "fake_model.py")
+        p = mock.patch.object(voice, "helper_path", lambda: self.fake)
+        p.start()
+        self.addCleanup(p.stop)
+        d.config.update(voice=False, voice_model="base.en")
+
+    def write_fake(self, body):
+        with open(self.fake, "w") as f:
+            f.write("import json,os,sys\nargs=sys.argv\nhome=args[args.index('--home')+1]\n"
+                    "name=args[args.index('--model')+1]\n" + body)
+
+    def until(self, cond, timeout=5):
+        end = time.time() + timeout
+        while not cond() and time.time() < end:
+            time.sleep(0.05)
+        return cond()
+
+    def test_a_new_model_is_switched_to_only_once_it_is_here(self):
+        self.write_fake("import time\nprint(json.dumps({'event':'progress','done':1,'total':2}),flush=True)\ntime.sleep(0.3)\n"
+                        "os.makedirs(os.path.join(home,'models'),exist_ok=True)\n"
+                        "open(os.path.join(home,'models','ggml-small.en.bin'),'w').close()\n"
+                        "print(json.dumps({'event':'model','model':name}),flush=True)\n")
+        with mock.patch.object(voice._helper(), "installed", lambda home, model=None: model in (None, "base.en") or os.path.exists(voice._helper().model_path(home, model))):
+            code, body = voice.choose_model("small.en")
+            self.assertEqual((code, body), (200, {"ok": True, "fetching": "small.en"}))
+            self.assertEqual(d.config["voice_model"], "base.en", "the old model until the new one is here")
+            self.assertTrue(self.until(lambda: voice.snapshot()["fetch"] and voice.snapshot()["fetch"]["done"] == 1))
+            self.assertEqual(voice.choose_model("large-v3-turbo")[0], 409, "one fetch at a time")
+            self.assertTrue(self.until(lambda: d.config["voice_model"] == "small.en" and voice.snapshot()["fetch"] is None))
+            self.assertEqual(voice.helper_args()[2], "small.en", "the helper is started again with it")
+        try:
+            os.remove(voice._helper().model_path(voice.home(), "small.en"))
+        except OSError:
+            pass
+
+    def test_a_failed_fetch_keeps_the_old_model_and_says_so(self):
+        self.write_fake("print(json.dumps({'event':'error','error':'small.en didn\\'t match its checksum'}),flush=True)\nsys.exit(2)\n")
+        with mock.patch.object(voice._helper(), "installed", lambda home, model=None: model in (None, "base.en")):
+            self.assertEqual(voice.choose_model("small.en")[0], 200)
+            self.assertTrue(self.until(lambda: "couldn't fetch" in voice.state["error"]))
+        self.assertEqual(d.config["voice_model"], "base.en")
+        self.assertIn("checksum", voice.state["error"])
+        self.assertIn("still using base.en", voice.state["error"])
+
+    def test_before_the_helper_is_installed_the_choice_is_only_saved(self):
+        with mock.patch.object(voice._helper(), "installed", lambda home, model=None: False):
+            self.assertEqual(voice.choose_model("small.en"), (200, {"ok": True, "model": "small.en"}))
+        self.assertEqual(d.config["voice_model"], "small.en")
+        self.assertEqual(voice.choose_model("tiny")[0], 400)
+
+    def test_the_helper_is_started_with_the_model(self):
+        d.config["voice_model"] = "small.en"
+        self.assertEqual(voice.helper_args()[2], "small.en")
+        d.config["voice_model"] = "nonsense"
+        self.assertEqual(voice.helper_args()[2], "base.en", "a bad saved value falls back to the default")
+
+    def test_only_the_web_ui_chooses_the_model(self):
+        with Rig(env={"PEERLINK_TEST": "1"}) as rig:
+            code, body = rig.call("POST", "/api/voice/model", {"model": "small.en"})
+            self.assertEqual(code, 403, body)
+            code, body = rig.call("PUT", "/api/config", {"voice_model": "small.en"})
+            self.assertEqual(code, 403, body)
+            code, body = rig.call("POST", "/api/voice/model", {"model": "tiny"}, user=True)
+            self.assertEqual(code, 400, body)
+            code, body = rig.call("GET", "/api/voice")
+            self.assertEqual(body["model"], "base.en")
+            self.assertEqual([m["name"] for m in body["models"]], ["base.en", "small.en", "large-v3-turbo"])
+            self.assertIn(body["machine"], ("apple", "gpu", "cpu"))
+
+
+@unittest.skipUnless(os.environ.get("PEERLINK_DICTATE_HOME"), "a real transcription: set PEERLINK_DICTATE_HOME to an "
+                     "installed helper home and run with its venv's python (CI's Voice job does, where the wheel installs)")
+class LiveTranscriptionTest(unittest.TestCase):
+    def test_base_en_transcribes_the_recording_in_process(self):
+        try:
+            import pywhispercpp  # noqa: F401
+        except ImportError as err:
+            self.skipTest(f"pywhispercpp has no wheel here ({err})")
+        home = os.environ["PEERLINK_DICTATE_HOME"]
+        evs = events(lambda: helper.main(["file", SPEECH, "--home", home, "--model", "base.en"]))
+        text = " ".join(e.get("text", "") for e in evs if e["event"] == "text")
+        self.assertIn("americans", text.lower(), evs)
+        self.assertNotIn("error", [e["event"] for e in evs], evs)
 
 
 @unittest.skipUnless(os.environ.get("PEERLINK_DICTATE_HOME"), "silero on the recording: set PEERLINK_DICTATE_HOME to an installed helper home, run with its venv")
