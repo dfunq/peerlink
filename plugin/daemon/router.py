@@ -474,9 +474,10 @@ def route(self, method):
         if rec is None:
             return self.reply(404, {"error": "unknown agent"})
         # From /peerlink-spaces in that agent: its own space (other agents in its folder stay put), or the parent of the
-        # space it's in.
+        # space it's in. From the agent itself, it's a self-move, which a place you set and its herdr tab outrank.
         b = self.body()
-        code, out = pl.set_parent(pl.space_of(rec)[0], b.get("parent")) if "parent" in b else pl.set_agent_space(rec["id"], b.get("space"))
+        by = "user" if browser else "self"
+        code, out = pl.set_parent(pl.space_of(rec)[0], b.get("parent")) if "parent" in b else pl.set_agent_space(rec["id"], b.get("space"), by=by)
         with pl.lock:
             return self.reply(code, {**out, "config": pl.client_config(rec["id"])})
 

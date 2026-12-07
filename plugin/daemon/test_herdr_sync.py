@@ -72,7 +72,7 @@ class HerdrSyncTest(unittest.TestCase):
 
         self.addCleanup(restore)
         d.sessions.clear()
-        for k in ("space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners", "agent_spaces", "folder_spaces",
+        for k in ("space_refs", "herdr_made", "archived_spaces", "herdr_slots", "herdr_owners", "agent_spaces", "agent_space_by", "folder_spaces",
                   "space_leads", "space_parents", "name_holds"):
             d.config[k] = {}
         d.config["herdr_first"] = True
@@ -554,6 +554,28 @@ class HerdrSyncTest(unittest.TestCase):
         self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ada", pane("t1")))))
         rec.pop("_space", None)
         self.assertEqual(d.space_of(rec)[0], "elsewhere")
+
+    def test_its_herdr_tab_outranks_a_move_the_agent_made_itself(self):
+        """Precedence with herdr_first on: your web-UI placement, then the herdr tab's space, then the agent's own move.
+        An entry with no mark (from before marks existed) counts as yours."""
+        rec = self.session("a", "t1", agent="ag1")
+        d.config["agent_spaces"]["ag1"] = "elsewhere"
+        d.config["agent_space_by"]["ag1"] = "self"
+        self.sync(doc(hspace("sp1", "alpha", tab("tb1", "ada", pane("t1")))))
+        rec.pop("_space", None)
+        self.assertEqual(d.space_of(rec)[0], "alpha")
+        self.assertEqual(d.agent_placed_by("ag1"), "self")
+        with patched("task_message") as told, patched("note_lone_leads"):
+            code, out = d.set_agent_space("a", "other", by="self")
+            self.assertEqual(code, 409, out)
+            self.assertIn("herdr tab puts you in the alpha space", out["error"])
+            told.assert_not_called()
+            self.assertEqual(d.config["agent_spaces"]["ag1"], "elsewhere")
+            code, out = d.set_agent_space("a", "other")  # you, in the web UI
+            self.assertEqual((code, out["space"]), (200, "other"))
+            self.assertIn("Your user moved you to the other space", told.call_args.args[2])
+        self.assertEqual(d.agent_placed_by("ag1"), "user")
+        self.assertNotIn("ag1", d.config["agent_space_by"])
 
     def test_a_hires_tab_is_named_with_herdr_first(self):
         done = mock.Mock(returncode=0)

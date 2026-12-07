@@ -78,6 +78,42 @@ class SessionRoutes(unittest.TestCase):
         self.assertEqual(list(self.config()["agent_spaces"].values()), ["duo"])
         self.assertEqual((self.space_of(self.b), self.space_of(c)), (before, "duo"))
 
+    def test_a_self_move_is_told_and_kept_as_the_agents_own(self):
+        """The agent moving itself is told it moved itself, not that you moved it, and the entry is marked as its own."""
+        self.b.poll()
+        code, out = self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "solo"})
+        self.assertEqual(code, 200, out)
+        said = " ".join(m.get("text", "") for m in self.b.poll())
+        self.assertIn("You moved yourself to the solo space", said)
+        self.assertNotIn("Your user", said)
+        agent = next(iter(self.config()["agent_spaces"]))
+        self.assertEqual(self.config()["agent_space_by"], {agent: "self"})
+        with open(os.path.join(self.rig.home, "rig.log")) as f:
+            self.assertIn("moved itself -> solo", f.read())
+        # Clearing it drops the mark too.
+        self.assertEqual(self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": ""})[0], 200)
+        self.assertEqual(self.config().get("agent_space_by"), {})
+
+    def test_your_placement_outranks_a_self_move(self):
+        """Once you put an agent in a space in the web UI, it can't move itself out of it, or clear it; you still can."""
+        code, out = self.b.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "solo"})
+        self.assertEqual(code, 200, out)
+        self.b.poll()
+        code, out = self.rig.call("POST", "/api/folders/space", {"id": self.b.sid, "space": "yours"}, user=True)
+        self.assertEqual(code, 200, out)
+        said = " ".join(m.get("text", "") for m in self.b.poll())
+        self.assertIn("Your user moved you to the yours space", said)
+        self.assertEqual(self.config().get("agent_space_by"), {})  # yours now, not its own
+        for body in ({"space": "escape"}, {"space": ""}):
+            with self.subTest(body=body):
+                code, out = self.b.call("POST", f"/api/sessions/{self.b.sid}/space", body)
+                self.assertEqual(code, 409, out)
+                self.assertIn("only they can move you", out["error"])
+        self.assertEqual(self.space_of(self.b), "yours")
+        code, out = self.rig.call("POST", f"/api/sessions/{self.b.sid}/space", {"space": "again"}, user=True)
+        self.assertEqual(code, 200, out)
+        self.assertEqual(self.space_of(self.b), "again")
+
     def config(self):
         with open(os.path.join(self.rig.home, "config.json")) as f:
             return json.load(f)
