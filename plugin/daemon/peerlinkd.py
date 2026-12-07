@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.33"
+VERSION = "0.12.35"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -132,6 +132,12 @@ DIRS_PATH = os.path.join(HOME, "dirs.json")
 DIR_MEMORY_S = 14 * 86400
 LAUNCHER_PATH = os.path.join(HOME, "bin", "peerlink")
 LAUNCH_JSON = os.path.join(HOME, "launch.json")
+LAUNCHER_CMD = LAUNCHER_PATH + ".cmd"  # Windows can't run the sh launcher (Git Bash can, so that one stays too)
+
+
+def launcher():
+    """The peerlink command for other programs to run: peerlink.cmd on Windows, else the sh script."""
+    return LAUNCHER_CMD if os.name == "nt" else LAUNCHER_PATH
 LINK_TTL_S = 60
 WEB_SESSION_TTL_S = 12 * 3600
 COOKIE = "peerlink_session"
@@ -424,7 +430,7 @@ web_sessions = {}  # cookie_id(cookie) -> expiry; kept on disk, so a daemon rest
 WEB_SESSIONS_PATH = os.path.join(HOME, "web_sessions.json")
 
 
-def write_file(path, text, backup=True, mode=0o600):
+def write_file(path, text, backup=True, mode=0o600, newline=None):
     """Write a state file so a crash at any point leaves the old file or the new one, whole, never a mix or nothing: a
     tmp file of its own (two writers never share one), fsynced, then renamed over it, and the folder fsynced. With
     backup, the file it replaces is kept as path.bak first, what read_json falls back to if this one is ever damaged."""
@@ -433,7 +439,7 @@ def write_file(path, text, backup=True, mode=0o600):
     try:
         if hasattr(os, "fchmod"):  # not on Windows before Python 3.13, where the mode means nothing anyway
             os.fchmod(fd, mode)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", newline=newline) as f:  # newline="": as written, with no \r\n added on Windows
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -703,28 +709,27 @@ def remember_dir(rec):
         pass
 
 
-def write_launcher():
-    """~/.peerlink/bin/peerlink runs this file, wherever the plugin is installed. launch.json says the same for
-    programs that can't run a sh script, such as a herdr mod on Windows: {"python", "daemon"}."""
-    launch = json.dumps({"python": sys.executable or "python3", "daemon": os.path.abspath(__file__)}, indent=2) + "\n"
-    try:
-        with open(LAUNCH_JSON) as f:
-            same = f.read() == launch
-    except OSError:
-        same = False
-    if not same:
-        write_file(LAUNCH_JSON, launch, False, 0o644)
+def write_launcher(windows=None):
+    """~/.peerlink/bin/peerlink runs this file, wherever the plugin is installed: a sh script, and on Windows also
+    peerlink.cmd beside it, since Windows can't run a sh script. launch.json says the same for programs that would
+    rather run Python themselves, such as a herdr mod: {"python", "daemon"}. On Windows each names python.exe rather
+    than the pythonw.exe a login starts the daemon with, so the command's output reaches whoever ran it."""
+    windows = os.name == "nt" if windows is None else windows
+    python, daemon = voice.helper_python(sys.executable or "python3", windows), os.path.abspath(__file__)
     os.makedirs(os.path.dirname(LAUNCHER_PATH), exist_ok=True)
-    script = f'#!/bin/sh\nexec "{sys.executable or "python3"}" "{os.path.abspath(__file__)}" "$@"\n'
-    try:
-        with open(LAUNCHER_PATH) as f:
-            if f.read() == script:
-                return
-    except OSError:
-        pass
-    with open(LAUNCHER_PATH, "w") as f:
-        f.write(script)
-    os.chmod(LAUNCHER_PATH, 0o755)
+    cmd = f'@"{python.replace("%", "%%")}" "{daemon.replace("%", "%%")}" %*\r\n'  # %% keeps a % in a path literal
+    files = [(LAUNCH_JSON, json.dumps({"python": python, "daemon": daemon}, indent=2) + "\n", 0o644),
+             (LAUNCHER_PATH, f'#!/bin/sh\nexec "{python}" "{daemon}" "$@"\n', 0o755)]
+    for path, text, mode in files + ([(LAUNCHER_CMD, cmd, 0o755)] if windows else []):
+        try:
+            with open(path, newline="") as f:
+                if f.read() == text:
+                    continue
+        except OSError:
+            pass
+        write_file(path, text, False, mode, newline="")  # the sh script stays LF on Windows, for Git Bash
+        if mode == 0o755:
+            os.chmod(path, mode)
 
 
 def log(*parts):
@@ -2094,7 +2099,7 @@ def snapshot():
     with lock:
         status = {"version": VERSION, "pid": os.getpid(), "host": HOSTNAME, "port": PORT,
                   "sessions": sum(1 for r in sessions.values() if is_live(r, now)), "queued": sum(len(b) for b in inboxes.values()),
-                  "messages": len(messages), "browsers": sum(1 for e in web_sessions.values() if e > now), "home": HOME, "launcher": LAUNCHER_PATH}
+                  "messages": len(messages), "browsers": sum(1 for e in web_sessions.values() if e > now), "home": HOME, "launcher": launcher()}
         msgs = messages[-100:]
         task_list = page_tasks(now)
         issues = sorted(feedback.values(), key=lambda i: i["ts"])[-500:]

@@ -474,7 +474,7 @@ In Claude Code:
 
 `/peerlink <subcommand>` still runs every one of these, as in `/peerlink space acme` or `/peerlink mute web`.
 
-In a shell, the daemon writes a launcher to `~/.peerlink/bin/peerlink`. You can add that folder to your `PATH`.
+In a shell, the daemon writes a launcher to `~/.peerlink/bin/peerlink`, and on Windows `peerlink.cmd` beside it (the sh one still works in Git Bash). You can add that folder to your `PATH`. Programs that run Python themselves can read `~/.peerlink/launch.json`, which names the Python and the daemon.
 
 ```
 peerlink web          # open the UI: you're asked on screen, then your browser opens signed in
