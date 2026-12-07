@@ -11,8 +11,12 @@ and ends and turns it into text; the daemon decides where it goes and sends it:
   whether that terminal runs an agent. Only an agent's terminal (Claude Code or Cursor) gets text. A shell, a file or
   a board gets nothing, and the status says "no agent here": text is never typed into a shell.
 - It is sent as `hc send <terminal> "[voice] <text>"` (paste and Enter; hc holds it while you're typing a draft).
-- With the cancel window on (the default), it waits 2 s first: Esc in the herdr app (`peerlink voice cancel`), or
-  saying "cancel", drops it. More speech to the same tab in that time joins it and restarts the wait.
+- It waits voice_send_delay seconds first (2 by default; 0 sends at once): saying "cancel", clicking the chip or the
+  line in the herdr app, or its cancel key (`peerlink voice cancel`), drops it. More speech to the same tab in that
+  time joins it and restarts the wait, and so does an utterance to that tab that has started but isn't text yet.
+- An agent mid-turn (or waiting on a dialog) is never typed into: the text waits, "queued for" it, until it finishes.
+- The helper listens to the input chosen in the web UI (the system default unless one is picked; it follows a new
+  default), warns when that input sends only silence, and opens it again; voice_pause is the quiet that ends a sentence.
 
 ~/.peerlink/voice.json carries the state for the herdr-app mod (the mic chip and the "heard: ..." line).
 `[voice]` text is only typed into a terminal: it is never a message, so it is never your verified Yes to anything,
@@ -34,14 +38,17 @@ import time
 import peerlinkd as pl
 
 PREFIX = "[voice] "
-CANCEL_S = 2.0
+CANCEL_S = 2.0  # the default wait before sending (voice_send_delay)
+BUSY = ("working", "blocked")  # an agent mid-turn, or waiting on a dialog: what you said waits for it
+QUEUE_POLL_S = 1.0
 AGENT_PROGRAMS = ("claude-code", "claude", "cursor", "cursor-agent")  # hc's `agent` for a terminal that takes text
 NO_AGENT = "no agent here"
 CANCEL_WORDS = ("cancel", "cancel that", "cancel it", "cancel this", "never mind", "nevermind", "scratch that")
 RESTART_MAX_S = 60
 MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the oldest are forgotten
 
-state = {"helper": "off", "hearing": False, "target": None, "pending": None, "last": None, "error": "", "install": ""}
+state = {"helper": "off", "hearing": False, "target": None, "pending": None, "last": None, "error": "", "install": "",
+         "device": "", "warning": "", "devices": [], "default_device": "", "queued": {}}
 _lock = threading.RLock()
 _life = threading.RLock()  # the helper's start, stop and supervision: one at a time
 _locked = {}  # utterance id -> the target locked at its speech event, oldest first
@@ -51,6 +58,7 @@ _fails = [0]
 _next_start = [0.0]
 _seq = [0]
 _started = [False]
+_device = [None]  # (input, pause) the running helper was started with; input "" is the system default
 
 
 def home():
@@ -80,6 +88,31 @@ def is_installed():
     return _helper().installed(home())
 
 
+def wanted_input():
+    """The input the helper should listen to: its name, or "" for the system default."""
+    return str(pl.config.get("voice_input") or "").strip()
+
+
+def send_delay():
+    """Seconds to wait before sending (0: at once)."""
+    try:
+        return max(0.0, min(10.0, float(pl.config.get("voice_send_delay", CANCEL_S))))
+    except (TypeError, ValueError):
+        return CANCEL_S
+
+
+def pause_s():
+    """Seconds of quiet that end a sentence."""
+    try:
+        return max(0.6, min(3.0, float(pl.config.get("voice_pause", 1.2))))
+    except (TypeError, ValueError):
+        return 1.2
+
+
+def helper_args():
+    return wanted_input(), pause_s()
+
+
 def wanted():
     """Whether the helper should be running now."""
     c = pl.config
@@ -93,12 +126,16 @@ def snapshot():
         c = pl.config
         pend = state["pending"]
         return {
-            "on": bool(c.get("voice")), "paused": bool(c.get("voice_paused")), "cancel_window": bool(c.get("voice_cancel_window", True)),
+            "on": bool(c.get("voice")), "paused": bool(c.get("voice_paused")), "cancel_window": send_delay() > 0,
+            "send_delay": send_delay(), "pause": pause_s(),
             "installed": is_installed(), "helper": state["helper"], "hearing": state["hearing"],
             "target": state["target"], "error": state["error"], "install": state["install"],
             "pending": ({"id": pend["id"], "text": pend["text"], "to": pend["target"].get("name") or pend["target"]["terminal"],
                          "terminal": pend["target"]["terminal"], "until": pend["until"]} if pend else None),
             "last": state["last"], "at": time.time(),
+            "device": state["device"], "warning": state["warning"], "input": str(c.get("voice_input") or ""),
+            "queued": [{"to": q["target"].get("name") or t, "terminal": t, "text": q["text"], "since": q["since"]}
+                       for t, q in state["queued"].items()],
         }
 
 
@@ -222,24 +259,25 @@ def heard(text, target):
         pl.log("voice", "dropped an utterance:", why)
         _set(last={"text": text, "error": why, "at": time.time()})
         return None
-    if not pl.config.get("voice_cancel_window", True):
-        in_background(send, target, text)
+    delay = send_delay()
+    if delay <= 0:
+        in_background(deliver, target, text)
         return None
     flush = None
     with _lock:
         pend = state["pending"]
         if pend and pend["target"]["terminal"] == target["terminal"]:
             pend["text"] = f"{pend['text']} {text}"
-            pend["until"] = time.time() + CANCEL_S
+            pend["until"] = time.time() + delay
         else:
             flush = pend  # a different tab: what was waiting goes now, to its own tab
             _seq[0] += 1
-            pend = state["pending"] = {"id": _seq[0], "text": text, "target": target, "until": time.time() + CANCEL_S}
+            pend = state["pending"] = {"id": _seq[0], "text": text, "target": target, "until": time.time() + delay}
         pid = pend["id"]
     if flush:
-        in_background(send, flush["target"], flush["text"])
+        in_background(deliver, flush["target"], flush["text"])
     publish()
-    _arm(pid, CANCEL_S)
+    _arm(pid, delay)
     return pid
 
 
@@ -257,19 +295,96 @@ def _due(pid):
         left = pend["until"] - time.time()
         if left > 0.02:
             more = left
+        elif speaking_to(pend["target"]["terminal"]):
+            more = 0.25  # you're still talking to this tab, and that piece isn't text yet: it joins this one
         else:
             state["pending"] = None
             more = None
     if more is not None:
         _arm(pid, more)  # more speech joined it: wait out the new window
         return
-    send(pend["target"], pend["text"])
+    deliver(pend["target"], pend["text"])
 
 
-def cancel(how="esc"):
+def speaking_to(terminal):
+    """An utterance to this terminal has started and its text hasn't come yet."""
+    with _lock:
+        return any((t or {}).get("terminal") == terminal for t in _locked.values())
+
+
+def terminal_status(terminal):
+    """hc's status for the terminal (idle, working, blocked, done ...); None when it's gone or hc can't say."""
+    hc = pl.find_hc()
+    if not hc:
+        return None
+    try:
+        out = subprocess.run([hc, "ls", "--json"], capture_output=True, text=True, timeout=10, env=hc_env()).stdout
+        data = json.loads(out or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "unknown"
+    terms = data if isinstance(data, list) else (data.get("terminals") if isinstance(data, dict) else []) or []
+    rec = next((r for r in terms if isinstance(r, dict) and r.get("address") == terminal), None)
+    if not rec or str(rec.get("state") or "live") != "live":
+        return None
+    return str(rec.get("status") or "idle")
+
+
+def deliver(target, text):
+    """Send it now if the agent is free; while it is mid-turn (or waiting on a dialog) it waits for the agent to
+    finish, so dictation never interrupts a turn or lands in a dialog. More for a waiting tab joins what waits."""
+    terminal = target["terminal"]
+    with _lock:
+        q = state["queued"].get(terminal)
+        if q:
+            q["text"] = f"{q['text']} {text}"
+            publish()
+            return None
+    status = terminal_status(terminal)
+    if status not in BUSY:
+        return send(target, text)
+    with _lock:
+        q = state["queued"].get(terminal)
+        if q:  # another piece got here first
+            q["text"] = f"{q['text']} {text}"
+            publish()
+            return None
+        state["queued"][terminal] = {"target": target, "text": text, "since": time.time()}
+    pl.log("voice", "queued for", terminal, f"({status}): sent when it finishes")
+    publish()
+    _wait_and_send(terminal)
+    return None
+
+
+def _wait_and_send(terminal, poll=None):
+    """Hold a queued text until its agent isn't busy, then send it. A tab that closed meanwhile gets nothing, and
+    says so (it is never dropped without a word)."""
+    poll = QUEUE_POLL_S if poll is None else poll
+    while True:
+        status = terminal_status(terminal)
+        if status not in BUSY:
+            break
+        time.sleep(poll)
+    with _lock:
+        q = state["queued"].pop(terminal, None)
+    if not q:
+        publish()
+        return None  # cancelled meanwhile
+    if status is None:
+        why = "the agent's tab closed"
+        pl.log("voice", "not sent:", terminal, why)
+        _set(last={"text": q["text"], "to": q["target"].get("name") or terminal, "ok": False, "error": why, "at": time.time()})
+        return False
+    return send(q["target"], q["text"])
+
+
+def cancel(how="click"):
     """Drop what's waiting to be sent. True when something was."""
     with _lock:
         pend, state["pending"] = state["pending"], None
+        if not pend and state["queued"]:  # nothing in the window: drop the newest text waiting for a busy agent
+            terminal = max(state["queued"], key=lambda t: state["queued"][t]["since"])
+            q = state["queued"].pop(terminal)
+            pend = {"text": q["text"], "target": q["target"]}
     if pend:
         pl.log("voice", "cancelled", f"({how})", "for", pend["target"]["terminal"])
         _set(last={"text": pend["text"], "cancelled": True, "to": pend["target"].get("name"), "at": time.time()})
@@ -311,7 +426,17 @@ def on_event(ev):
     kind = ev.get("event")
     if kind == "ready":
         _fails[0] = 0
-        _set(helper="running", error="")
+        device = str(ev.get("device") or "")[:200]
+        pl.log("voice", "listening on", device or "the default input")
+        _set(helper="running", error="", warning="", device=device)
+    elif kind == "warning":
+        device = str(ev.get("device") or "")[:200]
+        warning = str(ev.get("warning") or "")[:300]
+        pl.log("voice", "warning:", warning)
+        _set(warning=warning, device=device or state["device"])
+    elif kind == "devices":
+        names = [str(n)[:200] for n in (ev.get("devices") or []) if isinstance(n, str)][:64]
+        _set(devices=names, default_device=str(ev.get("default") or "")[:200])
     elif kind == "speech":
         lock_target(_uid(ev))
     elif kind == "text":
@@ -429,21 +554,24 @@ def start_helper():
             return  # one is running: never a second
         kill_orphan()
         py = _helper().venv_python(home())
+        device, pause = helper_args()
+        argv = [py, "-I", helper_path(), "listen", "--home", home(), "--pause", f"{pause:g}"] + (["--device", device] if device else [])
         log = open(os.path.join(home(), "helper.log"), "ab")
         try:
             # Its own process group, so stopping it ends whisper-cli too.
-            proc = subprocess.Popen([py, "-I", helper_path(), "listen", "--home", home()], stdin=subprocess.PIPE,
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1, cwd=home(),
                                     start_new_session=os.name != "nt")
         finally:
             log.close()
         _proc[0] = proc
+        _device[0] = (device, pause)
         try:
             with open(pidfile(), "w") as f:
                 f.write(str(proc.pid))
         except OSError as err:
             pl.log("voice", "couldn't write helper.pid:", err)
-        pl.log("voice", "helper started, pid", proc.pid)
+        pl.log("voice", "helper started, pid", proc.pid, "for", device or "the default input")
         _set(helper="starting")
         threading.Thread(target=_read, args=(proc,), name="voice-helper", daemon=True).start()
 
@@ -475,7 +603,7 @@ def stop_helper():
         with _lock:
             _locked.clear()
         pl.log("voice", "helper stopped")
-        _set(helper="off", hearing=False)
+        _set(helper="off", hearing=False, warning="", device="")
 
 
 def tick():
@@ -496,7 +624,13 @@ def _tick():
             _set(helper="off", hearing=False)
         return
     if proc is not None and proc.poll() is None:
-        return
+        if _device[0] == helper_args():
+            return
+        pl.log("voice", "the input or pause changed to", wanted_input() or "the default input", f"{pause_s():g}s",
+               "- starting the helper again")
+        stop_helper()
+        _fails[0], _next_start[0] = 0, 0.0
+        proc = None
     if proc is not None:
         _proc[0] = None
         try:
@@ -591,12 +725,34 @@ def install():
     return 200, {"ok": True, "installing": True}
 
 
+def devices():
+    """The inputs to choose from: what the running helper listed, else a fresh list from the helper's venv (it opens
+    no stream). {devices, default, input}."""
+    if _proc[0] is None and is_installed():
+        try:
+            run = subprocess.run([_helper().venv_python(home()), "-I", helper_path(), "devices", "--home", home()],
+                                 capture_output=True, text=True, timeout=30, cwd=home(),
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for line in run.stdout.splitlines():
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("event") == "devices":
+                    on_event(ev)
+        except (OSError, subprocess.SubprocessError) as err:
+            pl.log("voice", "couldn't list the inputs:", err)
+    with _lock:
+        return {"devices": list(state["devices"]), "default": state["default_device"],
+                "input": wanted_input(), "device": state["device"]}
+
+
 def route(rest, method, body, browser):
     """/api/voice routes: (code, body). Installing fetches code and models, so only your browser starts it."""
     if rest == [] and method == "GET":
         return 200, snapshot()
     if rest == ["cancel"] and method == "POST":
-        return 200, {"ok": True, "cancelled": cancel(str(body.get("how") or "esc")[:20])}
+        return 200, {"ok": True, "cancelled": cancel(str(body.get("how") or "click")[:20])}
     if rest == ["pause"] and method == "POST":
         paused = bool(body.get("paused", True))
         with pl.lock:
@@ -604,6 +760,8 @@ def route(rest, method, body, browser):
             pl.save_config()
         applied()
         return 200, snapshot()
+    if rest == ["devices"] and method == "GET":
+        return 200, devices()
     if rest == ["install"] and method == "POST":
         if not browser:
             return 403, {"error": "the voice helper is installed only from the web UI, in your browser"}

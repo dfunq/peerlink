@@ -271,7 +271,10 @@ DEFAULT_CONFIG = {
     "herdr_first": False,  # follow hc's event stream: herdr spaces become peerlink spaces, and a Claude in a herdr tab joins its space under the tab's name (herdr_wiring); agents it starts in herdr carry the peerlink=1 marker
     "cursor_agents": False,  # launch Cursor agents (harness cursor) as visible herdr tabs and wake them through the MCP inbox; off, every agent is Claude Code as before
     "voice": False,  # dictation into the focused herdr agent tab (voice.py), through the optional peerlink-dictate helper; set only from the web UI
-    "voice_cancel_window": True,  # wait 2 s before sending what you said, so Esc or "cancel" can drop it; set only from the web UI
+    "voice_cancel_window": True,  # older on/off for the wait before sending: voice_send_delay replaces it (off became 0)
+    "voice_send_delay": 2.0,  # seconds to wait before sending what you said (0-10), so saying "cancel" can drop it; set only from the web UI
+    "voice_pause": 1.2,  # seconds of quiet that end a sentence (0.6-3); set only from the web UI
+    "voice_input": "",  # the microphone Voice listens to, by name; empty for the system default (it follows a change); set only from the web UI
     "voice_paused": False,  # Voice stays on but the microphone is off (the mic chip in the herdr app)
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
@@ -850,7 +853,11 @@ BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_s
                          # what every agent is told, and who can reach this daemon: an agent never widens either
                          "guidance", "listen_host", "token", "remotes",
                          # who can type into your agents by voice, and whether you get a moment to stop it
-                         "voice", "voice_cancel_window")
+                         "voice", "voice_cancel_window", "voice_input", "voice_send_delay", "voice_pause")
+
+
+# Voice's timings: (lowest, highest, step) in seconds.
+VOICE_RANGES = {"voice_send_delay": (0.0, 10.0, 0.5), "voice_pause": (0.6, 3.0, 0.1)}
 
 
 def config_value(name, value):
@@ -876,6 +883,18 @@ def config_value(name, value):
         if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
             return None, f"{name} is a list of agent names or session ids"
         return [x.strip() for x in value if x.strip()], None
+    if name in VOICE_RANGES:
+        lo, hi, step = VOICE_RANGES[name]
+        try:
+            value = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None, f"{name} is a number of seconds"
+        if not (lo <= value <= hi):
+            return None, f"{name} is {lo:g} to {hi:g} seconds"
+        return round(round(value / step) * step, 2), None
+    if name == "voice_input":
+        ok = isinstance(value, str) and len(value) <= 200 and value.isprintable()
+        return (value.strip(), None) if ok else (None, "voice_input is an input device's name, or empty for the system default")
     if isinstance(want, str):
         return (value, None) if isinstance(value, str) else (None, f"{name} is text")
     return (value, None) if isinstance(value, type(want)) else (None, f"{name} is a {type(want).__name__}")
@@ -892,6 +911,8 @@ def load_config(save=True):
             merged[k] = DEFAULT_CONFIG[k]
     if data and "feedback" not in data:  # an install from before the setting keeps reporting, as it did
         merged["feedback"] = True
+    if data.get("voice_cancel_window") is False and "voice_send_delay" not in data:  # the wait was off: it stays off
+        merged["voice_send_delay"] = 0.0
     if merged.get("guidance") == OLD_GUIDANCE_V1:  # an untouched old default follows the new one
         merged["guidance"] = ""
     # Spaces' external refs (docs/protocol.md): absent before, and anything malformed is dropped.
@@ -6716,7 +6737,7 @@ def cli_voice(args):
     if what == "status":
         out = local_call("GET", "/api/voice")
     elif what == "cancel":
-        out = local_call("POST", "/api/voice/cancel", {"how": "esc"})
+        out = local_call("POST", "/api/voice/cancel", {"how": "key"})
     elif what in ("pause", "resume"):
         out = local_call("POST", "/api/voice/pause", {"paused": what == "pause"})
     else:

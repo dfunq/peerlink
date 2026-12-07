@@ -83,13 +83,18 @@ class TargetTest(unittest.TestCase):
 
 
 class Sends:
-    """hc, patched: each send's argv."""
+    """hc, patched: each send's argv. `hc ls` answers with TERMS and the status set in self.status."""
 
     def __init__(self):
         self.argv = []
         self.done = threading.Event()
+        self.status = {}  # terminal -> hc status (idle when not set); a terminal set to None is gone
 
     def run(self, argv, **kw):
+        if argv[1:2] == ["ls"]:
+            terms = [dict(t, status=self.status.get(t["address"], "idle")) for t in TERMS
+                     if self.status.get(t["address"], "idle") is not None]
+            return subprocess.CompletedProcess(argv, 0, json.dumps(terms), "")
         self.argv.append(list(argv))
         self.done.set()
         return subprocess.CompletedProcess(argv, 0, "", "")
@@ -100,14 +105,14 @@ class HeardTest(unittest.TestCase):
         scratch_home()
         kept = copy.deepcopy(d.config)
         self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
-        d.config["voice_cancel_window"] = True
+        d.config["voice_send_delay"] = 0.3
         self.sends = Sends()
         for p in (mock.patch.object(voice.subprocess, "run", self.sends.run),
                   mock.patch.object(d, "find_hc", lambda: "/bin/hc"),
-                  mock.patch.object(voice, "CANCEL_S", 0.3)):
+                  mock.patch.object(voice, "QUEUE_POLL_S", 0.05)):
             p.start()
             self.addCleanup(p.stop)
-        voice.state.update(pending=None, target=None, last=None, hearing=False)
+        voice.state.update(pending=None, target=None, last=None, hearing=False, queued={})
         voice._locked.clear()
         self.target = voice.resolve_target(view(), doc(), TERMS)
 
@@ -150,7 +155,8 @@ class HeardTest(unittest.TestCase):
 
     def test_more_speech_to_the_same_tab_joins_and_waits_again(self):
         # A wider window here: a slow runner can take 0.3 s between two short sleeps.
-        with mock.patch.object(voice, "CANCEL_S", 1.5):
+        d.config["voice_send_delay"] = 1.5
+        if True:
             voice.heard("and so", self.target)
             time.sleep(1.0)
             voice.heard("my fellow Americans", self.target)
@@ -167,7 +173,7 @@ class HeardTest(unittest.TestCase):
         self.assertIn(["/bin/hc", "send", "t3", "[voice] second"], sent)
 
     def test_with_the_window_off_it_goes_at_once(self):
-        d.config["voice_cancel_window"] = False
+        d.config["voice_send_delay"] = 0
         voice.heard("status please", self.target)
         self.assertTrue(self.sends.done.wait(1))
         self.assertEqual(self.sends.argv, [["/bin/hc", "send", "t1", "[voice] status please"]])
@@ -184,7 +190,7 @@ class HeardTest(unittest.TestCase):
     def test_each_utterance_keeps_the_tab_locked_at_its_own_start(self):
         # Utterance 2 starts (in another tab) before utterance 1's text has come back from whisper: 1 still goes to
         # its own tab, and 2 to its own, even when 2's text arrives first.
-        d.config["voice_cancel_window"] = False
+        d.config["voice_send_delay"] = 0
         with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
             voice.on_event({"event": "speech", "id": 1})
         with mock.patch.object(voice, "gather", lambda: (view(tab="tb3", pane="pc"), doc(), TERMS)):
@@ -222,6 +228,79 @@ class HeardTest(unittest.TestCase):
             voice.on_event({"event": "speech", "id": 3})
         voice.on_event({"event": "error", "id": 3, "error": "whisper-cli failed"})
         self.assertEqual(voice._locked, {})
+
+    def test_a_sentence_with_pauses_is_one_send(self):
+        # Seen live: "I don't like using escape because that's gonna cancel" / "ongoing" / "thing." went as three
+        # sends, because each piece's text came back from whisper after the previous piece's window had run out.
+        # While the next piece to the same tab is still being heard or transcribed, the waiting text holds for it.
+        d.config["voice_send_delay"] = 0.2
+        with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
+            voice.on_event({"event": "speech", "id": 1})
+            voice.on_event({"event": "text", "id": 1, "text": "that's gonna cancel"})
+            voice.on_event({"event": "speech", "id": 2})
+            time.sleep(0.6)  # whisper is slow on piece 2: well past the window
+            self.assertEqual(self.sends.argv, [], "held while piece 2 isn't text yet")
+            voice.on_event({"event": "text", "id": 2, "text": "the ongoing"})
+            voice.on_event({"event": "speech", "id": 3})
+            time.sleep(0.4)
+            voice.on_event({"event": "text", "id": 3, "text": "thing."})
+        self.assertEqual(self.wait_send(timeout=3), [["/bin/hc", "send", "t1", "[voice] that's gonna cancel the ongoing thing."]])
+        time.sleep(0.4)
+        self.assertEqual(len(self.sends.argv), 1)
+
+    def test_speech_to_another_tab_doesnt_hold_this_one(self):
+        d.config["voice_send_delay"] = 0.2
+        with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
+            voice.on_event({"event": "speech", "id": 1})
+            voice.on_event({"event": "text", "id": 1, "text": "first"})
+        with mock.patch.object(voice, "gather", lambda: (view(tab="tb3", pane="pc"), doc(), TERMS)):
+            voice.on_event({"event": "speech", "id": 2})
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] first"]])
+
+    def test_a_busy_agent_is_never_typed_into_mid_turn(self):
+        # The agent is working: the text waits, shown as queued, and goes once its turn ends. Never dropped.
+        self.sends.status["t1"] = "working"
+        d.config["voice_send_delay"] = 0
+        voice.heard("also check the logs", self.target)
+        end = time.time() + 2
+        while not voice.state["queued"] and time.time() < end:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        self.assertEqual(self.sends.argv, [], "nothing typed while it works")
+        snap = voice.snapshot()
+        self.assertEqual([(q["to"], q["text"]) for q in snap["queued"]], [("work / api", "also check the logs")])
+        voice.heard("and the tests", self.target)  # more for the same busy tab joins what waits
+        self.sends.status["t1"] = "blocked"  # a permission dialog: still not typed into
+        time.sleep(0.3)
+        self.assertEqual(self.sends.argv, [])
+        self.sends.status["t1"] = "done"
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] also check the logs and the tests"]])
+        self.assertEqual(voice.snapshot()["queued"], [])
+
+    def test_a_queued_text_for_a_tab_that_closed_says_so(self):
+        self.sends.status["t1"] = "working"
+        d.config["voice_send_delay"] = 0
+        voice.heard("one more thing", self.target)
+        time.sleep(0.2)
+        self.sends.status["t1"] = None
+        end = time.time() + 3
+        while not (voice.state["last"] or {}).get("error") and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(self.sends.argv, [])
+        self.assertEqual((voice.state["last"]["ok"], voice.state["last"]["error"]), (False, "the agent's tab closed"))
+
+    def test_cancel_drops_a_queued_text(self):
+        self.sends.status["t1"] = "working"
+        d.config["voice_send_delay"] = 0
+        voice.heard("never mind this", self.target)
+        end = time.time() + 2
+        while not voice.state["queued"] and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(voice.cancel("click"))
+        self.sends.status["t1"] = "idle"
+        time.sleep(0.4)
+        self.assertEqual(self.sends.argv, [])
+        self.assertTrue(voice.state["last"]["cancelled"])
 
     def test_voice_json_is_written_for_the_mod(self):
         voice.heard("hello", self.target)
@@ -381,6 +460,304 @@ class SupervisorTest(unittest.TestCase):
         voice.tick()
         self.assertIsNot(voice._proc[0], first)
         self.assertTrue(self.until(lambda: voice.state["helper"] == "running"))
+
+
+class InputDeviceTest(unittest.TestCase):
+    """The helper's input: which one the daemon asks for, what it says about it, and starting again on a new one."""
+
+    def setUp(self):
+        kept = copy.deepcopy(d.config)
+        self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
+        kept_state = copy.deepcopy(voice.state)
+        self.addCleanup(lambda: (voice.state.clear(), voice.state.update(kept_state)))
+
+    def test_ready_names_the_device_and_the_log_says_so(self):
+        logged = []
+        with mock.patch.object(d, "log", lambda *a: logged.append(" ".join(str(x) for x in a))):
+            voice.on_event({"event": "ready", "device": "USB Audio"})
+        self.assertEqual((voice.state["helper"], voice.state["device"]), ("running", "USB Audio"))
+        self.assertIn("voice listening on USB Audio", logged)
+        self.assertEqual(voice.snapshot()["device"], "USB Audio")
+
+    def test_a_silence_warning_is_kept_until_sound_comes_back(self):
+        voice.on_event({"event": "ready", "device": "Pods"})
+        voice.on_event({"event": "warning", "device": "Pods", "warning": "your mic (Pods) is sending silence", "silent": True})
+        snap = voice.snapshot()
+        self.assertEqual((snap["warning"], snap["device"], snap["helper"]), ("your mic (Pods) is sending silence", "Pods", "running"))
+        with open(os.path.join(d.HOME, "voice.json")) as f:
+            self.assertIn("sending silence", json.load(f)["warning"], "the mod reads it from voice.json")
+        voice.on_event({"event": "ready", "device": "Pods"})
+        self.assertEqual(voice.snapshot()["warning"], "")
+
+    def test_the_inputs_listed_are_kept_for_the_web_ui(self):
+        voice.on_event({"event": "devices", "devices": ["USB Audio", "Webcam", 3], "default": "Webcam"})
+        with mock.patch.object(voice, "is_installed", lambda: False):
+            got = voice.route(["devices"], "GET", {}, True)
+        self.assertEqual(got, (200, {"devices": ["USB Audio", "Webcam"], "default": "Webcam", "input": "", "device": voice.state["device"]}))
+
+    def test_the_helper_is_asked_for_the_chosen_input_and_started_again_on_a_change(self):
+        scratch_home()
+        self.addCleanup(voice.stop_helper)
+        tmp = tempfile.mkdtemp()
+        script = os.path.join(tmp, "fake_helper.py")
+        with open(script, "w") as f:
+            f.write("import json,sys\nprint(json.dumps({'event':'ready','device':sys.argv[-1]}),flush=True)\nsys.stdin.read()\n")
+        os.makedirs(voice.home(), exist_ok=True)
+        argvs = []
+        real = subprocess.Popen
+
+        def popen(argv, *a, **kw):
+            if "listen" in argv:
+                argvs.append(list(argv))
+            return real(argv, *a, **kw)
+        with mock.patch.object(voice, "is_installed", lambda: True), \
+                mock.patch.object(voice, "helper_path", lambda: script), \
+                mock.patch.object(voice._helper(), "venv_python", lambda home: sys.executable), \
+                mock.patch.object(voice.subprocess, "Popen", popen):
+            voice._fails[0], voice._next_start[0] = 0, 0.0
+            d.config.update(voice=True, voice_paused=False, voice_input="")
+            voice.tick()
+            first = voice._proc[0]
+            self.assertNotIn("--device", argvs[0], "the system default: no --device")
+            d.config["voice_input"] = "USB Audio"
+            voice.tick()
+            self.assertIsNotNone(first.poll(), "the old helper ended: one microphone at a time")
+            self.assertEqual(argvs[-1][-2:], ["--device", "USB Audio"])
+            end = time.time() + 5
+            while voice.state["device"] != "USB Audio" and time.time() < end:
+                time.sleep(0.05)
+            self.assertEqual(voice.state["device"], "USB Audio")
+            voice.tick()
+            self.assertEqual(len(argvs), 2, "the same input: left running")
+
+    def test_timings_are_checked_and_set_only_from_the_web_ui(self):
+        with Rig(env={"PEERLINK_TEST": "1"}) as rig:
+            code, body = rig.call("GET", "/api/voice")
+            self.assertEqual((body["send_delay"], body["pause"]), (2.0, 1.2))
+            code, body = rig.call("PUT", "/api/config", {"voice_send_delay": 0}, user=False)
+            self.assertEqual(code, 403, body)
+            for name, bad in (("voice_send_delay", 11), ("voice_send_delay", -1), ("voice_pause", 0.5),
+                              ("voice_pause", 3.5), ("voice_pause", "soon")):
+                code, body = rig.call("PUT", "/api/config", {name: bad}, user=True)
+                self.assertEqual(code, 400, (name, bad, body))
+            code, body = rig.call("PUT", "/api/config", {"voice_send_delay": 3.7, "voice_pause": 0.84}, user=True)
+            self.assertEqual((code, body["voice_send_delay"], body["voice_pause"]), (200, 3.5, 0.8), body)
+            code, body = rig.call("GET", "/api/voice")
+            self.assertEqual((body["send_delay"], body["pause"], body["cancel_window"]), (3.5, 0.8, True))
+            code, body = rig.call("PUT", "/api/config", {"voice_send_delay": 0}, user=True)
+            code, body = rig.call("GET", "/api/voice")
+            self.assertEqual((body["send_delay"], body["cancel_window"]), (0.0, False), "0 sends at once")
+
+    def test_a_wait_that_was_switched_off_stays_off(self):
+        scratch_home()
+        kept = copy.deepcopy(d.config)
+        self.addCleanup(lambda: (d.config.clear(), d.config.update(kept)))
+        with mock.patch.object(d, "read_json", lambda path, default: {"voice_cancel_window": False}):
+            d.load_config(save=False)
+        self.assertEqual(d.config["voice_send_delay"], 0.0)
+        with mock.patch.object(d, "read_json", lambda path, default: {"voice_cancel_window": False, "voice_send_delay": 4.0}):
+            d.load_config(save=False)
+        self.assertEqual(d.config["voice_send_delay"], 4.0)
+
+    def test_the_pause_reaches_the_helper_and_a_change_restarts_it(self):
+        scratch_home()
+        self.addCleanup(voice.stop_helper)
+        tmp = tempfile.mkdtemp()
+        script = os.path.join(tmp, "fake_helper.py")
+        with open(script, "w") as f:
+            f.write("import json,sys\nprint(json.dumps({'event':'ready'}),flush=True)\nsys.stdin.read()\n")
+        os.makedirs(voice.home(), exist_ok=True)
+        argvs = []
+        real = subprocess.Popen
+
+        def popen(argv, *a, **kw):
+            if "listen" in argv:
+                argvs.append(list(argv))
+            return real(argv, *a, **kw)
+        with mock.patch.object(voice, "is_installed", lambda: True), \
+                mock.patch.object(voice, "helper_path", lambda: script), \
+                mock.patch.object(voice._helper(), "venv_python", lambda home: sys.executable), \
+                mock.patch.object(voice.subprocess, "Popen", popen):
+            voice._fails[0], voice._next_start[0] = 0, 0.0
+            d.config.update(voice=True, voice_paused=False, voice_input="", voice_pause=1.2)
+            voice.tick()
+            self.assertEqual(argvs[0][argvs[0].index("--pause") + 1], "1.2")
+            d.config["voice_pause"] = 2.0
+            voice.tick()
+            self.assertEqual(len(argvs), 2)
+            self.assertEqual(argvs[1][argvs[1].index("--pause") + 1], "2")
+
+    def test_the_helper_cuts_sentences_at_the_pause_its_given(self):
+        seg = helper.Segmenter(silence_ms=1200)
+        per = helper.CHUNK / helper.RATE * 1000
+        pushes = [(b"x", 0.9)] * 20 + [(b"x", 0.0)] * int(1000 / per) + [(b"x", 0.9)] * 20 + [(b"x", 0.0)] * int(1300 / per)
+        ends = [ev for c, p in pushes for ev in seg.push(c, p) if ev[0] == "end"]
+        self.assertEqual(len(ends), 1, "a 1 s pause stays inside the sentence")
+        self.assertEqual(helper.PAUSE_MS, 1200)
+
+    def test_only_the_web_ui_picks_the_input(self):
+        with Rig(env={"PEERLINK_TEST": "1"}) as rig:
+            code, body = rig.call("PUT", "/api/config", {"voice_input": "USB Audio"})
+            self.assertEqual(code, 403, body)
+            code, body = rig.call("PUT", "/api/config", {"voice_input": "bad\nname"}, user=True)
+            self.assertEqual(code, 400, body)
+            code, body = rig.call("PUT", "/api/config", {"voice_input": "USB Audio"}, user=True)
+            self.assertEqual((code, body.get("voice_input")), (200, "USB Audio"), body)
+            code, body = rig.call("GET", "/api/voice/devices")
+            self.assertEqual((code, body["input"], body["devices"]), (200, "USB Audio", []), "not installed: nothing listed")
+
+
+class FakeStream:
+    def __init__(self, sd, kw):
+        self.sd, self.kw = sd, kw
+        self.callback = kw["callback"]
+        idx = kw.get("device")
+        self.name = sd.inputs[idx] if idx is not None else sd.default
+        self.open = False
+
+    def start(self):
+        self.open = True
+
+    def stop(self):
+        self.open = False
+
+    def close(self):
+        self.open = False
+
+
+class FakeSD:
+    """sounddevice as the helper uses it: inputs by index, a default, streams fed by the test. No audio hardware."""
+
+    def __init__(self, inputs, default):
+        self.inputs, self.default = list(inputs), default
+        self.streams, self.restarts, self.fail = [], 0, 0
+
+    def query_devices(self, kind=None):
+        if kind == "input":
+            if self.default is None:
+                raise RuntimeError("no default input")
+            return {"name": self.default, "max_input_channels": 1}
+        return [{"name": n, "max_input_channels": 1} for n in self.inputs] + [{"name": "Speakers", "max_input_channels": 0}]
+
+    def _terminate(self):
+        self.restarts += 1
+
+    def _initialize(self):
+        pass
+
+    def InputStream(self, **kw):
+        if self.fail:
+            self.fail -= 1
+            raise RuntimeError("Error opening InputStream: Internal PortAudio error")
+        st = FakeStream(self, kw)
+        self.streams.append(st)
+        return st
+
+
+class MicTest(unittest.TestCase):
+    """The helper's microphone with a fake sounddevice and clock: silence is noticed and named, the stream is opened
+    again (PortAudio restarted) on silence or a new default input, with a growing wait. No real microphone."""
+
+    def drive(self, sd, signal, until, device="", default_input=lambda: None):
+        """Run a Mic until until(t, mic) is true; every poll feeds the open stream signal(stream name, t)."""
+        t = [0.0]
+        stop = threading.Event()
+        mic = None
+
+        def wait(_stop, s):
+            t[0] += s
+            live = [st for st in sd.streams if st.open]
+            if live:
+                live[-1].callback([signal(live[-1].name, t[0])], 1, None, None)
+            if until(t[0], mic) or t[0] > 600:
+                stop.set()
+            return stop.is_set()
+        mic = helper.Mic(sd, device, peak=lambda x: max(abs(v) for v in x), default_input=default_input,
+                         clock=lambda: t[0], wait=wait)
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.object(helper.sys, "stderr", io.StringIO()) as err:
+            code = mic.run(stop)
+        evs = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        return code, evs, err.getvalue(), t[0]
+
+    def test_zeros_then_audio_warns_with_the_device_reopens_and_recovers(self):
+        sd = FakeSD(["Pods", "USB Audio"], "Pods")
+        # The Pods go silent (switched to a phone) for 20 s, then come back.
+        code, evs, log, _ = self.drive(sd, lambda name, t: 0.0 if t < 20 else 0.2,
+                                       until=lambda t, mic: t >= 25)
+        kinds = [e["event"] for e in evs]
+        self.assertEqual(kinds, ["ready", "warning", "ready"], evs)
+        self.assertEqual(evs[0]["device"], "Pods")
+        self.assertIn("your mic (Pods) is sending silence", evs[1]["warning"])
+        self.assertTrue(evs[1]["silent"])
+        self.assertGreater(len(sd.streams), 1, "opened again on silence")
+        self.assertGreater(sd.restarts, 0, "PortAudio restarted, so it sees the devices as they are now")
+        self.assertIn("opened 'Pods'", log)
+        self.assertIn("reopening: silence", log)
+        self.assertEqual(code, 0)
+
+    def test_reopens_on_silence_wait_longer_each_time(self):
+        sd = FakeSD(["Pods"], "Pods")
+        opened_at = []
+        real_open = helper.Mic.open
+
+        def spy(mic):
+            opened_at.append(mic.clock())
+            return real_open(mic)
+        with mock.patch.object(helper.Mic, "open", spy):
+            self.drive(sd, lambda name, t: 0.0, until=lambda t, mic: t >= 120)
+        gaps = [b - a for a, b in zip(opened_at, opened_at[1:])]
+        self.assertGreaterEqual(len(gaps), 3)
+        self.assertTrue(all(b >= a for a, b in zip(gaps, gaps[1:])) and gaps[0] < gaps[-1], gaps)
+        self.assertLessEqual(max(gaps), helper.SILENCE_S + helper.REOPEN_MAX_S + 1)
+
+    def test_sound_never_warns(self):
+        sd = FakeSD(["USB Audio"], "USB Audio")
+        _, evs, _, _ = self.drive(sd, lambda name, t: 0.01, until=lambda t, mic: t >= 30)
+        self.assertEqual([e["event"] for e in evs], ["ready"])
+        self.assertEqual(len(sd.streams), 1)
+
+    def test_a_new_default_input_is_followed(self):
+        sd = FakeSD(["Pods", "Webcam"], "Pods")
+        default = {"name": "Pods"}
+
+        def until(t, mic):
+            if t >= 5 and default["name"] == "Pods":
+                sd.default = default["name"] = "Webcam"  # macOS switched its input
+            return t >= 10
+        _, evs, log, _ = self.drive(sd, lambda name, t: 0.1, until, default_input=lambda: default["name"])
+        self.assertEqual([(e["event"], e.get("device")) for e in evs], [("ready", "Pods"), ("ready", "Webcam")])
+        self.assertIn("the default input changed from 'Pods' to 'Webcam'", log)
+        self.assertEqual(sd.restarts, 1)
+
+    def test_a_chosen_input_is_opened_by_its_index_and_never_follows_the_default(self):
+        sd = FakeSD(["Pods", "USB Audio"], "Pods")
+        _, evs, _, _ = self.drive(sd, lambda name, t: 0.1, until=lambda t, mic: t >= 10, device="USB Audio",
+                                  default_input=lambda: "Webcam")
+        self.assertEqual(sd.streams[0].kw["device"], 1)
+        self.assertEqual([(e["event"], e.get("device")) for e in evs], [("ready", "USB Audio")])
+
+    def test_a_chosen_input_that_isnt_there_falls_back_and_says_so(self):
+        sd = FakeSD(["Webcam"], "Webcam")
+        _, evs, _, _ = self.drive(sd, lambda name, t: 0.1, until=lambda t, mic: t >= 2, device="USB Audio")
+        self.assertEqual([e["event"] for e in evs], ["ready", "warning"])
+        self.assertEqual(evs[0]["device"], "Webcam")
+        self.assertIn("USB Audio isn't connected; using Webcam", evs[1]["warning"])
+
+    def test_an_input_that_wont_open_is_tried_again_with_a_wait(self):
+        sd = FakeSD(["Pods"], "Pods")
+        sd.fail = 2
+        _, evs, log, _ = self.drive(sd, lambda name, t: 0.1, until=lambda t, mic: t >= 20)
+        self.assertEqual([e["event"] for e in evs], ["error", "error", "ready"])
+        self.assertIn("couldn't open the microphone (system default)", evs[0]["error"])
+        self.assertEqual(len(sd.streams), 1)
+
+    def test_the_devices_command_lists_inputs_only(self):
+        sd = FakeSD(["Pods", "USB Audio"], "Pods")
+        with mock.patch.dict(sys.modules, {"sounddevice": sd}):
+            evs = events(lambda: helper.cmd_devices(mock.Mock(home="")))
+        self.assertEqual(evs, [{"event": "devices", "devices": ["Pods", "USB Audio"], "default": "Pods"}])
+        self.assertEqual(sd.streams, [], "listing opens no stream")
 
 
 class GuidanceTest(unittest.TestCase):

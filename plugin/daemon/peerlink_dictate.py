@@ -4,7 +4,9 @@
 It listens to the microphone, finds where speech starts and stops (silero VAD), turns each utterance into text with a
 local Whisper (whisper.cpp's whisper-cli), and writes one JSON line per event on stdout for the daemon:
 
-    {"event": "ready"}                            listening
+    {"event": "devices", "devices": [...], ...}   the inputs there are, and the default
+    {"event": "ready", "device": "..."}           listening on that input (again, after a warning)
+    {"event": "warning", "device": "...", ...}    that input sends only silence, or the one asked for isn't there
     {"event": "speech", "id": 3}                  utterance 3 started (the daemon locks its target now)
     {"event": "text", "id": 3, "text": "..."}     it ended, and this is what was said
     {"event": "silence", "id": 3}                 it ended with no words (noise)
@@ -20,7 +22,8 @@ Its own venv (numpy, onnxruntime, sounddevice) is made on first use by `install`
 daemon stays standard-library only. Being its own process also gets it the macOS microphone permission on its own.
 
     peerlink_dictate.py install --home DIR       make DIR/venv and fetch the two models
-    peerlink_dictate.py listen --home DIR        the microphone (run with DIR/venv's python)
+    peerlink_dictate.py listen --home DIR        the microphone (run with DIR/venv's python); --device NAME
+    peerlink_dictate.py devices --home DIR       the inputs there are (opens none)
     peerlink_dictate.py file WAV --home DIR      the same events for a recorded 16 kHz mono WAV
 """
 import argparse
@@ -38,6 +41,7 @@ import urllib.request
 import wave
 
 RATE = 16000
+PAUSE_MS = 1200  # this much quiet ends a sentence: short pauses inside one stay in it
 CHUNK = 512  # silero's window at 16 kHz: 32 ms
 PACKAGES = ("numpy", "onnxruntime", "sounddevice")
 # The exact versions of PACKAGES and everything they need, with every file's sha256: pip installs with --require-hashes.
@@ -85,7 +89,7 @@ class Segmenter:
     the first word isn't clipped.
     """
 
-    def __init__(self, chunk=CHUNK, rate=RATE, speech_prob=0.5, silence_ms=800, min_speech_ms=250, max_ms=30000,
+    def __init__(self, chunk=CHUNK, rate=RATE, speech_prob=0.5, silence_ms=PAUSE_MS, min_speech_ms=250, max_ms=30000,
                  pre_roll_ms=200):
         per = chunk / rate * 1000.0
         self.speech_prob = speech_prob
@@ -322,6 +326,227 @@ def only_helper(home):
     return f
 
 
+# -- The microphone -------------------------------------------------------------------------------------------------
+
+SILENCE_S = 3.0  # this long with nothing but digital silence: the device isn't really sending (earbuds gone to a phone)
+SILENT_PEAK = 2e-5  # below one 16-bit step: exact zeros, or a muted device's dither
+REOPEN_MAX_S = 30
+SYSTEM_DEFAULT = ""  # the --device for "whatever macOS says is the input now"
+
+
+def log(*parts):
+    """One line in helper.log (the daemon sends our stderr there)."""
+    sys.stderr.write(" ".join(str(p) for p in parts) + "\n")
+    sys.stderr.flush()
+
+
+def mac_default_input():
+    """The name of macOS's default input device now, from CoreAudio; None elsewhere or when it can't be read.
+    Reading it opens nothing: no microphone, no prompt."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    except OSError:
+        return None
+
+    class Address(ctypes.Structure):
+        _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
+
+    def code(s):
+        return int.from_bytes(s.encode(), "big")
+
+    get = ca.AudioObjectGetPropertyData
+    get.argtypes = [ctypes.c_uint32, ctypes.POINTER(Address), ctypes.c_uint32, ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+    get.restype = ctypes.c_int32
+    dev, size = ctypes.c_uint32(0), ctypes.c_uint32(4)
+    # kAudioObjectSystemObject, kAudioHardwarePropertyDefaultInputDevice, global scope, main element
+    if get(1, ctypes.byref(Address(code("dIn "), code("glob"), 0)), 0, None, ctypes.byref(size), ctypes.byref(dev)) or not dev.value:
+        return None
+    ref, size = ctypes.c_void_p(), ctypes.c_uint32(ctypes.sizeof(ctypes.c_void_p))
+    if get(dev.value, ctypes.byref(Address(code("lnam"), code("glob"), 0)), 0, None, ctypes.byref(size), ctypes.byref(ref)) or not ref.value:
+        return None
+    try:
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        buf = ctypes.create_string_buffer(512)
+        ok = cf.CFStringGetCString(ref, buf, len(buf), 0x08000100)  # kCFStringEncodingUTF8
+        return buf.value.decode("utf-8", "replace") if ok else None
+    finally:
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease(ref)
+
+
+def input_devices(sd):
+    """[(index, name)] of the devices that can record, as PortAudio sees them now."""
+    out = []
+    for i, dev in enumerate(sd.query_devices()):
+        if dev.get("max_input_channels", 0) > 0:
+            out.append((i, str(dev.get("name") or f"device {i}")))
+    return out
+
+
+def default_input_name(sd):
+    try:
+        return str(sd.query_devices(kind="input").get("name") or "")
+    except Exception:  # noqa: BLE001  (PortAudio: no default input)
+        return ""
+
+
+def refresh(sd):
+    """Start PortAudio again, so it sees devices that came or went and the default as it is now: PortAudio reads
+    them once, when it starts."""
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception as err:  # noqa: BLE001
+        log("couldn't restart PortAudio:", repr(err))
+
+
+class Mic:
+    """The input stream, kept honest: it opens the device asked for (or the system default), notices when that device
+    sends nothing but digital silence for SILENCE_S, or when the default input changes, and opens it again (with
+    PortAudio restarted, so it sees the device list as it is now), waiting longer each time silence persists.
+
+    Events: ready {device} when it opens or sound comes back after a warning; warning {device, warning} when it hears
+    only silence, or the device asked for isn't there; error when it can't open at all. Everything is injected, so
+    the tests drive it with a fake sounddevice and clock: it never needs a real microphone.
+    """
+
+    def __init__(self, sd, device=SYSTEM_DEFAULT, on_audio=None, peak=None, default_input=mac_default_input,
+                 clock=None, wait=None, poll=0.5, silence_s=SILENCE_S, blocksize=CHUNK):
+        import time as _time
+        self.sd = sd
+        self.want = device or SYSTEM_DEFAULT
+        self.on_audio = on_audio or (lambda indata: None)
+        self.peak = peak or (lambda indata: float(abs(indata).max()))
+        self.default_input = default_input
+        self.clock = clock or _time.monotonic
+        self.wait = wait  # wait(stop, seconds) -> True when stopped; stop.wait by default
+        self.poll = poll
+        self.silence_s = silence_s
+        self.blocksize = blocksize
+        self.name = ""
+        self.opened_at = 0.0
+        self.last_sound = None
+        self.warned = False
+        self.reopens = 0  # in a row, without sound between: the wait before the next grows
+        self.opens = 0
+
+    def _sleep(self, stop, s):
+        return self.wait(stop, s) if self.wait else stop.wait(s)
+
+    def pick(self):
+        """(index or None for the default, name, why) for the device to open now."""
+        devices = input_devices(self.sd)
+        if self.want:
+            for i, name in devices:
+                if name == self.want:
+                    return i, name, ""
+            fallback = default_input_name(self.sd)
+            return None, fallback, f"{self.want} isn't connected; using {fallback or 'the system default'}"
+        return None, default_input_name(self.sd), ""
+
+    def callback(self, indata, frames, _time, status):
+        try:
+            level = self.peak(indata)
+        except Exception:  # noqa: BLE001
+            level = 1.0
+        if level > SILENT_PEAK:
+            self.last_sound = self.clock()
+        self.on_audio(indata)
+
+    def open(self):
+        if self.opens:
+            refresh(self.sd)
+        self.opens += 1
+        index, name, why = self.pick()
+        stream = self.sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=self.blocksize,
+                                     device=index, callback=self.callback)
+        stream.start()
+        self.name = name or "the system default input"
+        self.opened_at, self.last_sound = self.clock(), None
+        self.default_at_open = self.default_input() if not self.want else None
+        log("opened", repr(self.name), "(asked for", repr(self.want or "system default") + ")")
+        if not self.warned:
+            emit("ready", device=self.name)
+        if why:
+            emit("warning", device=self.name, warning=why)
+        return stream
+
+    def silent(self):
+        return self.clock() - (self.last_sound if self.last_sound is not None else self.opened_at) >= self.silence_s
+
+    def default_changed(self):
+        if self.want:
+            return False
+        now = self.default_input()
+        return bool(now) and bool(self.default_at_open) and now != self.default_at_open
+
+    def run(self, stop):
+        """Listen until stop is set. 0, or 4 when the microphone never opened at all."""
+        stream, fails = None, 0
+        while not stop.is_set():
+            try:
+                stream = self.open()
+                fails = 0
+            except Exception as err:  # noqa: BLE001  (PortAudio's own types: no device, permission refused)
+                fails += 1
+                emit("error", error=f"couldn't open the microphone ({self.want or 'system default'}): {err}"[:300])
+                log("couldn't open", repr(self.want or "system default") + ":", repr(err))
+                if self._sleep(stop, min(REOPEN_MAX_S, 2 ** fails)):
+                    break
+                continue
+            why = self.watch(stop)
+            try:
+                stream.stop()
+                stream.close()
+            except Exception as err:  # noqa: BLE001
+                log("closing the stream:", repr(err))
+            stream = None
+            if why is None:
+                break
+            log("reopening:", why)
+            if why == "silence":
+                self.reopens += 1
+                if self._sleep(stop, min(REOPEN_MAX_S, 2 ** self.reopens)):
+                    break
+        return 0
+
+    def watch(self, stop):
+        """Until the stream needs opening again: 'silence', 'default changed', or None when stopped."""
+        while not self._sleep(stop, self.poll):
+            if self.last_sound is not None:
+                self.reopens = 0
+                if self.warned:
+                    self.warned = False
+                    log("sound again on", repr(self.name))
+                    emit("ready", device=self.name)
+            if self.default_changed():
+                log("the default input changed from", repr(self.default_at_open), "to", repr(self.default_input()))
+                return "default changed"
+            if self.silent():
+                if not self.warned:
+                    self.warned = True
+                    warning = (f"your mic ({self.name}) is sending silence: check it's connected to this computer, "
+                               "or pick another input in peerlink's web UI, Settings > Voice")
+                    log("silence from", repr(self.name))
+                    emit("warning", device=self.name, warning=warning, silent=True)
+                return "silence"
+        return None
+
+
+def cmd_devices(args):
+    """The inputs there are, for the web UI's choice: {"event": "devices", "devices": [...], "default": name}.
+    Lists them only: no stream is opened."""
+    import sounddevice as sd
+    emit("devices", devices=[name for _, name in input_devices(sd)], default=default_input_name(sd))
+    return 0
+
+
 def cmd_listen(args):
     held = only_helper(args.home)
     if not held:
@@ -340,7 +565,8 @@ def cmd_listen(args):
         return 3
     stop = threading.Event()
     threading.Thread(target=stop_on_eof, args=(stop,), daemon=True).start()
-    seg = Segmenter()
+    seg = Segmenter(silence_ms=int(args.pause * 1000))
+    log("a pause of", f"{args.pause:g}s", "ends a sentence")
     on_end = finish_utterance(model)
     work = []
     worker_wake = threading.Condition()
@@ -358,7 +584,7 @@ def cmd_listen(args):
 
     threading.Thread(target=worker, daemon=True).start()
 
-    def audio(indata, frames, _time, status):
+    def audio(indata):
         pcm = (np.clip(indata[:, 0], -1.0, 1.0) * 32767).astype(np.int16).tobytes()
         for ev in seg.push(pcm, vad(indata[:, 0].astype(np.float32))):
             if ev[0] == "speech":
@@ -370,13 +596,10 @@ def cmd_listen(args):
                     worker_wake.notify()
 
     try:
-        with sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=CHUNK, callback=audio):
-            emit("ready")
-            stop.wait()
-    except Exception as err:  # PortAudio raises its own types; no microphone, or permission refused
-        emit("error", error=f"couldn't open the microphone: {err}"[:300])
-        return 4
-    return 0
+        emit("devices", devices=[name for _, name in input_devices(sd)], default=default_input_name(sd))
+    except Exception as err:  # noqa: BLE001
+        log("couldn't list the inputs:", repr(err))
+    return Mic(sd, args.device, on_audio=audio, peak=lambda x: float(np.abs(x).max())).run(stop)
 
 
 # -- Install --------------------------------------------------------------------------------------------------------
@@ -494,11 +717,14 @@ def cmd_install(args):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="peerlink_dictate")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("install", "listen", "file"):
+    for name in ("install", "listen", "file", "devices"):
         s = sub.add_parser(name)
         s.add_argument("--home", required=True)
         if name == "install":
             s.add_argument("--python", default="")
+        if name == "listen":
+            s.add_argument("--device", default=SYSTEM_DEFAULT, help="the input's name; the system default when empty")
+            s.add_argument("--pause", type=float, default=PAUSE_MS / 1000, help="seconds of quiet that end a sentence")
         if name == "file":
             s.add_argument("wav")
             s.add_argument("--energy", action="store_true", help="the loudness stand-in, not silero")
@@ -506,7 +732,7 @@ def main(argv=None):
             s.add_argument("--whisper", default="", help="the whisper-cli to run")
     args = p.parse_args(argv)
     try:
-        return {"install": cmd_install, "listen": cmd_listen, "file": cmd_file}[args.cmd](args)
+        return {"install": cmd_install, "listen": cmd_listen, "file": cmd_file, "devices": cmd_devices}[args.cmd](args)
     except (OSError, subprocess.SubprocessError, ValueError) as err:
         emit("error", error=str(err)[:300])
         return 2
