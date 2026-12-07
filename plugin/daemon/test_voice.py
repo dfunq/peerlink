@@ -555,6 +555,8 @@ class SupervisorTest(unittest.TestCase):
         voice.tick()
         first = voice._proc[0]
         first.wait(5)
+        # Its "ready" is read on another thread: wait for it, or it can land after the restart below and say running.
+        self.assertTrue(self.until(lambda: voice.state["helper"] == "running"))
         voice.tick()
         self.assertEqual(voice.state["helper"], "restarting")
         self.assertGreater(voice._next_start[0], time.time())
