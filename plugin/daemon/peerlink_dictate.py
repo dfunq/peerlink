@@ -41,6 +41,7 @@ import json
 import math
 import os
 import platform
+import secrets
 import shutil
 import subprocess
 import sys
@@ -325,6 +326,7 @@ for _builds in CUDA_BUILDS.values():
         _b["url"] = WHISPER_RELEASES + _b["version"] + "/" + _b["file"]
 BUILD_MARK = "peerlink-build.json"  # in the build's folder: what was unpacked, written once the zip's sha256 matched
 SERVER_START_S = 180  # a big model on a slow disk takes a while to load
+DEVICE_WAIT_S = 2  # how long the device line may trail a healthy /health
 SMALL_FILE = 16 * 1000 * 1000  # files up to this size are checked by sha256 at every start; bigger ones by size
 
 
@@ -429,7 +431,7 @@ def install_gpu(home, kind=None, system=None, arch=None, step=None):
         check_space(bin_dir(home), build["bytes"] * 3, "the CUDA build")
         fetch(build["url"], zip_path, build["sha256"],
               lambda done, total: step(f"fetching whisper.cpp's CUDA build: {done * 100 // (total or build['bytes'])}% "
-                                       f"of {mb} MB"))
+                                       f"of {mb} MB"), size=build["bytes"])
         step("unpacking whisper.cpp's CUDA build")
         unpack(zip_path, build, build_dir(home, build))
     except (OSError, ValueError, zipfile.BadZipFile) as err:
@@ -461,17 +463,23 @@ def free_port():
 class GpuServer:
     """whisper-server from the CUDA build, on 127.0.0.1 only, for as long as the helper runs: the model is loaded
     once. Its output goes to helper.log, and its 'using <device> backend' line says what it really runs on: a server
-    that found no GPU is stopped (RuntimeError), so the CPU is used the usual way instead."""
+    that found no GPU is stopped (RuntimeError), so the CPU is used the usual way instead.
 
-    def __init__(self, server, model, start_s=SERVER_START_S, clock=time.monotonic):
+    whisper-server answers every origin (Access-Control-Allow-Origin: *) with no auth, and its POST /load takes any
+    file path, so a web page could reach it on localhost. Every route sits under a random path, new on each start and
+    never logged: without it each request is a 404. whisper.cpp has no flag that turns /load or CORS off."""
+
+    def __init__(self, server, model, start_s=SERVER_START_S, clock=time.monotonic, device_s=DEVICE_WAIT_S):
         if not os.path.exists(model):
             raise OSError(f"the speech model {os.path.basename(model)} is missing")
         self.port = free_port()
+        self._secret = secrets.token_hex(16)  # 128 bits
+        self._base = f"http://127.0.0.1:{self.port}/{self._secret}"
         self.device = ""
         self.no_gpu = False
-        argv = [server, "-m", model, "--host", "127.0.0.1", "--port", str(self.port), "-l", "en", "-nt",
-                "-t", str(threads())]
-        log("backend: starting", " ".join(argv))
+        argv = [server, "-m", model, "--host", "127.0.0.1", "--port", str(self.port), "--request-path",
+                "/" + self._secret, "-l", "en", "-nt", "-t", str(threads())]
+        log("backend: starting", self.redact(" ".join(argv)))
         self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, errors="replace", cwd=os.path.dirname(server),
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -491,6 +499,13 @@ class GpuServer:
                 self.close()
                 raise RuntimeError(f"whisper-server wasn't ready after {start_s}s")
             time.sleep(0.25)
+        # The device line comes from another thread and may trail /health by a moment.
+        end = clock() + device_s
+        while not (self.device or self.no_gpu) and self.proc.poll() is None and clock() < end:
+            time.sleep(0.05)
+        if self.no_gpu:
+            self.close()
+            raise RuntimeError("whisper-server found no GPU")
         if not self.device.upper().startswith("CUDA"):
             self.close()
             raise RuntimeError(f"whisper-server is running on {self.device or 'no GPU it named'}, not CUDA")
@@ -498,17 +513,21 @@ class GpuServer:
     def _read(self):
         import re
         for line in self.proc.stdout:
-            line = line.rstrip()
+            line = self.redact(line.rstrip())
             log("whisper-server:", line)
             m = re.search(r"whisper_backend_init_gpu: using (\S+) backend", line)
             if m and not self.device:
                 self.device = m.group(1)
-            if "whisper_backend_init_gpu: no GPU found" in line:
+            # A device it names and then fails to start is no GPU either.
+            if re.search(r"whisper_backend_init_gpu: (no GPU found|failed to initialize \S+ backend)", line):
                 self.no_gpu = True
+
+    def redact(self, text):
+        return str(text).replace(self._secret, "<request-path>")
 
     def _healthy(self):
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2) as r:
+            with urllib.request.urlopen(self._base + "/health", timeout=2) as r:
                 return r.status == 200
         except (OSError, ValueError):
             return False  # loading the model (503), or not listening yet
@@ -527,15 +546,15 @@ class GpuServer:
             f'Content-Type: audio/wav\r\n\r\n'.encode(), wav,
             f'\r\n--{sep}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson'
             f'\r\n--{sep}--\r\n'.encode()])
-        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/inference", data=body, method="POST",
+        req = urllib.request.Request(self._base + "/inference", data=body, method="POST",
                                      headers={"Content-Type": f"multipart/form-data; boundary={sep}"})
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
                 answer = json.loads(r.read().decode("utf-8", "replace"))
         except (OSError, ValueError) as err:
-            raise RuntimeError(f"whisper-server failed: {err}") from err
+            raise RuntimeError(self.redact(f"whisper-server failed: {err}")) from err
         if "error" in answer:
-            raise RuntimeError(f"whisper-server failed: {answer['error']}")
+            raise RuntimeError(self.redact(f"whisper-server failed: {answer['error']}"))
         return clean_text(str(answer.get("text") or ""))
 
     def alive(self):
@@ -1099,7 +1118,8 @@ def check_space(folder, size, what):
 def fetch(url, dest, sha256, progress=None, size=0):
     """url to dest, put in place only when its sha256 is the one expected: until then whatever was at dest stays.
     progress(done, total) is called as it comes, at most a few times a second. With size (the pinned bytes), the
-    disk's free space is checked first, and a disk too full for it is refused before anything is fetched."""
+    disk's free space is checked first, and a disk too full for it is refused before anything is fetched; a response
+    longer than size is cut off there and refused, so it can't fill the disk before the checksum is checked."""
     if size:
         check_space(os.path.dirname(dest) or ".", size, os.path.basename(dest))
     tmp = dest + ".part"
@@ -1108,6 +1128,8 @@ def fetch(url, dest, sha256, progress=None, size=0):
             total = int(r.headers.get("Content-Length") or 0)
             done, said = 0, 0.0
             for block in iter(lambda: r.read(1 << 20), b""):
+                if size and done + len(block) > size:
+                    raise ValueError(f"{os.path.basename(dest)} was longer than its pinned {size} bytes: not installed")
                 f.write(block)
                 done += len(block)
                 if progress and time.monotonic() - said >= 0.5:

@@ -311,7 +311,9 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   `nvidia-smi`) on Windows x64: there the install also fetches whisper.cpp's own CUDA build (whisper.cpp v1.9.2,
   `whisper-cublas-12.4.0-bin-x64.zip`, about 670 MB), from its GitHub release at that fixed version, checks its sha256
   before unpacking it, and puts it in `~/.peerlink/dictate/bin`, never anywhere system-wide. The helper then runs it as
-  `whisper-server` on 127.0.0.1, one process for as long as it listens, so the model loads once. A build that is
+  `whisper-server` on 127.0.0.1, one process for as long as it listens, so the model loads once. whisper-server answers any web page
+  and has no sign-in, so every route it serves sits under a random 128-bit path made new on each start and never
+  written to a log: a page that finds the port gets only 404s. A build that is
   missing, doesn't match its checksum, won't start or finds no GPU leaves Whisper on the CPU, and `dictate/helper.log`
   says why on its `backend:` lines. whisper.cpp ships no CUDA build for Linux, so Linux stays on the CPU. Updating
   peerlink keeps the build: one an earlier version installed stays in use until a newer pinned one is fetched.

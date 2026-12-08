@@ -11,6 +11,8 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import urllib.error
+import urllib.request
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -92,6 +94,15 @@ class InstallTest(unittest.TestCase):
         self.assertIn("backend: the CUDA build wasn't installed", log)
         self.assertIn("Whisper runs on the CPU", log)
         self.assertEqual(os.listdir(os.path.join(self.home, "bin")), [], "nothing unpacked, nothing left behind")
+
+    def test_a_response_longer_than_the_pin_is_cut_off_and_never_kept(self):
+        zp, sha = make_zip(self.src, FILES)
+        build = {**build_for(zp, sha), "bytes": 10}
+        with self.pin(build):
+            (backend, why), _, _ = self.install()
+        self.assertEqual(backend, "CPU")
+        self.assertIn("longer than its pinned 10 bytes", why)
+        self.assertEqual(os.listdir(os.path.join(self.home, "bin")), [], "no partial file is left")
 
     def test_a_file_that_would_leave_the_build_folder_is_refused(self):
         zp, sha = make_zip(self.src, {**FILES, "Release/../../evil.exe": b"x"}, top="")
@@ -200,30 +211,52 @@ class InstallTest(unittest.TestCase):
         self.assertIn("checksum", mark["gpu_why"])
 
 
+# Like whisper-server v1.9.2 (examples/server/server.cpp): every route, /load included, is registered as
+# request_path + route, and anything else is a 404.
 FAKE_SERVER = textwrap.dedent('''
-    import json, os, sys
+    import json, os, sys, threading, time
     from http.server import BaseHTTPRequestHandler, HTTPServer
     mode = open(sys.argv[0] + ".mode").read().strip()
     args = sys.argv[1:]
     port = int(args[args.index("--port") + 1])
+    prefix = args[args.index("--request-path") + 1] if "--request-path" in args else ""
     with open(sys.argv[0] + ".argv", "w") as f:
         json.dump(args, f)
     if mode == "exit":
         sys.exit(1)
-    print("whisper_backend_init_gpu: " + ("no GPU found" if mode == "nogpu" else "using CUDA0 backend"), flush=True)
+    print("the request path is " + prefix, flush=True)  # a server line that names it must not reach the log
+
+    def device():
+        if mode == "late":
+            time.sleep(0.5)
+        print("whisper_backend_init_gpu: " + ("no GPU found" if mode == "nogpu" else "using CUDA0 backend"), flush=True)
+        if mode == "failinit":
+            print("whisper_backend_init_gpu: failed to initialize CUDA0 backend", flush=True)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
+        def route(self):
+            return self.path[len(prefix):] if self.path.startswith(prefix + "/") else None
+
         def do_GET(self):
-            self.send_response(200 if self.path == "/health" else 404)
+            self.send_response(200 if self.route() == "/health" else 404)
             self.end_headers()
             self.wfile.write(b'{"status":"ok"}')
 
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            ok = self.path == "/inference" and b'name="file"' in body and b"RIFF" in body and b"json" in body
+            if self.route() not in ("/inference", "/load"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            if self.route() == "/load":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"Load was successful!")
+                return
+            ok = b'name="file"' in body and b"RIFF" in body and b"json" in body
             self.send_response(200)
             self.end_headers()
             self.wfile.write(json.dumps({"text": " hello from the gpu"} if ok else {"error": "bad request"}).encode())
@@ -231,7 +264,9 @@ FAKE_SERVER = textwrap.dedent('''
             if mode == "die":  # answers one utterance, then dies
                 os._exit(0)
 
-    HTTPServer(("127.0.0.1", port), H).serve_forever()
+    server = HTTPServer(("127.0.0.1", port), H)
+    threading.Thread(target=device, daemon=True).start()
+    server.serve_forever()
 ''')
 
 
@@ -277,6 +312,57 @@ class ServerTest(unittest.TestCase):
             argv = json.load(f)
         self.assertEqual(argv[argv.index("--host") + 1], "127.0.0.1", "never listens beyond this machine")
         self.assertEqual(argv[argv.index("-m") + 1], self.model)
+
+    def argv(self):
+        with open(self.server + ".py.argv") as f:
+            return json.load(f)
+
+    def post(self, port, path):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=b"x", method="POST",
+                                     headers={"Content-Type": "multipart/form-data; boundary=b"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as err:
+            err.close()
+            return err.code
+
+    def test_every_route_sits_under_a_random_path_that_is_new_on_each_start_and_never_logged(self):
+        self.mode("ok")
+        paths = []
+        for _ in range(2):
+            engine, _, log = self.engine()
+            try:
+                self.assertEqual(engine.backend, "CUDA")
+                path = self.argv()[self.argv().index("--request-path") + 1]
+                paths.append(path)
+                self.assertRegex(path, r"^/[0-9a-f]{32}$", "128 random bits")
+                self.assertEqual(quiet(engine, PCM)[0], "hello from the gpu", "the client goes through it")
+                port = engine.server.port
+                # What a web page could send: it doesn't know the path, so nothing it reaches does anything.
+                self.assertEqual(self.post(port, "/load"), 404)
+                self.assertEqual(self.post(port, "/inference"), 404)
+                self.assertEqual(self.post(port, path + "/load"), 200, "the stand-in does route the real path")
+            finally:
+                engine.close()
+            self.assertNotIn(path[1:], log)
+            self.assertIn("--request-path /<request-path>", log)
+            self.assertIn("whisper-server: the request path is /<request-path>", log)
+        self.assertNotEqual(paths[0], paths[1])
+
+    def test_a_device_line_that_trails_health_still_counts(self):
+        self.mode("late")
+        engine, _, _ = self.engine()
+        try:
+            self.assertEqual((engine.backend, engine.server.device), ("CUDA", "CUDA0"))
+        finally:
+            engine.close()
+
+    def test_a_gpu_that_fails_to_initialize_leaves_the_cpu(self):
+        self.mode("failinit")
+        engine, _, _ = self.engine()
+        self.assertEqual(engine.backend, "CPU")
+        self.assertIn("found no GPU", engine.why)
 
     def test_a_server_that_wont_start_leaves_the_cpu(self):
         self.mode("exit")
