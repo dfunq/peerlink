@@ -393,11 +393,15 @@ def _still_done(target):
     return agent in AGENT_PROGRAMS and agent == str(target.get("agent") or agent)
 
 
+def _held(target):
+    pl.log("voice", "held back from", target["terminal"], "(no longer done, or another program runs there): queued")
+
+
 def _send_free(target, text, status):
     """Send to an agent whose status is in FREE: idle and working through hc's --if guard, done after _still_done.
     REFUSED when the status changed in between; nothing was typed."""
     if status == "done" and not _still_done(target):
-        pl.log("voice", "held back from", target["terminal"], "(no longer done, or another program runs there): queued")
+        _held(target)
         return REFUSED
     return send(target, text, only_if=GUARD.get(status))
 
@@ -443,20 +447,31 @@ def _drop(terminal, q, why):
 def _wait_and_send(terminal, poll=None, max_s=None):
     """Hold a queued text until its agent can be typed into (idle, done or working), then send it. A tab that closed meanwhile gets nothing, and an
     agent still blocked after QUEUE_MAX_S gets nothing; both say so (it is never dropped without a word). A send hc
-    refuses because the status changed in between goes back in the queue."""
+    refuses because the status changed in between goes back in the queue. The second look at a done agent is made
+    with the text still queued, so a cancel during it finds the text."""
     poll = QUEUE_POLL_S if poll is None else poll
     deadline = time.monotonic() + (QUEUE_MAX_S if max_s is None else max_s)
+    held = False
     while True:
         status = terminal_status(terminal)
-        if status is None or status in FREE:
+        with _lock:
+            waiting = state["queued"].get(terminal)
+        if not waiting:
+            publish()
+            return None  # cancelled meanwhile
+        if status == "done" and not _still_done(waiting["target"]):
+            if not held:  # once, not at every poll
+                _held(waiting["target"])
+            held = True
+        elif status is None or status in FREE:
             with _lock:
-                q = state["queued"].pop(terminal, None)
+                q = state["queued"].pop(terminal, None) if state["queued"].get(terminal) is waiting else None
             if not q:
                 publish()
-                return None  # cancelled meanwhile
+                return None  # cancelled during the second look; anything queued since has its own waiter
             if status is None:
                 return _drop(terminal, q, "the agent's tab closed")
-            sent = _send_free(q["target"], q["text"], status)
+            sent = send(q["target"], q["text"], only_if=GUARD.get(status))
             if sent is not REFUSED:
                 return sent
             with _lock:  # the status changed between the look and the send: wait again, ahead of anything newer
