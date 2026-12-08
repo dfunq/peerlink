@@ -464,6 +464,18 @@ def agent_session(aid):
     return max(live, key=lambda r: r["last_seen"]) if live else None
 
 
+def same_name_agent(name):
+    """The one live agent going by `name` (any case), or None when none or several do. What an agent's id can't find
+    (it was started again as a fresh session, a new id) is looked for by this: the same name, and only when that is
+    unambiguous. Wherever it runs."""
+    want = str(name or "").lstrip("@").lower()
+    if not want:
+        return None
+    with pl.lock:
+        found = [r for r in pl.sessions.values() if pl.is_live(r) and display_name(r).lower() == want]
+    return found[0] if len(found) == 1 else None
+
+
 def agent_for(rec, old=None):
     """Say which agent this session is, at registration: the named agent it declares, else the one it was already or
     the session it continues was, else the one the daemon started it to be, else a new guest: never one guessed from
@@ -624,6 +636,13 @@ def other_agent_stays(aid, rec):
     return bool(mine) and mine.get("created", 0) < pl.agents[aid].get("seen", 0) and mine.get("name", "").lower() != pl.agents[aid].get("name", "").lower()
 
 
+def fresh_session_of(m, rec):
+    """Whether rec is the fresh session of the agent a held message was for: its agent id isn't running, and rec is the
+    one live agent going by that name."""
+    one = None if pl.agent_session(m.get("agent_id")) else same_name_agent(display_name(rec))
+    return bool(one) and one["id"] == rec["id"]
+
+
 def adopt(rec, old=None, spawn=None):
     """Give rec the messages still queued for sessions that are gone: `old` (one it replaces), or any in its folder.
     `spawn`: the spawn rec is the agent for, whose first prompt waits for it alone."""
@@ -639,7 +658,7 @@ def adopt(rec, old=None, spawn=None):
             # Held for an agent by name (a schedule's run): only that agent takes it, never another in its folder.
             # It knows its agent by id, so one that took the old name doesn't get it and a renamed one does.
             named = sid == f"agent:{display_name(rec).lower()}" and (rec.get("declared") or not pl.named_agent(sid[6:]))
-            box = list(pl.inboxes[sid]) if rec.get("declared") and named else [m for m in pl.inboxes[sid] if (m["agent_id"] == rec.get("agent") if m.get("agent_id") in pl.agents else named)]
+            box = list(pl.inboxes[sid]) if rec.get("declared") and named else [m for m in pl.inboxes[sid] if (m["agent_id"] == rec.get("agent") or (named and fresh_session_of(m, rec)) if m.get("agent_id") in pl.agents else named)]
         elif sid.startswith("spawn:"):
             # A first prompt for the agent a spawn started: that one takes it, found by its tmux pane, else the first
             # new one in that folder.

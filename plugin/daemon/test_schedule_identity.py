@@ -184,6 +184,58 @@ class ScheduleIdentity(unittest.TestCase):
         self.assertNotIn("second start", told[0])
         self.assertEqual(self.launched, [])
 
+    def other_folder_agent(self, aid, sid, name, folder, live=True):
+        self.agent(aid, sid, name, live=live)
+        d.agents[aid]["cwd"] = d.sessions[sid]["cwd"] = folder
+
+    def test_a_fresh_session_of_the_same_name_gets_the_schedule_and_no_second_copy_starts(self):
+        # c33: made for vault (a434), started again by hand as Vault (a963): the schedule follows the name.
+        self.agent("a434", "s-old", "vault", live=False)
+        self.agent("a963", "s-new", "Vault")
+        c = self.schedule("vault", agent_id="a434")
+        sent = self.run_schedule(c)
+        self.assertEqual([m["to"] for m in sent], ["s-new"])
+        self.assertEqual(self.launched, [])
+        self.assertEqual(c["agent_id"], "a963")  # the next run finds it by id
+
+    def test_two_live_agents_of_the_name_in_the_folder_get_no_fallback(self):
+        self.agent("a434", "s-old", "vault", live=False)
+        self.agent("a963", "s-new", "Vault")
+        self.agent("a970", "s-two", "VAULT")
+        c = self.schedule("vault", agent_id="a434")
+        sent = self.run_schedule(c)
+        self.assertEqual([m["to"] for m in sent], ["agent:vault"])
+        self.assertEqual(c["agent_id"], "a434")
+
+    def test_the_same_name_in_another_folder_still_gets_it_and_the_schedules_folder_stays(self):
+        self.agent("a434", "s-old", "vault", live=False)
+        elsewhere = tempfile.mkdtemp(prefix="elsewhere-")
+        self.other_folder_agent("a963", "s-new", "Vault", elsewhere)
+        c = self.schedule("vault", agent_id="a434")
+        sent = self.run_schedule(c)
+        self.assertEqual([m["to"] for m in sent], ["s-new"])
+        self.assertEqual(self.launched, [])
+        self.assertEqual((c["agent_id"], c["folder"]), ("a963", self.folder))
+
+    def test_mail_held_for_a_dead_agent_id_reaches_the_one_same_name_agent(self):
+        self.agent("a434", "s-old", "vault", live=False)
+        c = self.schedule("vault", agent_id="a434")
+        [held] = self.run_schedule(c)
+        self.assertEqual(held["to"], "agent:vault")
+        self.agent("a963", "s-new", "Vault")
+        d.adopt(d.sessions["s-new"])
+        self.assertEqual(d.inboxes.get("s-new"), [held])
+        self.assertNotIn("agent:vault", d.inboxes)
+
+    def test_mail_held_for_a_dead_agent_id_waits_when_two_agents_share_the_name(self):
+        self.agent("a434", "s-old", "vault", live=False)
+        c = self.schedule("vault", agent_id="a434")
+        [held] = self.run_schedule(c)
+        self.agent("a963", "s-new", "Vault")
+        self.agent("a970", "s-two", "vault")
+        d.adopt(d.sessions["s-new"])
+        self.assertEqual(d.inboxes.get("agent:vault"), [held])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.45"
+VERSION = "0.12.46"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -2149,7 +2149,7 @@ def forget_spaces():
 from registry import (adopt, agent_for, agent_kept, agent_number, agent_seen, agent_session,  # noqa: E402,F401
     continuation, declare, display_name, drop_invisible, holds_name, invisible, known_pid,  # noqa: E402,F401
     known_record, load_agents, name_folder, name_holder, name_key, name_poses, name_refused, named_record,  # noqa: E402,F401
-    new_agent_id, other_agent_stays, poses_as_id, post_split, record_holder, remote_name,  # noqa: E402,F401
+    fresh_session_of, new_agent_id, other_agent_stays, same_name_agent, poses_as_id, post_split, record_holder, remote_name,  # noqa: E402,F401
     reserved_id, resolve, restart_notice, running_as, running_elsewhere, runs_where, safe_name, same_folder, save_agents,  # noqa: E402,F401
     spawn_of, split_warning, successor, tell_split, unique_name)  # noqa: E402,F401
 

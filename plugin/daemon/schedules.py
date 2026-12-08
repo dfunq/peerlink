@@ -302,7 +302,9 @@ def schedule_agent(c):
         return pl.live_named(c["agent"])
     aid = c.get("agent_id")
     if aid and aid in pl.agents:
-        return pl.agent_session(aid)
+        # Its id isn't running: a fresh session started under its name (a stuck agent started again) is the one it's
+        # for, when exactly one agent of that name is running, wherever it runs.
+        return pl.agent_session(aid) or pl.same_name_agent(c["agent"])
     own = pl.agent_named(c["agent"])
     if own:
         return own
@@ -332,7 +334,7 @@ def keep_agent(c, rec):
         c["agent"] = rec["declared"]
         c.pop("agent_id", None)
     elif aid in pl.agents:
-        c["agent_id"] = aid
+        c["agent_id"] = aid  # also a fresh session that took the schedule over: the next run finds it by id
     if rec and c.get("agent") and pl.display_name(rec).lower() != c["agent"].lower():
         pl.log("schedule", c["id"], "follows", c["agent"], "renamed", pl.display_name(rec))
         c["agent"] = pl.display_name(rec)
@@ -427,7 +429,8 @@ def fire_schedule(c, now):
         # No folder on it: a gone session's messages go to its folder's other agents, and this one is for this agent only.
         msg["to_cwd"] = ""
     if own:
-        c["folder"] = own.get("cwd") or c["folder"]  # where to start it next time it isn't running
+        if own.get("agent") == c.get("agent_id") or not c.get("agent_id"):
+            c["folder"] = own.get("cwd") or c["folder"]  # where to start it next time it isn't running
         keep_agent(c, own)
         msg["to"], msg["to_name"] = own["id"], pl.display_name(own)
         pl.deliver(own, msg)
