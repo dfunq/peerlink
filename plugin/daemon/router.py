@@ -240,7 +240,7 @@ def route(self, method):
             # holder could read its mail or speak as it.
             pl.log("agent", str(sid)[:80], "refused: a reserved id")
             return self.reply(400, {"error": f"'{str(sid)[:80]}' is reserved: a session id has no ':', '@' or '#' and isn't "
-                                             "user, peerlink, space, lead or a chat's name"})
+                                             "user, peerlink, space, lead, a chat's name or an agent's id (a12)"})
         with pl.lock:
             # A session's id and pid are known to every key holder; only its secret makes the caller that session.
             if not pl.secret_ok(sid, b.get("secret")):

@@ -21,12 +21,19 @@ import peerlinkd as pl
 
 
 def display_name(rec):
+    """What an agent is shown and addressed as. Never something shaped like an agent's id (id_shaped), wherever the
+    name came from (a folder, a herdr tab, a named agent's file, a nickname saved before such names were refused): one
+    is made plainly an agent's, so no name can pass for another agent's id."""
     if rec.get("declared"):
-        return rec["declared"]
-    if rec.get("herdr_name") and pl.config.get("herdr_first"):
-        return rec["herdr_name"]  # its herdr tab's or terminal's name (herdr_wiring.name_for)
-    nick = pl.session_cfg(rec["id"])["nickname"]
-    return safe_name(nick or rec.get("name") or rec["id"])
+        name = rec["declared"]
+    elif rec.get("herdr_name") and pl.config.get("herdr_first"):
+        name = rec["herdr_name"]  # its herdr tab's or terminal's name (herdr_wiring.name_for)
+    else:
+        given = pl.session_cfg(rec["id"])["nickname"] or rec.get("name")
+        if not given:
+            return safe_name(rec["id"])  # its own id: the one id-shaped name that is its own
+        name = safe_name(given)
+    return f"{name}-agent" if id_shaped(name) else name
 
 
 def unique_name(name, sid):
@@ -103,10 +110,16 @@ def resolve(to, spaces=None, sender=None):
     with pl.lock:
         live = [r for r in pl.sessions.values() if pl.is_live(r)]
         linked = pl.links_of(sender)
+        # An exact id first, an agent's (a12) or a session's, then a name, then a session id's start. An agent id
+        # is never taken as the start of a session's id: "a12" for an agent that isn't running is a miss (its mail
+        # waits for it), not some session whose id happens to begin with a12.
+        agent_id = AGENT_ID.fullmatch(to)
         for match in (
-            lambda r: r["id"].lower() == to,
+            # An agent id is compared with agents only: no session id has its shape (reserved_id), and one that got
+            # in some other way must still not receive that agent's mail.
+            lambda r: str(r.get("agent") or "").lower() == to or (not agent_id and r["id"].lower() == to),
             lambda r: display_name(r).lower() == to,
-            lambda r: r["id"].lower().startswith(to),
+            lambda r: not agent_id and r["id"].lower().startswith(to),
         ):
             found = [r for r in live if match(r)]
             hits = [r for r in found if spaces is None or pl.reach(r) & spaces or r.get("agent") in linked]
@@ -123,9 +136,12 @@ def reserved_id(sid):
     """Whether `sid` is an address the daemon uses for a party that isn't a session here, so no caller may register
     under it, read its mail by key or send as it: the user by any of its names, peerlink, the bare words above, and
     any form with ":", "@" or "#" (space:*, lead:*, agent:*, folder:*, discord:*, telegram:*, tg:*, slack:*, teams:*,
-    id@host, discord#channel). Case is ignored. A session's own id (Claude Code's is a UUID) has none of these."""
+    id@host, discord#channel), and an agent's id (a12, read as it looks: "A12", a Cyrillic "а12" or a full-width
+    "ａ１２"), which addresses that agent whatever session it runs in. Case is ignored. A session's own id (Claude
+    Code's is a UUID) has none of these."""
     word = str(sid or "").strip().lower()
-    return not word or word in pl.USER_ALIASES or word in pl.NOT_SESSION_WORDS or any(c in word for c in ":@#")
+    return (not word or word in pl.USER_ALIASES or word in pl.NOT_SESSION_WORDS or any(c in word for c in ":@#")
+            or bool(AGENT_ID.fullmatch(name_key(word))))
 
 
 def invisible(c):
@@ -179,13 +195,23 @@ def remote_name(body):
     return f"{safe_name(name.strip()) if name.strip() else 'agent'}@{host}"
 
 
+AGENT_ID = re.compile(r"a[0-9]+")
+
+
+def id_shaped(name):
+    """Whether `name`, read as it looks (name_key, so "A12", a Cyrillic "а12" or a full-width "ａ１２" count), has the
+    shape of an id: an agent's (a12) or a session's (hex and dashes, eight hex digits or more)."""
+    low = name_key(name)
+    return bool(AGENT_ID.fullmatch(low) or (re.fullmatch(r"[0-9a-f-]+", low) and len(low.replace("-", "")) >= 8))
+
+
 def poses_as_id(name):
-    """Why `name` would pass for an agent's id: it looks like one (hex and dashes, eight hex digits or more), or is
-    the start of a known one, 8 characters or more. resolve() matches a name before an id prefix, so such a name could
-    take messages meant for the agent whose id it is."""
+    """Why `name` would pass for an agent's id: it looks like one (id_shaped: a12, or hex and dashes with eight hex
+    digits or more), or is the start of a known session id, 8 characters or more. A name that could be read as an id
+    could take messages meant for the agent whose id it is."""
     low = str(name or "").strip().lower()
-    if re.fullmatch(r"[0-9a-f-]+", low) and len(low.replace("-", "")) >= 8:
-        return f"'{low}' reads as an agent id"
+    if id_shaped(name):
+        return f"'{drop_invisible(low)}' reads as an agent id"
     if len(low) >= 8 and any(str(sid).lower().startswith(low) for sid in list(pl.sessions)):
         return f"'{low}' is an agent's id"
     return ""

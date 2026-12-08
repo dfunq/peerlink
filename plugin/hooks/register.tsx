@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.44'
+const DAEMON_VERSION = '0.12.45'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -1902,8 +1902,6 @@ async function composeBypassed($: EngineInterface) {
 // SendFile and ListAgents to other sessions, and a native message from another session. SendMessage to the session's
 // own subagents, its teammates or "main" is unchanged. The daemon's own socket deliveries carry the session's mark on
 // their first line, which is taken off before the model reads them.
-// Not Claude Code's crossSessionInbound: "refuse" setting: it turns away every message at the session's messaging
-// socket, whoever sent it, and the daemon writes to that same socket. Only this hook can tell a marked delivery apart.
 const NATIVE_REFUSED = 'peerlink manages this agent: reach other sessions with send_message (list_peers lists them), not Claude Code\'s own cross-session messaging.'
 
 async function ownRecipient($: EngineInterface, to: unknown) {

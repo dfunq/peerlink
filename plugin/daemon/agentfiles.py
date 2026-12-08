@@ -8,13 +8,18 @@ import re
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # Words messages are routed by, and folders agents/ already holds.
+ID_SHAPED = re.compile(r"a[0-9]+")
+HEX = re.compile(r"[0-9a-f-]+")
 RESERVED = {"user", "you", "peerlink", "space", "lead", "everyone", "all", "discord", "telegram", "slack", "teams", "agents", "replies", "guest"}
 KEYS = ("description", "cwd", "space", "leads", "model", "effort", "memory")
 ROLE_MAX = 8000
 
 
 def valid(name):
-    return isinstance(name, str) and bool(NAME.fullmatch(name)) and name not in RESERVED and not name.startswith("guest-")
+    """Whether `name` can be a named agent's: never one shaped like an agent's id (a12) or a session's (hex and
+    dashes, eight hex digits or more), so a file put in the agents folder by hand can't pass for another agent."""
+    return (isinstance(name, str) and bool(NAME.fullmatch(name)) and name not in RESERVED and not name.startswith("guest-")
+            and not ID_SHAPED.fullmatch(name) and not (HEX.fullmatch(name) and len(name.replace("-", "")) >= 8))
 
 
 def path(home, name):
