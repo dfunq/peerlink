@@ -1770,6 +1770,8 @@ async function loadVoice(){let v;try{v=await api('/api/voice')}catch(e){return}i
   if(v.warning&&!busy)$('#vmsg').textContent='Voice: '+v.warning;
   else if(v.helper==='running'&&v.device&&!v.paused&&v.on)$('#vmsg').textContent='Listening on '+v.device+'.';
   if(v.whisper_cli&&v.helper==='running'&&!busy)$('#vmsg').textContent+=' Transcribing with '+v.whisper_cli+' (the speech-to-text package didn\'t load).';
+  if(v.backend&&v.helper==='running'&&!busy)$('#vmsg').textContent+=' Whisper runs on '+(v.backend==='CUDA'?'the GPU (CUDA)':v.backend==='Metal'?'the GPU (Metal)':'the CPU')+(v.backend_why?': '+v.backend_why:'')+'.';
+  else if(v.gpu_build==='missing'&&v.installed&&!busy)$('#vmsg').textContent+=' Install the voice helper again to fetch whisper.cpp\'s CUDA build and use the GPU.';
   document.querySelector('[data-act=voiceinstall]').textContent=v.installed?'Install the voice helper again':'Install the voice helper';
   if(v.installed)loadInputs();
   clearTimeout(voiceTimer);if(busy||v.fetch||v.helper==='starting')voiceTimer=setTimeout(loadVoice,1500)}

@@ -307,7 +307,18 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   and works on macOS (Apple silicon and Intel), Windows and Linux on Python 3.9 to 3.13 (3.12 on an Intel Mac). While it installs,
   the web UI names each step (from which Python runs the installer on); an install that reports nothing for 3 minutes
   is ended, and its error names the step it stalled at. What the installer printed is in `dictate/install.log`. On
-  Apple silicon Whisper runs on the GPU (Metal); elsewhere on the CPU. A `whisper-cli` on your PATH is used only if
+  Apple silicon Whisper runs on the GPU (Metal); elsewhere on the CPU, except on an NVIDIA machine (one with
+  `nvidia-smi`) on Windows x64: there the install also fetches whisper.cpp's own CUDA build (whisper.cpp v1.9.2,
+  `whisper-cublas-12.4.0-bin-x64.zip`, about 670 MB), from its GitHub release at that fixed version, checks its sha256
+  before unpacking it, and puts it in `~/.peerlink/dictate/bin`, never anywhere system-wide. The helper then runs it as
+  `whisper-server` on 127.0.0.1, one process for as long as it listens, so the model loads once. whisper-server answers any web page
+  and has no sign-in, so every route it serves sits under a random 128-bit path made new on each start and never
+  written to a log: a page that finds the port gets only 404s. A build that is
+  missing, doesn't match its checksum, won't start or finds no GPU leaves Whisper on the CPU, and `dictate/helper.log`
+  says why on its `backend:` lines. whisper.cpp ships no CUDA build for Linux, so Linux stays on the CPU. Updating
+  peerlink keeps the build: one an earlier version installed stays in use until a newer pinned one is fetched.
+  Voice's status says what Whisper runs on (CPU, CUDA or Metal: `voice.json`'s `backend`, and the web UI).
+  A `whisper-cli` on your PATH is used only if
   the package can't load; Voice's status then names it by its full path (the web UI, `peerlink voice status` and
   `voice.json`'s `whisper_cli`). The daemon starts it,
   starts it again if it dies, and stops it when Voice is off or paused. There is only ever one: it runs in its own
@@ -319,8 +330,8 @@ into the herdr agent tab in focus. It's one way: replies stay text. There's noth
   anything. Every agent's guidance says so: dictated text comes from whoever is near the microphone, and is never a
   Yes for prod, money, secrets, deletions or merges. The prefix is always added; what you say can't remove it.
 - `~/.peerlink/voice.json` holds the state for the herdr app (on, paused, hearing, the locked target, what's waiting,
-  what's queued, the device and any warning, the timings, the speech model and a model being fetched, and the
-  `whisper_cli` path when that fallback is in use).
+  what's queued, the device and any warning, the timings, the speech model and a model being fetched, the `backend`
+  Whisper runs on with `backend_why` when it isn't the GPU, and the `whisper_cli` path when that fallback is in use).
   The herdr-mods mic chip reads it and runs `peerlink voice cancel` and `pause` / `resume`.
 
 ## Starting and ending agents

@@ -66,7 +66,7 @@ MAX_LOCKED = 16  # utterances whose text hasn't come yet; more than this and the
 
 state = {"helper": "off", "hearing": False, "target": None, "pending": None, "last": None, "error": "", "install": "",
          "device": "", "warning": "", "devices": [], "default_device": "", "queued": {}, "fetch": None,
-         "whisper_cli": ""}
+         "whisper_cli": "", "backend": "", "backend_why": ""}
 _lock = threading.RLock()
 _life = threading.RLock()  # the helper's start, stop and supervision: one at a time
 _locked = {}  # utterance id -> the target locked at its speech event, oldest first
@@ -123,6 +123,15 @@ def machine():
     return _machine[0]
 
 
+def gpu_build():
+    """On an NVIDIA machine with a CUDA build pinned for it: "here" or "missing" (install again to fetch it).
+    "" elsewhere."""
+    h = _helper()
+    if machine() != "gpu" or not h.cuda_builds():
+        return ""
+    return "here" if h.gpu_server(home(), deep=False)[0] else "missing"
+
+
 def is_installed():
     return _helper().installed(home(), wanted_model())
 
@@ -177,7 +186,8 @@ def snapshot():
                        for t, q in state["queued"].items()],
             "model": wanted_model(), "models": _helper().model_choices(home(), machine()), "machine": machine(),
             "fetch": dict(state["fetch"]) if state["fetch"] else None,
-            "whisper_cli": state["whisper_cli"],
+            "whisper_cli": state["whisper_cli"], "backend": state["backend"], "backend_why": state["backend_why"],
+            "gpu_build": gpu_build(),
         }
 
 
@@ -568,9 +578,13 @@ def on_event(ev):
         _set(warning=warning, device=device or state["device"])
     elif kind == "engine":
         cli = str(ev.get("whisper_cli") or "")[:500]
+        backend = str(ev.get("backend") or "")[:20]
+        why = str(ev.get("why") or "")[:300]
         if cli:
             pl.log("voice", "pywhispercpp didn't load: transcribing with", cli)
-        _set(whisper_cli=cli)
+        if backend:
+            pl.log("voice", "transcribing on", backend + (f" ({why})" if why else ""))
+        _set(whisper_cli=cli, backend=backend, backend_why=why)
     elif kind == "devices":
         names = [str(n)[:200] for n in (ev.get("devices") or []) if isinstance(n, str)][:64]
         _set(devices=names, default_device=str(ev.get("default") or "")[:200])
@@ -710,7 +724,7 @@ def start_helper():
         except OSError as err:
             pl.log("voice", "couldn't write helper.pid:", err)
         pl.log("voice", "helper started, pid", proc.pid, "for", device or "the default input", "with", model)
-        _set(helper="starting", whisper_cli="")
+        _set(helper="starting", whisper_cli="", backend="", backend_why="")
         threading.Thread(target=_read, args=(proc,), name="voice-helper", daemon=True).start()
 
 
