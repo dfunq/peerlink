@@ -2,11 +2,13 @@
 """peerlink-dictate: the optional voice helper the daemon starts when Voice is on.
 
 It listens to the microphone, finds where speech starts and stops (silero VAD), turns each utterance into text with a
-local Whisper (whisper.cpp, in this process through pywhispercpp; a whisper-cli on PATH only when that package can't
-load), and writes one JSON line per event on stdout for the daemon:
+local Whisper (whisper.cpp: on an NVIDIA machine its pinned CUDA build, kept running as whisper-server; otherwise in
+this process through pywhispercpp; a whisper-cli on PATH only when that package can't load), and writes one JSON line
+per event on stdout for the daemon:
 
     {"event": "devices", "devices": [...], ...}   the inputs there are, and the default
     {"event": "ready", "device": "..."}           listening on that input (again, after a warning)
+    {"event": "engine", "backend": "CUDA", ...}   what Whisper runs on (CPU, CUDA, Metal), and why not the GPU
     {"event": "warning", "device": "...", ...}    that input sends only silence, or the one asked for isn't there
     {"event": "speech", "id": 3}                  utterance 3 started (the daemon locks its target now)
     {"event": "text", "id": 3, "text": "..."}     it ended, and this is what was said
@@ -22,7 +24,8 @@ It exits when its stdin closes, so it never outlives the daemon. Nothing leaves 
 Its own venv (numpy, onnxruntime, sounddevice, pywhispercpp: wheels for macOS, Windows and Linux, so no compiler, GPU
 or Homebrew) is made on first use by `install`, never in the daemon's Python: the daemon stays standard-library only.
 Being its own process also gets it the macOS microphone permission on its own. On Apple silicon pywhispercpp's wheel
-runs Whisper on the GPU (Metal); elsewhere it runs on the CPU.
+runs Whisper on the GPU (Metal); elsewhere on the CPU, except on an NVIDIA machine where the install also fetched
+whisper.cpp's CUDA build (see CUDA_BUILDS).
 
     peerlink_dictate.py install --home DIR       make DIR/venv and fetch silero and the speech model (--model NAME)
     peerlink_dictate.py model --home DIR         fetch one speech model (--model NAME), with progress events
@@ -33,6 +36,7 @@ runs Whisper on the GPU (Metal); elsewhere it runs on the CPU.
 import argparse
 import array
 import hashlib
+import io
 import json
 import math
 import os
@@ -45,6 +49,7 @@ import threading
 import time
 import urllib.request
 import wave
+import zipfile
 
 RATE = 16000
 PAUSE_MS = 1200  # this much quiet ends a sentence: short pauses inside one stay in it
@@ -262,22 +267,332 @@ class Whisper:
         return clean_text("\n".join(str(getattr(s, "text", s)) for s in segments))
 
 
-def transcriber(model, cli=None):
-    """A function from 16 kHz mono s16 audio to text: whisper.cpp in this process, or the whisper-cli given (tests) or
-    found on PATH when the package can't load. RuntimeError when there is neither."""
-    if cli:
-        return lambda pcm16: transcribe(pcm16, model, cli)
+def _tag(engine, backend, why=""):
+    """Mark an engine with the backend it runs on (CPU, CUDA, Metal) and, for a fallback, why."""
     try:
-        return Whisper(model)
+        engine.backend, engine.why = backend, why
+    except AttributeError:
+        pass
+    return engine
+
+
+def transcriber(model, cli=None, home=None, kind=None):
+    """A function from 16 kHz mono s16 audio to text, tagged with .backend (and .why for a fallback). On an NVIDIA
+    machine with the pinned CUDA build installed in home, that build kept loaded as whisper-server; else whisper.cpp
+    in this process (Metal on Apple silicon, the CPU elsewhere), or the whisper-cli given (tests) or found on PATH
+    when the package can't load. RuntimeError when there is none."""
+    if cli:
+        return _tag(lambda pcm16: transcribe(pcm16, model, cli), "CPU")
+    why = ""
+    if home and (kind or machine()) == "gpu":
+        gpu, why = gpu_engine(home, model)
+        if gpu:
+            return gpu
+        log("backend: the GPU isn't used:", why)
+    try:
+        return _tag(Whisper(model), "Metal" if (kind or machine()) == "apple" else "CPU", why)
     except ImportError as err:
         found = whisper_cli()
         if found:
             log("pywhispercpp didn't load (", repr(err), "): using", found)
             fn = lambda pcm16: transcribe(pcm16, model, found)  # noqa: E731
             fn.cli = found  # the status says which whisper-cli is in use
-            return fn
+            return _tag(fn, "CPU", why)
         raise RuntimeError("the speech-to-text package (pywhispercpp) isn't installed; install the voice helper again "
                            "from the web UI") from err
+
+
+# -- The CUDA build (NVIDIA machines) -------------------------------------------------------------------------------
+#
+# pywhispercpp's wheels run on the CPU on Windows and Linux. On an NVIDIA machine the install also fetches whisper.cpp's
+# own CUDA release build, from its GitHub release at a fixed version, and checks its sha256 before it is unpacked:
+# no "latest", no mirror. It goes in DIR/bin, never anywhere system-wide, and runs as whisper-server, one process
+# for the helper's life, so the model is loaded once. A build that is missing, doesn't match or won't start leaves
+# Whisper on the CPU, and helper.log says why.
+#
+# Newest first, per (sys.platform, platform.machine()). A new pin goes at the front: a build an earlier peerlink
+# installed stays in use until the new one is fetched, so an update never quietly moves a GPU machine to the CPU.
+WHISPER_RELEASES = "https://github.com/ggml-org/whisper.cpp/releases/download/"
+CUDA_BUILDS = {
+    ("win32", "AMD64"): [
+        {"version": "v1.9.2", "file": "whisper-cublas-12.4.0-bin-x64.zip", "bytes": 670611449,
+         "sha256": "443110ddaad70d4290ab2e77179e31cf712035bbc4fad56bb4519a90c917b39c",
+         "top": "Release/", "server": "whisper-server.exe", "dir": "whisper.cpp-v1.9.2-cuda12.4"},
+    ],
+}
+for _builds in CUDA_BUILDS.values():
+    for _b in _builds:
+        _b["url"] = WHISPER_RELEASES + _b["version"] + "/" + _b["file"]
+BUILD_MARK = "peerlink-build.json"  # in the build's folder: what was unpacked, written once the zip's sha256 matched
+SERVER_START_S = 180  # a big model on a slow disk takes a while to load
+SMALL_FILE = 16 * 1000 * 1000  # files up to this size are checked by sha256 at every start; bigger ones by size
+
+
+def cuda_builds(system=None, arch=None):
+    """The pinned CUDA builds for this system, newest first ([] where whisper.cpp ships none: Linux, macOS)."""
+    return CUDA_BUILDS.get((system or sys.platform, arch or platform.machine()), [])
+
+
+def bin_dir(home):
+    return os.path.join(home, "bin")
+
+
+def build_dir(home, build):
+    return os.path.join(bin_dir(home), build["dir"])
+
+
+def build_ok(home, build, deep=True):
+    """The path of build's whisper-server when it is unpacked here from the pinned zip and unchanged since: every file
+    the right size, the small ones (the programs and whisper.cpp's own libraries) the right sha256. '' otherwise.
+    Not deep: its mark only (for the web UI's hint, read often)."""
+    folder = build_dir(home, build)
+    try:
+        with open(os.path.join(folder, BUILD_MARK)) as f:
+            mark = json.load(f)
+        if mark.get("sha256") != build["sha256"] or not isinstance(mark.get("files"), dict):
+            return ""
+        for name, (size, sha) in (mark["files"].items() if deep else ()):
+            path = os.path.join(folder, name)
+            if os.path.getsize(path) != size or (size <= SMALL_FILE and sha256_of(path) != sha):
+                log("backend: the CUDA build's", name, "has changed since it was installed")
+                return ""
+    except (OSError, ValueError, TypeError):
+        return ""
+    server = os.path.join(folder, build["server"])
+    return server if build["server"] in mark["files"] else ""
+
+
+def gpu_server(home, system=None, arch=None, deep=True):
+    """(whisper-server path, build) for the newest pinned CUDA build installed here, or ('', None)."""
+    for build in cuda_builds(system, arch):
+        server = build_ok(home, build, deep)
+        if server:
+            return server, build
+    return "", None
+
+
+def unpack(zip_path, build, dest):
+    """Unpack build's top folder from the zip (already checked) into dest, refusing any path that would leave it.
+    Into dest + '.part' first: dest appears only whole, with its mark."""
+    part = dest + ".part"
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    files = {}
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            for info in z.infolist():
+                name = info.filename
+                if info.is_dir() or not name.startswith(build["top"]):
+                    continue
+                rel = name[len(build["top"]):]
+                parts = rel.replace("\\", "/").split("/")
+                if not rel or len(parts) != 1 or parts[0] in ("", ".", "..") or ":" in rel:
+                    raise ValueError(f"the CUDA build has a file it shouldn't: {name!r}")
+                out = os.path.join(part, parts[0])
+                h = hashlib.sha256()
+                with z.open(info) as src, open(out, "wb") as f:
+                    for block in iter(lambda: src.read(1 << 20), b""):
+                        h.update(block)
+                        f.write(block)
+                files[parts[0]] = [os.path.getsize(out), h.hexdigest()]
+        if build["server"] not in files:
+            raise ValueError(f"the CUDA build has no {build['server']}")
+        with open(os.path.join(part, BUILD_MARK), "w") as f:
+            json.dump({"version": build["version"], "file": build["file"], "sha256": build["sha256"], "files": files}, f)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.replace(part, dest)
+    finally:
+        shutil.rmtree(part, ignore_errors=True)
+
+
+def install_gpu(home, kind=None, system=None, arch=None, step=None):
+    """On an NVIDIA machine, fetch and unpack the newest pinned CUDA build into home/bin when it isn't there already.
+    (backend, why): "CUDA" when it is in place, "CPU" with the reason when it isn't. Never raises: anything wrong
+    (no build for this system, a download that doesn't match its sha256, a full disk) leaves Whisper on the CPU."""
+    step = step or (lambda text: None)
+    if (kind or machine()) != "gpu":
+        return "CPU", ""
+    builds = cuda_builds(system, arch)
+    if not builds:
+        why = "whisper.cpp ships no CUDA build for this system"
+        log("backend:", why)
+        return "CPU", why
+    build = builds[0]
+    if build_ok(home, build):
+        return "CUDA", ""
+    os.makedirs(bin_dir(home), exist_ok=True)
+    zip_path = os.path.join(bin_dir(home), build["file"])
+    mb = round(build["bytes"] / 1e6)
+    try:
+        step(f"fetching whisper.cpp's CUDA build {build['version']} ({mb} MB)")
+        # The unpacked build is about twice the zip: room for both, checked before anything is fetched.
+        check_space(bin_dir(home), build["bytes"] * 3, "the CUDA build")
+        fetch(build["url"], zip_path, build["sha256"],
+              lambda done, total: step(f"fetching whisper.cpp's CUDA build: {done * 100 // (total or build['bytes'])}% "
+                                       f"of {mb} MB"))
+        step("unpacking whisper.cpp's CUDA build")
+        unpack(zip_path, build, build_dir(home, build))
+    except (OSError, ValueError, zipfile.BadZipFile) as err:
+        why = f"the CUDA build wasn't installed: {err}"
+        log("backend:", why, "(Whisper runs on the CPU)")
+        step(why + "; Whisper runs on the CPU")
+        return "CPU", why
+    finally:
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
+    for old in builds[1:]:  # older pins, now that the newest is in place
+        shutil.rmtree(build_dir(home, old), ignore_errors=True)
+    log("backend: installed whisper.cpp's CUDA build", build["version"], "in", build_dir(home, build))
+    return "CUDA", ""
+
+
+def free_port():
+    import socket
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+class GpuServer:
+    """whisper-server from the CUDA build, on 127.0.0.1 only, for as long as the helper runs: the model is loaded
+    once. Its output goes to helper.log, and its 'using <device> backend' line says what it really runs on: a server
+    that found no GPU is stopped (RuntimeError), so the CPU is used the usual way instead."""
+
+    def __init__(self, server, model, start_s=SERVER_START_S, clock=time.monotonic):
+        if not os.path.exists(model):
+            raise OSError(f"the speech model {os.path.basename(model)} is missing")
+        self.port = free_port()
+        self.device = ""
+        self.no_gpu = False
+        argv = [server, "-m", model, "--host", "127.0.0.1", "--port", str(self.port), "-l", "en", "-nt",
+                "-t", str(threads())]
+        log("backend: starting", " ".join(argv))
+        self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, errors="replace", cwd=os.path.dirname(server),
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self._out = threading.Thread(target=self._read, daemon=True)
+        self._out.start()
+        end = clock() + start_s
+        while True:
+            if self.proc.poll() is not None:
+                self._out.join(2)
+                raise RuntimeError(f"whisper-server exited ({self.proc.returncode}) before it was ready")
+            if self.no_gpu:
+                self.close()
+                raise RuntimeError("whisper-server found no GPU")
+            if self._healthy():
+                break
+            if clock() > end:
+                self.close()
+                raise RuntimeError(f"whisper-server wasn't ready after {start_s}s")
+            time.sleep(0.25)
+        if not self.device.upper().startswith("CUDA"):
+            self.close()
+            raise RuntimeError(f"whisper-server is running on {self.device or 'no GPU it named'}, not CUDA")
+
+    def _read(self):
+        import re
+        for line in self.proc.stdout:
+            line = line.rstrip()
+            log("whisper-server:", line)
+            m = re.search(r"whisper_backend_init_gpu: using (\S+) backend", line)
+            if m and not self.device:
+                self.device = m.group(1)
+            if "whisper_backend_init_gpu: no GPU found" in line:
+                self.no_gpu = True
+
+    def _healthy(self):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2) as r:
+                return r.status == 200
+        except (OSError, ValueError):
+            return False  # loading the model (503), or not listening yet
+
+    def __call__(self, pcm16):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            w.writeframes(pcm16)
+        wav = buf.getvalue()
+        sep = "peerlink" + os.urandom(8).hex()
+        body = b"".join([
+            f'--{sep}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n'
+            f'Content-Type: audio/wav\r\n\r\n'.encode(), wav,
+            f'\r\n--{sep}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson'
+            f'\r\n--{sep}--\r\n'.encode()])
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/inference", data=body, method="POST",
+                                     headers={"Content-Type": f"multipart/form-data; boundary={sep}"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                answer = json.loads(r.read().decode("utf-8", "replace"))
+        except (OSError, ValueError) as err:
+            raise RuntimeError(f"whisper-server failed: {err}") from err
+        if "error" in answer:
+            raise RuntimeError(f"whisper-server failed: {answer['error']}")
+        return clean_text(str(answer.get("text") or ""))
+
+    def alive(self):
+        return self.proc.poll() is None
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(5)
+
+
+class GpuEngine:
+    """The CUDA server, falling back for good to whisper.cpp on the CPU if it dies mid-session (logged, and said in the
+    engine event the daemon reads), so dictation keeps working."""
+
+    backend = "CUDA"
+    why = ""
+
+    def __init__(self, server, model):
+        self.model = model
+        self.server = GpuServer(server, model)
+        self.cpu = None
+
+    def __call__(self, pcm16):
+        if self.cpu is None:
+            try:
+                return self.server(pcm16)
+            except RuntimeError as err:
+                if self.server.alive():
+                    raise
+                log("backend: whisper-server stopped (", err, "): falling back to the CPU")
+                self.cpu = transcriber(self.model)  # the CPU engine; raises if there is none
+                self.backend, self.why = "CPU", "whisper-server stopped"
+                emit("engine", whisper_cli=getattr(self.cpu, "cli", ""), backend=self.backend, why=self.why)
+        return self.cpu(pcm16)
+
+    def close(self):
+        self.server.close()
+
+
+def gpu_engine(home, model, system=None, arch=None):
+    """(engine, '') on the CUDA build when it is installed and starts on the GPU; (None, why) otherwise."""
+    server, build = gpu_server(home, system, arch)
+    if not server:
+        if not cuda_builds(system, arch):
+            return None, "whisper.cpp ships no CUDA build for this system"
+        return None, "the CUDA build isn't installed: install the voice helper again from the web UI"
+    try:
+        engine = GpuEngine(server, model)
+    except (RuntimeError, OSError) as err:
+        return None, f"the CUDA build didn't start: {err}"
+    log("backend: CUDA (", engine.server.device, ") through whisper.cpp", build["version"], "whisper-server")
+    return engine, ""
 
 
 def transcribe(pcm16, model, cli=None):
@@ -380,8 +695,16 @@ def cmd_file(args):
             emit("utterance", id=uid, ms=int(len(ch) * CHUNK / RATE * 1000))
     else:
         keep_stdout()
-        on_end = finish_utterance(model_path(args.home, args.model), args.whisper)
-    run_events(chunks, probs, Segmenter(), on_end)
+        engine = transcriber(model_path(args.home, args.model), args.whisper or None, home=args.home)
+        backend, why = getattr(engine, "backend", "CPU"), getattr(engine, "why", "")
+        log("backend:", backend + (f" ({why})" if why else ""))
+        emit("engine", whisper_cli=getattr(engine, "cli", ""), backend=backend, why=why)
+        on_end = finish_utterance(engine)
+    try:
+        run_events(chunks, probs, Segmenter(), on_end)
+    finally:
+        if not args.no_text and hasattr(engine, "close"):
+            engine.close()
     return 0
 
 
@@ -395,7 +718,7 @@ def model_path(home, name=DEFAULT_MODEL):
 
 def machine():
     """What this computer runs Whisper on: "apple" (Apple silicon: pywhispercpp's wheel uses Metal), "gpu" (an NVIDIA
-    driver is here: a CUDA-built whisper-cli can use it) or "cpu"."""
+    driver is here: whisper.cpp's CUDA build can use it, where one is pinned for this system) or "cpu"."""
     if sys.platform == "darwin" and platform.machine() == "arm64":
         return "apple"
     if shutil.which("nvidia-smi"):
@@ -403,7 +726,7 @@ def machine():
     return "cpu"
 
 
-def model_choices(home, kind=None):
+def model_choices(home, kind=None, system=None, arch=None):
     """The models for the web UI: name, size, what it's for, whether it's here, and a hint when this computer is slow
     for it."""
     kind = kind or machine()
@@ -412,8 +735,10 @@ def model_choices(home, kind=None):
         hint = ""
         if m.get("fast_on") == "gpu" and kind == "cpu":
             hint = "needs Apple silicon or a GPU: slow on this computer"
-        elif m.get("fast_on") == "gpu" and kind == "gpu":
-            hint = "uses the GPU only through a CUDA-built whisper-cli; slow on the CPU"
+        elif m.get("fast_on") == "gpu" and kind == "gpu" and not cuda_builds(system, arch):
+            hint = "whisper.cpp has no CUDA build for this system, so it runs on the CPU: slow here"
+        elif m.get("fast_on") == "gpu" and kind == "gpu" and not gpu_server(home, system, arch, deep=False)[0]:
+            hint = "runs on the GPU once the install has fetched whisper.cpp's CUDA build: install the helper again"
         out.append({"name": name, "mb": round(m["bytes"] / 1e6), "about": m["about"], "hint": hint,
                     "here": os.path.exists(model_path(home, name))})
     return out
@@ -687,12 +1012,23 @@ def cmd_listen(args):
         emit("error", error=f"the speech model {args.model} is missing; install the voice helper again from the web UI")
         return 3
     try:
-        engine = transcriber(model)
+        engine = transcriber(model, home=args.home)
     except (RuntimeError, OSError, ValueError) as err:
         emit("error", error=str(err)[:300])
         return 3
-    # Which Whisper runs: in this process, or (when pywhispercpp can't load) the whisper-cli found, by its full path.
-    emit("engine", whisper_cli=getattr(engine, "cli", ""))
+    try:
+        return listen(args, engine, np, sd, vad)
+    finally:
+        if hasattr(engine, "close"):
+            engine.close()  # whisper-server goes with the helper
+
+
+def listen(args, engine, np, sd, vad):
+    # Which Whisper runs and on what: in this process, the CUDA build's whisper-server, or (when pywhispercpp can't
+    # load) the whisper-cli found, by its full path.
+    backend, why = getattr(engine, "backend", "CPU"), getattr(engine, "why", "")
+    log("backend:", backend + (f" ({why})" if why else ""))
+    emit("engine", whisper_cli=getattr(engine, "cli", ""), backend=backend, why=why)
     on_end = finish_utterance(engine)
     log("speech model", args.model)
     stop = threading.Event()
@@ -954,8 +1290,9 @@ def cmd_install(args):
               lambda done, total: emit("install", step=f"fetching the speech model {name}: "
                                                        f"{done * 100 // (total or m['bytes'])}% of {mb} MB"),
               size=m["bytes"])
+    backend, why = install_gpu(home, step=lambda text: emit("install", step=text))
     with open(os.path.join(home, "installed.json"), "w") as f:
-        json.dump({"deps": DEPS_VERSION}, f)
+        json.dump({"deps": DEPS_VERSION, "gpu": backend, "gpu_why": why}, f)
     emit("installed")
     return 0
 
