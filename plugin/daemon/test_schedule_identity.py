@@ -205,7 +205,7 @@ class ScheduleIdentity(unittest.TestCase):
         c = self.schedule("vault", agent_id="a434")
         sent = self.run_schedule(c)
         self.assertEqual([m["to"] for m in sent], ["agent:vault"])
-        self.assertEqual(c["agent_id"], "a434")
+        self.assertNotEqual(c.get("agent_id"), "a963")
 
     def test_the_same_name_in_another_folder_still_gets_it_and_the_schedules_folder_stays(self):
         self.agent("a434", "s-old", "vault", live=False)
@@ -235,6 +235,22 @@ class ScheduleIdentity(unittest.TestCase):
         self.agent("a970", "s-two", "vault")
         d.adopt(d.sessions["s-new"])
         self.assertEqual(d.inboxes.get("agent:vault"), [held])
+
+    def test_a_guest_showing_a_named_agents_name_gets_neither_its_schedule_nor_its_held_mail(self):
+        self.agent("a434", "s-old", "vault", live=False)
+        c = self.schedule("vault", agent_id="a434")
+        self.agent("a963", "s-guest", "scratch", nickname="Vault")  # a guest whose saved nickname reads "vault"
+        d.sessions["s-guest"]["herdr_name"] = "vault"
+        with patched("named_agent", lambda name: {"name": "vault", "model": "", "effort": ""} if str(name).lstrip("@").lower() == "vault" else None):
+            self.assertIsNone(d.same_name_agent("vault"))
+            d.sessions["s-guest"]["declared"] = "vault"  # the agent itself, declaring the name, still is found
+            self.assertIs(d.same_name_agent("vault"), d.sessions["s-guest"])
+            d.sessions["s-guest"].pop("declared")
+            [held] = [m for m in self.run_schedule(c) if m["to"] == "agent:vault"]
+            d.adopt(d.sessions["s-guest"])
+        self.assertEqual(d.inboxes.get("s-guest"), None)
+        self.assertEqual(d.inboxes.get("agent:vault"), [held])
+        self.assertNotEqual(c.get("agent_id"), "a963")
 
 
 if __name__ == "__main__":

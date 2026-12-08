@@ -467,12 +467,16 @@ def agent_session(aid):
 def same_name_agent(name):
     """The one live agent going by `name` (any case), or None when none or several do. What an agent's id can't find
     (it was started again as a fresh session, a new id) is looked for by this: the same name, and only when that is
-    unambiguous. Wherever it runs."""
+    unambiguous. Only sessions registered with this daemon are looked at (remote peers aren't in pl.sessions). A name
+    that belongs to a named agent is its own: only a session declaring it counts, never a guest whose herdr tab or
+    nickname shows the same name."""
     want = str(name or "").lstrip("@").lower()
     if not want:
         return None
+    named = bool(pl.named_agent(want))
     with pl.lock:
-        found = [r for r in pl.sessions.values() if pl.is_live(r) and display_name(r).lower() == want]
+        found = [r for r in pl.sessions.values() if pl.is_live(r) and display_name(r).lower() == want
+                 and (not named or str(r.get("declared") or "").lower() == want)]
     return found[0] if len(found) == 1 else None
 
 
