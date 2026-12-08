@@ -436,8 +436,8 @@ class HeardTest(unittest.TestCase):
         self.sends.flip["t1"] = (1, {"status": "exited", "agent": ""})
         voice.heard("next", self.target)
         self.assertTrue(self.wait_for(lambda: voice.state["queued"].get("t1")))
-        time.sleep(0.3)
-        self.assertGreaterEqual(self.sends.ls_reads, 2, "hc ls was read again before the send")
+        # Read 1 found done, read 2 found it exited; two more are the queue looking again.
+        self.assertTrue(self.wait_for(lambda: self.sends.ls_reads >= 4))
         self.assertEqual(self.sends.argv, [], "nothing typed into the shell left behind")
         self.assertEqual(self.sends.refused, [])
         self.assertTrue(voice.cancel("click"))
@@ -449,9 +449,35 @@ class HeardTest(unittest.TestCase):
         self.sends.flip["t1"] = (1, {"agent": "cursor"})
         voice.heard("next", self.target)
         self.assertTrue(self.wait_for(lambda: voice.state["queued"].get("t1")))
-        time.sleep(0.3)
+        self.assertTrue(self.wait_for(lambda: self.sends.ls_reads >= 6), "the queue keeps looking")
         self.assertEqual(self.sends.argv, [])
         self.assertTrue(voice.cancel("click"))
+
+    def cancel_during_the_second_look(self, still_done):
+        """A queued text whose agent turns done, with a cancel click while hc ls is being read again."""
+        d.config["voice_send_delay"] = 0
+        self.sends.status["t1"] = "blocked"
+        voice.heard("scrap this", self.target)
+        self.assertTrue(self.wait_for(lambda: voice.state["queued"].get("t1")))
+        clicks = []
+        def look(target):
+            if not clicks:
+                clicks.append(voice.cancel("click"))
+            return still_done
+        with mock.patch.object(voice, "_still_done", look):
+            self.sends.status["t1"] = "done"
+            self.assertTrue(self.wait_for(lambda: clicks))
+            time.sleep(0.3)  # no state to wait on: the check is that no send follows
+        self.assertEqual(clicks, [True], "the click found the text")
+        self.assertEqual(self.sends.argv, [])
+        self.assertEqual(voice.state["queued"], {})
+        self.assertTrue(voice.state["last"]["cancelled"])
+
+    def test_cancel_while_a_queued_text_is_being_held_back_drops_it(self):
+        self.cancel_during_the_second_look(still_done=False)
+
+    def test_cancel_just_before_a_queued_text_is_sent_drops_it(self):
+        self.cancel_during_the_second_look(still_done=True)
 
     def test_a_queued_text_rechecks_done_before_its_send(self):
         # Queued behind a dialog; the dialog ends with the turn done, then the agent exits before the send: it
