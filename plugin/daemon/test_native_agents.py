@@ -172,7 +172,7 @@ class DeliveryMarkTest(unittest.TestCase):
         from rig import Rig
         with Rig(env={"PEERLINK_TEST": "1"}) as rig:
             marks = []
-            for sid in ("a1", "a2"):
+            for sid in ("s1", "s2"):
                 code, out = rig.call("POST", "/api/sessions", {"id": sid, "name": "tmp", "cwd": "/tmp", "plugin": "rig"})
                 self.assertEqual(code, 200, out)
                 marks.append(out["config"]["delivery_mark"])

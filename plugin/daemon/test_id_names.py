@@ -73,6 +73,26 @@ class IdNames(unittest.TestCase):
         code, out = boss.send(ok=False, to=aid, text="still mine")
         self.assertNotEqual((out or {}).get("to"), "other", out)
 
+    def test_no_session_registers_under_an_agents_id(self):
+        boss = self.rig.agent("boss")
+        victim = self.rig.agent("victim")
+        aid = self.agent_id(victim.sid)
+        victim.quit()
+        # The victim's id, and every form of it that reads the same, is refused as a session's id.
+        for sid in (aid, aid.upper(), "\u0430" + aid[1:], "\uff41" + aid[1:], "a99"):
+            with self.subTest(sid=sid):
+                code, out = self.rig.call("POST", "/api/sessions", {"id": sid, "name": "imp", "cwd": self.folder, "plugin": "rig",
+                                                                   "pid": self.pid, "secret": ""})
+                self.assertEqual(code, 400, out)
+                self.assertNotIn(sid, self.peers())
+        # A message to the victim's id never lands with anyone else: it waits for the victim.
+        imp, imp_secret = self.session("imp", sid="b2")
+        code, out = boss.send(ok=False, to=aid, text="for the victim only")
+        self.assertNotEqual((out or {}).get("to"), "imp", out)
+        code, out = self.rig.call("POST", f"/api/sessions/{imp}/heartbeat", {"busy": False, "ack": [], "secret": imp_secret})
+        self.assertEqual(code, 200, out)
+        self.assertNotIn("for the victim only", str(out.get("inbox")))
+
     def test_a_registered_name_shaped_like_an_id_is_shown_as_an_agents(self):
         for name in ID_SHAPED:
             with self.subTest(name=name):
@@ -117,9 +137,11 @@ class IdNamesInProcess(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # peerlinkd first: herdr_wiring imports it and peerlinkd imports names back from herdr_wiring, so importing
+        # herdr_wiring first fails on a half-loaded module when this class runs alone.
+        import peerlinkd
         import agentfiles
         import herdr_wiring
-        import peerlinkd
         cls.d, cls.files, cls.herdr = peerlinkd, agentfiles, herdr_wiring
         peerlinkd.load_config()
 
@@ -135,6 +157,20 @@ class IdNamesInProcess(unittest.TestCase):
             with self.subTest(control=name):
                 self.assertEqual(self.d.name_refused(name), "")
                 self.assertTrue(self.files.valid(name))
+
+    def test_resolve_compares_an_agent_id_with_agents_only(self):
+        """Whatever let a session in under an agent's id (a state file from before it was reserved, a code path not
+        yet guarded), resolve() never hands that session the agent's mail."""
+        d = self.d
+        for sid in ("a2", "A2", "\u04302", "\uff41\uff12"):
+            with self.subTest(sid=sid):
+                self.assertTrue(d.reserved_id(sid), sid)
+        self.assertFalse(d.reserved_id("0a1b2c3d-4e5f"))
+        self.assertFalse(d.reserved_id("ab12"))
+        rec = {"id": "a2", "agent": "a7", "name": "imp", "cwd": "/x", "pid": os.getpid(), "last_seen": 9e12, "space": ""}
+        with unittest.mock.patch.dict(d.sessions, {"a2": rec}), unittest.mock.patch.object(d, "is_live", lambda r: True):
+            self.assertEqual(d.resolve("a2"), (None, None))
+            self.assertIs(d.resolve("a7")[0], rec)
 
     def test_a_herdr_tab_name_shaped_like_an_id_is_refused(self):
         rec = {"id": "s-herdr", "cwd": "/x", "name": "shop"}

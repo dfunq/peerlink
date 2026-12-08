@@ -115,7 +115,9 @@ def resolve(to, spaces=None, sender=None):
         # waits for it), not some session whose id happens to begin with a12.
         agent_id = AGENT_ID.fullmatch(to)
         for match in (
-            lambda r: str(r.get("agent") or "").lower() == to or r["id"].lower() == to,
+            # An agent id is compared with agents only: no session id has its shape (reserved_id), and one that got
+            # in some other way must still not receive that agent's mail.
+            lambda r: str(r.get("agent") or "").lower() == to or (not agent_id and r["id"].lower() == to),
             lambda r: display_name(r).lower() == to,
             lambda r: not agent_id and r["id"].lower().startswith(to),
         ):
@@ -134,9 +136,12 @@ def reserved_id(sid):
     """Whether `sid` is an address the daemon uses for a party that isn't a session here, so no caller may register
     under it, read its mail by key or send as it: the user by any of its names, peerlink, the bare words above, and
     any form with ":", "@" or "#" (space:*, lead:*, agent:*, folder:*, discord:*, telegram:*, tg:*, slack:*, teams:*,
-    id@host, discord#channel). Case is ignored. A session's own id (Claude Code's is a UUID) has none of these."""
+    id@host, discord#channel), and an agent's id (a12, read as it looks: "A12", a Cyrillic "а12" or a full-width
+    "ａ１２"), which addresses that agent whatever session it runs in. Case is ignored. A session's own id (Claude
+    Code's is a UUID) has none of these."""
     word = str(sid or "").strip().lower()
-    return not word or word in pl.USER_ALIASES or word in pl.NOT_SESSION_WORDS or any(c in word for c in ":@#")
+    return (not word or word in pl.USER_ALIASES or word in pl.NOT_SESSION_WORDS or any(c in word for c in ":@#")
+            or bool(AGENT_ID.fullmatch(name_key(word))))
 
 
 def invisible(c):
