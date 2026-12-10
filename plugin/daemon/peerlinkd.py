@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.47"
+VERSION = "0.12.48"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -4489,7 +4489,7 @@ def take_inbox(sid, track=False):
                 redelivered.pop(mid, None)
             # While the usage limit holds, or until its turn after it lifts, an agent keeps what it was handed on purpose:
             # handing it out again is noise.
-            held = usage_limit or (lifting and lifting["slots"].get(sid, 0) > now)
+            held = (usage_limit and not probing(sid, now)) or (lifting and lifting["slots"].get(sid, 0) > now)
             again = [] if held else [m for m, ts in mine.values() if now - ts >= redeliver_after(m["id"])]
             spent = [m for m in again if redelivered.get(m["id"], 0) >= REDELIVER_TRIES]
             for m in spent:
@@ -5246,6 +5246,10 @@ LIFT_STAGGER_S = 60
 # When the limit last lifted: a worker's idle stretch starts again from it, since a worker held by the limit could
 # only wait (idle_since). Kept after lifting is cleared.
 limit_lifted = {"at": 0}
+# While the limit holds, once an hour one agent with held work is let through to try it, whatever reset time Claude gave:
+# a turn that goes through lifts the limit. It has LIMIT_PROBE_WINDOW_S to start that turn.
+LIMIT_PROBE_S = 3600
+LIMIT_PROBE_WINDOW_S = 300
 
 
 def hit_limit(rec, body):
@@ -5255,6 +5259,8 @@ def hit_limit(rec, body):
     resets = resets if isinstance(resets, (int, float)) and resets > now else None
     with lock:
         mine = handed.setdefault(rec["id"], {})
+        if probing(rec["id"], now):
+            usage_limit.pop("probe", None)  # it tried and hit again: the next try is an hour on
         back = [m for m in messages if m["id"] in set(map(str, body.get("ids") or []))]
         for m in back:
             mine[m["id"]] = (m, 0)  # handed out again as soon as the limit lifts
@@ -5263,6 +5269,11 @@ def hit_limit(rec, body):
         usage_limit.update({"since": usage_limit.get("since", now), "resets_at": resets or usage_limit.get("resets_at"),
                             "kind": str(body.get("kind") or usage_limit.get("kind") or ""), "by": display_name(rec)})
         chans = [r for r in routes_for(rec.get("cwd", ""), display_name(rec)) if r["channel_id"] != "dm"] or [r for r in discord.get("routes", []) if not external(r["channel_id"])]
+        if fresh:
+            when = f"resets {time.strftime('%a %H:%M', time.localtime(resets))}" if resets else "no reset time given"
+            tell_leads_held(held_by_limit(now), f"The usage limit hit ({when}); one agent tries it every hour.")
+            tell_reporter(f"Usage limit hit {time.strftime('%a %H:%M', time.localtime(now))} by {display_name(rec)} ({when}); "
+                          "agents hold their messages and schedules until it lifts.")
     log("limit", "hit by", display_name(rec), "resets", time.strftime("%H:%M", time.localtime(resets)) if resets else "unknown",
         f"({len(back)} message{'s' if len(back) != 1 else ''} put back)")
     if fresh and chans and chat_ready(chans[0]["channel_id"]):
@@ -5279,11 +5290,70 @@ def hit_limit(rec, body):
     return 200, {"limit": limit_view()}
 
 
+def held_by_limit(now):
+    """What the limit is holding, by the folder of the lead that asked for it: its schedules that are due and the first
+    prompts of its workers. {folder: [line, ...]}. Called with the lock held."""
+    out = {}
+
+    def add(cwd, line):
+        if cwd and line not in out.setdefault(cwd, []):
+            out[cwd].append(line)
+    for c in schedules.values():
+        held = c["status"] == "active" and c.get("next_run") and c["next_run"] <= now
+        if not held:
+            held = any(m.get("schedule") == c["id"] for box in inboxes.values() for m in box)
+        if held:
+            add(c["requester"].get("cwd"), f"schedule {c['id']} for {c.get('agent') or tilde_path(c['folder'])}")
+    for sid, box in inboxes.items():
+        sp = spawns.get(sid[6:]) if sid.startswith("spawn:") and box else None
+        if sp and sp["status"] == "started":
+            add(sp["requester"].get("cwd"), f"first prompt of {sp.get('name') or sp['id']} ({sp['id']})")
+    return out
+
+
+def tell_leads_held(held, text):
+    """Each lead that asked for held work hears which of it is held. Called with the lock held."""
+    for cwd, lines in held.items():
+        task_message(None, cwd, text + " Held for you: " + "; ".join(lines) + ".")
+
+
+def tell_reporter(text):
+    """One line to the agent named in the `limit_report_to` setting, if it is running, for its morning report. Called
+    with the lock held."""
+    name = str(config.get("limit_report_to") or "").strip()
+    boss = agent_named(name) if name else None
+    if boss and boss.get("cwd"):
+        task_message(None, boss["cwd"], text, prefer=boss)
+    elif name:
+        log("limit", name, "isn't running: no line sent")
+
+
+def probing(sid, now):
+    """Whether this agent is the one let through to try the limit. Called with the lock held."""
+    p = usage_limit.get("probe") or {}
+    return p.get("sid") == sid and now < p.get("until", 0)
+
+
+def probe_limit(now):
+    """Once an hour of the limit holding, let one agent with held work try it: its plugin is told the limit is off for
+    it, its inbox is handed over, and a turn that goes through lifts the limit. Called with the lock held."""
+    if not usage_limit or now - usage_limit.get("probed", usage_limit["since"]) < LIMIT_PROBE_S:
+        return
+    cands = [r for r in sessions.values() if is_live(r) and (inboxes.get(r["id"]) or handed.get(r["id"]))]
+    if not cands:
+        return  # nothing to try: it looks again on the next sweep
+    pick = min(cands, key=lambda r: (display_name(r).lower(), r["id"]))
+    usage_limit["probed"] = now
+    usage_limit["probe"] = {"sid": pick["id"], "until": now + LIMIT_PROBE_WINDOW_S}
+    log("limit", "trying it with", display_name(pick))
+
+
 def lift_limit(why):
     with lock:
         if not usage_limit:
             return 200, {"limit": None}
         was = dict(usage_limit)
+        tell_leads_held(held_by_limit(time.time()), f"The usage limit lifted ({why}).")
         usage_limit.clear()
         now = time.time()
         lifting.update({"at": now, "next": now, "slots": {}})
@@ -5298,15 +5368,17 @@ def lift_limit(why):
 
 
 def limit_view():
-    return {k: v for k, v in usage_limit.items() if k != "discord_out"} or None
+    return {k: v for k, v in usage_limit.items() if k not in ("discord_out", "probe", "probed")} or None
 
 
 def limit_for(sid):
     """The limit as this agent's plugin holds to it: the account's while it holds, then, while agents are let go one
     at a time, its own until its turn comes. An agent holding nothing is let go at once. Called with the lock held."""
+    now = time.time()
+    if usage_limit and probing(sid, now):
+        return None
     if usage_limit or not lifting:
         return limit_view()
-    now = time.time()
     slot = lifting["slots"].get(sid)
     if slot is None:
         if not (handed.get(sid) or inboxes.get(sid)):
@@ -6001,6 +6073,7 @@ def reap():
         idle = sweep_idle_workers(now)
         queued = any(x["status"] == "queued" for x in spawns.values())
         lapsed = usage_limit and now >= (usage_limit.get("resets_at") or usage_limit["since"] + LIMIT_FALLBACK_S)
+        probe_limit(now)
         # While the limit holds, a due schedule waits: it runs once the limit lifts.
         due = [] if usage_limit else [c for c in schedules.values() if c["status"] == "active" and c.get("next_run") and c["next_run"] <= now]
         starts = [fire_schedule(c, now) for c in due]

@@ -456,7 +456,10 @@ def route(self, method):
         others = pl.peer_count(sid) + len(pl.config.get("remotes", []))
         with pl.lock:
             held = pl.limit_for(sid)
+            tried = bool(pl.usage_limit) and pl.probing(sid, time.time())
         out = {"name": pl.display_name(rec), "config": cfg, "inbox": inbox, "peer_count": others, "limit": held}
+        if tried:
+            out["probe"] = True  # its limit is off for one try: a turn that goes through lifts it for everyone
         if rec.get("terminate"):
             out["terminate"] = rec["terminate"]
         if rec.get("clear"):
