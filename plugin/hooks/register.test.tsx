@@ -22,7 +22,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
     const body = e.init?.body ? JSON.parse(e.init.body) : undefined
     posted.push({ path, body, search: new URL(e.url).search, headers: e.init?.headers })
     const ok = (data: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(data) } })
-    if (path === '/api/health') return ok({ ok: true, version: '0.12.49', code: posted.some(p => p.path === '/api/shutdown') ? 'new' : state.code })
+    if (path === '/api/health') return ok({ ok: true, version: '0.12.50', code: posted.some(p => p.path === '/api/shutdown') ? 'new' : state.code })
     if (state.forget && path.endsWith('/heartbeat') && 'busy' in body) {
       state.forget = false
       return { value: { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: 'unknown agent; register again' }) } }
@@ -1129,13 +1129,13 @@ test('on a machine whose Python 3 is py -3, as Windows often has, the daemon run
 // The installed copy and the marketplace's, as /peerlink update compares them after Claude Code says it's up to date.
 function copies(on: any, { installed = 'a', market = 'a', hooks = 'same', marketHooks = 'same', source = 'github', sep = '/', entry = undefined as any }) {
   const path = (...p: string[]) => p.join(sep)
-  const installPath = path(sep === '/' ? '' : 'C:', 'x', 'cache', 'peerlink', '0.12.49')
+  const installPath = path(sep === '/' ? '' : 'C:', 'x', 'cache', 'peerlink', '0.12.50')
   const installLocation = path(sep === '/' ? '' : 'C:', 'x', 'marketplaces', 'peerlink')
   engine(on, {
     fingerprint: 'a',
     codeAt: { [`${installPath}/daemon/peerlinkd.py`]: installed, [`${installLocation}/plugin/daemon/peerlinkd.py`]: market },
     files: {
-      '/Users/x/.claude/plugins/installed_plugins.json': JSON.stringify({ version: 2, plugins: { 'peerlink@peerlink': [{ version: '0.12.49', installPath }] } }),
+      '/Users/x/.claude/plugins/installed_plugins.json': JSON.stringify({ version: 2, plugins: { 'peerlink@peerlink': [{ version: '0.12.50', installPath }] } }),
       '/Users/x/.claude/plugins/known_marketplaces.json': JSON.stringify({ peerlink: { source: { source }, installLocation } }),
       [`${installPath}/hooks/register.tsx`]: hooks,
       [`${installLocation}/plugin/hooks/register.tsx`]: marketHooks,
@@ -1615,7 +1615,7 @@ test('a session says which plugin and daemon versions it runs', async ($, on) =>
   on('ui.log', (_: any, e: any) => { logged.push(e.text); return { value: undefined } })
   fakeDaemon(on)
   await $.session.start(START)
-  expect(logged.some(l => l.startsWith('peerlink 0.12.49 · daemon 0.12.49 · web'))).toBe(true)
+  expect(logged.some(l => l.startsWith('peerlink 0.12.50 · daemon 0.12.50 · web'))).toBe(true)
 })
 
 test('two sessions in a lead folder both sit with the parent; the space is listed once', async ($, on) => {
@@ -1656,7 +1656,7 @@ test('an agent is known by its project root, not the folder its shell moved to',
   const reg = daemon.posted.find(p => p.path === '/api/sessions')!.body
   expect(reg.cwd).toBe('/Users/x/r/web')
   expect(reg.name).toBe('web')
-  expect(reg.plugin).toBe('0.12.49')
+  expect(reg.plugin).toBe('0.12.50')
 })
 
 test('an agent registers again under the folder it started in, wherever the host has moved its root since', async ($, on) => {
@@ -1993,7 +1993,7 @@ for (const reason of ['prompt_input_exit', 'other'])
     expect(gone[0].search).toBe(`?reason=${reason}`)
   })
 
-for (const [installed, reloads] of [['0.12.50', true], ['0.12.49', false]] as const)
+for (const [installed, reloads] of [['0.12.51', true], ['0.12.50', false]] as const)
   test(`with ${installed} installed, an agent ${reloads ? 'queues a reload of itself' : 'stays as it is'}`, async ($, on) => {
     const { clock } = engine(on, { installed })
     const daemon = fakeDaemon(on)

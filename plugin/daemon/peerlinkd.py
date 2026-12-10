@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.49"
+VERSION = "0.12.50"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -5577,10 +5577,19 @@ def end_worker(target, sp, how):
 
 
 def tell_hirer(sp, text, wake=False):
-    """A note from peerlink to the agent that hired this worker, or whoever runs in its folder now. Called with the lock held."""
+    """A note from peerlink to the agent that hired this worker. If that agent is gone (its session ended and no live
+    session is the same agent), it goes to the space lead over it, else to whoever runs in its folder now.
+    Called with the lock held."""
     hirer = sp["requester"]
     asker = sessions.get(hirer.get("id") or "")
-    msg = task_message(None, hirer["cwd"], text, prefer=asker if asker and is_live(asker) else successor(hirer["cwd"]))
+    aid = agent_of.get(hirer.get("id") or "")
+    if not (asker and is_live(asker)) and aid:
+        asker = next((r for r in sessions.values() if is_live(r) and agent_of.get(r["id"]) == aid), None)
+    if asker and is_live(asker):
+        prefer = asker
+    else:
+        prefer = lead_over(asker or {"id": hirer.get("id") or "", "cwd": hirer["cwd"]}) or successor(hirer["cwd"])
+    msg = task_message(None, hirer["cwd"], text, prefer=prefer)
     if wake:
         msg["wake"] = True
     return msg
