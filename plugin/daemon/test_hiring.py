@@ -374,6 +374,43 @@ class HiringTest(unittest.TestCase):
         self.assertTrue(d.inboxes["s-lead"][-1].get("wake"))
         self.assertFalse(d.sessions[sid].get("terminate"))
 
+    def hired_by_other(self):
+        """A worker `other` hired, in a space whose lead is `lead`; returns its session id."""
+        d.config["auto_approve_folders"] = ["/x/lead", "/x/other"]
+        status, out = d.request_spawn({"by": "s-other", "dir": self.dirs[0], "purpose": "one ticket", "first_prompt": "Do the ticket",
+                                       "name": "w0", "worker": True})
+        self.assertEqual(status, 200, out)
+        return self.register(out["id"], "w0")
+
+    def test_an_idle_notice_goes_to_the_hiring_agent_alone_while_it_is_live(self):
+        space = d.space_of(d.sessions["s-other"])[0]
+        with unittest.mock.patch.dict(d.config, {"space_leads": {space: {"cwd": "/x/lead", "how": "set"}}}):
+            sid = self.hired_by_other()
+            self.idle_for(sid, d.IDLE_NUDGE_S + 5)
+            d.reap()
+        self.assertEqual(len([t for t in self.told("other") if "has been idle 15m" in t]), 1)
+        self.assertEqual([t for t in self.told("lead") if "has been idle" in t], [])
+        # The retire notice too.
+        self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+        with unittest.mock.patch.dict(d.config, {"space_leads": {space: {"cwd": "/x/lead", "how": "set"}}}):
+            d.reap()
+        self.assertEqual(len([t for t in self.told("other") if "so peerlink retired it" in t]), 1)
+        self.assertEqual([t for t in self.told("lead") if "retired" in t], [])
+
+    def test_an_idle_notice_goes_to_the_space_lead_once_the_hiring_agent_is_gone(self):
+        space = d.space_of(d.sessions["s-other"])[0]
+        with unittest.mock.patch.dict(d.config, {"space_leads": {space: {"cwd": "/x/lead", "how": "set"}}}):
+            sid = self.hired_by_other()
+            d.sessions["s-other"]["last_seen"] = time.time() - 86400
+            self.assertFalse(d.is_live(d.sessions["s-other"]))
+            self.idle_for(sid, d.IDLE_NUDGE_S + 5)
+            d.reap()
+            self.assertEqual(len([t for t in self.told("lead") if "has been idle 15m" in t]), 1)
+            self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+            d.reap()
+        self.assertEqual(len([t for t in self.told("lead") if "so peerlink retired it" in t]), 1)
+        self.assertEqual([t for t in self.told("other") if "idle" in t or "retired" in t], [])
+
     def test_a_worker_idle_30m_is_retired_with_its_summary_left_on_its_task(self):
         sp = self.hire()
         sid = self.register(sp, "w0")
