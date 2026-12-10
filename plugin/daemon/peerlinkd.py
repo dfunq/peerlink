@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.48"
+VERSION = "0.12.49"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -284,6 +284,7 @@ DEFAULT_CONFIG = {
     "voice_input": "",  # the microphone Voice listens to, by name; empty for the system default (it follows a change); set only from the web UI
     "voice_paused": False,  # Voice stays on but the microphone is off (the mic chip in the herdr app)
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
+    "limit_report_to": "",  # the agent, by name, that gets one line when the usage limit hits or lifts, for its morning report
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
     "sessions": {},
@@ -5342,7 +5343,12 @@ def probe_limit(now):
     cands = [r for r in sessions.values() if is_live(r) and (inboxes.get(r["id"]) or handed.get(r["id"]))]
     if not cands:
         return  # nothing to try: it looks again on the next sweep
-    pick = min(cands, key=lambda r: (display_name(r).lower(), r["id"]))
+    # In name order, wrapping round, from the one tried last: a wedged agent doesn't block every later try.
+    key = lambda r: (display_name(r).lower(), r["id"])
+    cands.sort(key=key)
+    last = usage_limit.get("probed_by")
+    pick = next((r for r in cands if last is None or key(r) > tuple(last)), cands[0])
+    usage_limit["probed_by"] = list(key(pick))
     usage_limit["probed"] = now
     usage_limit["probe"] = {"sid": pick["id"], "until": now + LIMIT_PROBE_WINDOW_S}
     log("limit", "trying it with", display_name(pick))
@@ -5368,7 +5374,7 @@ def lift_limit(why):
 
 
 def limit_view():
-    return {k: v for k, v in usage_limit.items() if k not in ("discord_out", "probe", "probed")} or None
+    return {k: v for k, v in usage_limit.items() if k not in ("discord_out", "probe", "probed", "probed_by")} or None
 
 
 def limit_for(sid):

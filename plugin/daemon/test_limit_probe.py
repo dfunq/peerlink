@@ -96,6 +96,41 @@ class LimitProbeTest(unittest.TestCase):
         self.sweep()
         self.assertIsNone(d.limit_for("a-w"))
 
+    def test_the_next_hourly_try_goes_to_the_next_agent_in_name_order_and_wraps(self):
+        self.hit()
+        for sid in ("a-boss", "a-w"):
+            d.handed[sid] = {"m1": ({"id": "m1", "ts": self.now}, self.now)}
+        picked = []
+        for _ in range(3):
+            d.usage_limit["probed"] = time.time() - d.LIMIT_PROBE_S - 1
+            self.sweep()
+            picked.append(d.usage_limit["probe"]["sid"])
+            d.usage_limit["probe"]["until"] = 0  # its window passed without a turn
+        self.assertEqual(picked, ["a-boss", "a-w", "a-boss"])
+
+    def test_limit_report_to_can_be_set_through_the_api(self):
+        import json
+        import router
+        out = {}
+
+        class Handler:
+            path, headers = "/api/config", {}
+            is_local = key_ok = host_ok = same_origin = lambda self: True
+            web_session = remote_ok = lambda self: None
+            acts_as = lambda self, s: True
+
+            def body(self):
+                return {"limit_report_to": "chief"}
+
+            def reply(self, code, data, *a, **k):
+                out.update(code=code, data=data if isinstance(data, dict) else json.loads(data or "{}"))
+        self.assertEqual(d.DEFAULT_CONFIG["limit_report_to"], "")
+        with patched("save_config"), patched("forget_spaces"):
+            d.config["limit_report_to"] = ""
+            router.route(Handler(), "PUT")
+        self.assertEqual(out["code"], 200, out)
+        self.assertEqual(d.config["limit_report_to"], "chief")
+
     def test_with_nothing_held_nobody_is_tried(self):
         self.hit()
         d.usage_limit["since"] = time.time() - d.LIMIT_PROBE_S - 1
