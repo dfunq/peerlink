@@ -5259,6 +5259,8 @@ def hit_limit(rec, body):
     resets = resets if isinstance(resets, (int, float)) and resets > now else None
     with lock:
         mine = handed.setdefault(rec["id"], {})
+        if probing(rec["id"], now):
+            usage_limit.pop("probe", None)  # it tried and hit again: the next try is an hour on
         back = [m for m in messages if m["id"] in set(map(str, body.get("ids") or []))]
         for m in back:
             mine[m["id"]] = (m, 0)  # handed out again as soon as the limit lifts

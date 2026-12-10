@@ -151,6 +151,8 @@ const chased = new Set<string>()
 // The account's usage limit, as the daemon has it: while set, nothing is put to this agent, so what arrives waits
 // here (unacked, so the daemon still has it) instead of starting a turn that would die on it.
 let limit: { resets_at?: number; by?: string } | null = null
+// The daemon lets this agent try the limit: it holds none here, but a turn that goes through lifts it for everyone.
+let probing = false
 // Claude Code commands you asked for on Discord (/peerlink run): one at a time, each when the agent is idle.
 let toRun: { command: string; args: string; by?: string }[] = []
 // The messages the current turn was given, so a turn the limit kills hands them back; and how the API failed it.
@@ -953,6 +955,7 @@ function limitReached($: EngineInterface, hit: { resets_at?: number; kind: strin
   for (const id of given) placed.delete(id)
   midTurn = []
   limit = { resets_at: hit.resets_at }
+  probing = false
   $.ui.log(`peerlink: the usage limit is reached; messages wait here until it lifts${given.length ? ` (${given.length} from that turn put back)` : ''}.`)
   showStatus($)
   void call($, 'POST', `/api/sessions/${sessionId}/limit`, { ...hit, ids: given }).catch(() => undefined)
@@ -966,11 +969,12 @@ async function limitCheck($: EngineInterface, reason: string) {
   const failed = failure
   failure = ''
   if (!sessionId) return false
-  if (reason !== 'error' && reason !== 'aborted' && limit) {
+  if (reason !== 'error' && reason !== 'aborted' && (limit || probing)) {
     // A turn already under way when the limit hit finishes on Claude Code's short grace allowance: that's no sign the
     // account works again, and lifting on it hands every held message out into turns that die at once.
     const windows = (await $.session.usage().catch(() => undefined))?.rateLimits ?? []
     if (windows.some(w => w.percentUsed >= 100)) return false
+    probing = false
     limit = null
     void call($, 'POST', `/api/sessions/${sessionId}/limit`, { lifted: true }).catch(() => undefined)
     return false
@@ -1061,6 +1065,7 @@ async function poll($: EngineInterface) {
   cfg = res.data.config
   myName = res.data.name
   limit = res.data.limit ?? null
+  probing = !!res.data.probe
   await offerFeedback($).catch(() => {})
   const hadPeers = peerCount > 0
   peerCount = Number(res.data.peer_count ?? 0)

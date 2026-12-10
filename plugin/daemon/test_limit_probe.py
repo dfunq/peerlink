@@ -107,6 +107,70 @@ class LimitProbeTest(unittest.TestCase):
         d.usage_limit["probe"] = {"sid": "a-w", "until": 1}
         self.assertNotIn("probe", d.limit_view())
 
+    def route(self, sid, tail, body):
+        """One of a plugin's calls through the real router (router.py), as the session itself."""
+        import json
+        import router
+        out = {}
+
+        class Handler:
+            path, headers = f"/api/sessions/{sid}/{tail}", {}
+            is_local = key_ok = host_ok = same_origin = lambda self: True
+            web_session = remote_ok = lambda self: None
+            acts_as = lambda self, s: True
+
+            def body(self):
+                return body
+
+            def reply(self, code, data, *a, **k):
+                out.update(code=code, data=data if isinstance(data, dict) else json.loads(data or "{}"))
+        with patched("chat_configured", lambda: False):
+            router.route(Handler(), "POST")
+        return out["code"], out["data"]
+
+    def heartbeat(self, sid):
+        code, out = self.route(sid, "heartbeat", {"busy": False, "ack": [], "holding": [], "inbox": False})
+        self.assertEqual(code, 200, out)
+        return out
+
+    def hour_on(self):
+        d.handed["a-w"] = {"m1": ({"id": "m1", "ts": self.now}, self.now)}
+        d.usage_limit["since"] = time.time() - d.LIMIT_PROBE_S - 1
+        self.sweep()
+
+    def test_the_agent_let_through_is_told_so_and_its_turn_going_through_lifts_the_limit_for_everyone(self):
+        self.hit()
+        self.hour_on()
+        mine, other = self.heartbeat("a-w"), self.heartbeat("a-boss")
+        self.assertIsNone(mine["limit"])
+        self.assertTrue(mine["probe"])  # its plugin posts lifted when its turn goes through
+        self.assertTrue(other["limit"])
+        self.assertNotIn("probe", other)
+        code, out = self.route("a-w", "limit", {"lifted": True})
+        self.assertEqual((code, out), (200, {"limit": None}))
+        self.assertFalse(d.usage_limit)
+        self.assertIsNone(self.heartbeat("a-boss")["limit"])
+
+    def test_a_try_that_hits_the_limit_again_stays_held_and_the_next_is_an_hour_later(self):
+        self.hit()
+        self.hour_on()
+        tried = d.usage_limit["probed"]
+        self.assertTrue(self.heartbeat("a-w")["probe"])
+        code, _ = self.route("a-w", "limit", {"resets_at": self.now + 20 * 3600, "kind": "usage", "ids": []})
+        self.assertEqual(code, 200)
+        self.assertTrue(d.usage_limit)
+        hb = self.heartbeat("a-w")
+        self.assertTrue(hb["limit"])  # held again at once, not for the rest of its window
+        self.assertNotIn("probe", hb)
+        self.sweep()
+        self.assertEqual(d.usage_limit["probed"], tried)  # nobody else is let through
+        d.usage_limit["probed"] = time.time() - d.LIMIT_PROBE_S + 5
+        self.sweep()
+        self.assertNotIn("probe", d.usage_limit)  # still under the hour
+        d.usage_limit["probed"] = time.time() - d.LIMIT_PROBE_S - 1
+        self.sweep()
+        self.assertTrue(self.heartbeat("a-w")["probe"])
+
 
 if __name__ == "__main__":
     unittest.main()

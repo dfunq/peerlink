@@ -2193,6 +2193,31 @@ test('send_message passes wake only on an announcement', async ($, on) => {
   expect(sent).toEqual([true, undefined])
 })
 
+test('a turn that goes through while the daemon lets this agent try the limit lifts it for everyone, and one that ends on the grace allowance does not', async ($, on) => {
+  const { clock, limits } = engine(on)
+  mock.session(on)
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  limits.push({ kind: 'five_hour', percentUsed: 100, resetsAt: '2026-10-25T15:00:00Z' })
+  const daemon = fakeDaemon(on, 1, null, [], { wake_delay_s: 0 })
+  await $.session.start(START)
+  await settle()
+  // The daemon holds the limit for the account but lets this agent try: its heartbeat carries no limit and a probe flag.
+  daemon.state.once = { limit: null, probe: true }
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  // The try ends on the grace allowance with the window full: no lift.
+  await $.turn.start({ text: 'try', turnId: 'p1' } as any)
+  await $.turn.complete(TURN)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(daemon.posted.some(p => p.path.endsWith('/limit') && p.body?.lifted)).toBe(false)
+  // The window is open again and the try goes through: the daemon is told to lift it.
+  limits[0].percentUsed = 0
+  await $.turn.start({ text: 'try again', turnId: 'p2' } as any)
+  await $.turn.complete(TURN)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(daemon.posted.some(p => p.path.endsWith('/limit') && p.body?.lifted)).toBe(true)
+})
+
 test('a turn the usage limit kills puts back what it was given, holds new messages, and the next good turn lifts it, but not one ending on the grace allowance', async ($, on) => {
   const { clock, woke, limits } = engine(on)
   mock.session(on)
