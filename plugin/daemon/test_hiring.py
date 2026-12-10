@@ -411,6 +411,49 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(len([t for t in self.told("lead") if "so peerlink retired it" in t]), 1)
         self.assertEqual([t for t in self.told("other") if "idle" in t or "retired" in t], [])
 
+    def test_an_idle_notice_follows_the_hiring_agent_into_a_new_session(self):
+        # The hirer's session ended and the same agent is live again under a new session id, as after /clear.
+        space = d.space_of(d.sessions["s-other"])[0]
+        with unittest.mock.patch.dict(d.config, {"space_leads": {space: {"cwd": "/x/lead", "how": "set"}}}):
+            sid = self.hired_by_other()
+            d.sessions["s-other"]["last_seen"] = time.time() - 86400
+            d.sessions["s-other2"] = {"id": "s-other2", "name": "other", "cwd": "/x/other", "agent": "a-other", "last_seen": time.time()}
+            d.agent_of["s-other2"] = "a-other"
+            self.addCleanup(d.agent_of.pop, "s-other2", None)
+            self.addCleanup(d.sessions.pop, "s-other2", None)
+            self.idle_for(sid, d.IDLE_NUDGE_S + 5)
+            d.reap()
+            self.assertEqual(len([t for t in self.told("other2") if "has been idle 15m" in t]), 1)
+            self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+            d.reap()
+        self.assertEqual(len([t for t in self.told("other2") if "so peerlink retired it" in t]), 1)
+        self.assertEqual([t for t in self.told("other") + self.told("lead") if "idle" in t or "retired" in t], [])
+
+    def test_an_idle_notice_for_a_pruned_hirer_goes_to_its_folder_s_space_lead(self):
+        # No session and no agent_of entry is left for the hirer: only its cwd is known.
+        space = d.space_of(d.sessions["s-other"])[0]
+        with unittest.mock.patch.dict(d.config, {"space_leads": {space: {"cwd": "/x/lead", "how": "set"}}}):
+            sid = self.hired_by_other()
+            d.sessions.pop("s-other")
+            d.agent_of.pop("s-other", None)
+            self.idle_for(sid, d.IDLE_NUDGE_S + 5)
+            d.reap()
+            self.assertEqual(len([t for t in self.told("lead") if "has been idle 15m" in t]), 1)
+            self.idle_for(sid, d.IDLE_RETIRE_S + 5)
+            d.reap()
+        self.assertEqual(len([t for t in self.told("lead") if "so peerlink retired it" in t]), 1)
+
+    def test_an_idle_notice_for_a_pruned_hirer_with_no_lead_goes_to_whoever_runs_in_its_folder(self):
+        sid = self.hired_by_other()
+        d.sessions.pop("s-other")
+        d.agent_of.pop("s-other", None)
+        d.sessions["s-other3"] = {"id": "s-other3", "name": "other3", "cwd": "/x/other", "agent": "a-other3", "last_seen": time.time()}
+        self.addCleanup(d.sessions.pop, "s-other3", None)
+        self.idle_for(sid, d.IDLE_NUDGE_S + 5)
+        d.reap()
+        self.assertEqual(len([t for t in self.told("other3") if "has been idle 15m" in t]), 1)
+        self.assertEqual([t for t in self.told("lead") if "idle" in t], [])
+
     def test_a_worker_idle_30m_is_retired_with_its_summary_left_on_its_task(self):
         sp = self.hire()
         sid = self.register(sp, "w0")
