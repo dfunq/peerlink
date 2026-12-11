@@ -703,13 +703,38 @@ _spent = {}  # hc address -> (first seen spent, its fingerprint then)
 _spent_last = [0.0]
 
 
+def _prog(path):
+    """A program's bare name, any OS: 'C:\\x\\pwsh.exe' -> 'pwsh', '-zsh' -> 'zsh', 'run-claude.cmd' -> 'run-claude'."""
+    prog = re.split(r"[\\/]", str(path or ""))[-1].lstrip("-").lower()
+    return re.sub(r"\.(exe|cmd|bat|ps1)$", "", prog)
+
+
+def _launched(argv):
+    """The program an argv runs, past an `env [-opts] NAME=value ...` in front of it (declared_argv adds one)."""
+    argv = [str(a) for a in argv or []]
+    if argv and _prog(argv[0]) == "env":
+        argv = argv[1:]
+        while argv and (argv[0].startswith("-") or re.match(r"[A-Za-z_][A-Za-z0-9_]*=", argv[0])):
+            argv = argv[2:] if argv[0] in ("-u", "--unset", "-C", "--chdir") else argv[1:]
+    return argv[0] if argv else ""
+
+
+def _wrapper():
+    """The bare name of the PEERLINK_CLAUDE wrapper, '' when none is set or it is claude itself."""
+    name = _prog(os.environ.get("PEERLINK_CLAUDE") or "")
+    return "" if name in ("claude", "node") else name
+
+
 def _shell_in_front(t):
+    """Nothing but a shell is left in front: a shell, the PEERLINK_CLAUDE wrapper that started claude through one
+    (Windows: pwsh -NoExit), or a foreground hc can't name (Windows hc often reports none). Never claude, never
+    another program someone runs there."""
     fg = t.get("foreground") or {}
-    argv = fg.get("argv") or ([] if fg else t.get("argv") or [])
-    prog = os.path.basename(str(argv[0])) if argv else ""
-    prog = prog.lstrip("-").lower()
-    prog = prog[:-4] if prog.endswith(".exe") else prog
-    return prog in SHELLS
+    argv = fg.get("argv") or []
+    if not argv:
+        return True
+    prog = _prog(_launched(argv))
+    return prog in SHELLS or bool(_wrapper()) and prog == _wrapper()
 
 
 def spent_hires(now):
@@ -733,9 +758,13 @@ def spent_hires(now):
             continue
         with pl.lock:
             sp = pl.spawns.get(sid) or {}
-            if sp and (pl.agent_session(pl.spawn_agent(sp)) or now - (sp.get("updated") or 0) < SPENT_IDLE_S):
+            # Only this daemon's own hire, in the very terminal it was started in: hc also lists terminals of other
+            # machines, whose spawn ids are their daemon's, not ours.
+            if not sp or sp.get("hc") != address:
                 continue
-            if any(hc_address(r.get("terminal")) == address for r in pl.sessions.values() if pl.is_live(r, now)):
+            if pl.agent_session(pl.spawn_agent(sp)) or now - (sp.get("updated") or 0) < SPENT_IDLE_S:
+                continue
+            if agent_in(t, now):
                 continue  # an agent still reports from it, whatever runs in front
         mark = (t.get("pid"), (t.get("foreground") or {}).get("pid"), t.get("turn"), t.get("status_ms"))
         seen.add(address)
@@ -764,6 +793,72 @@ def close_spent_hires(now):
             continue
         _spent.pop(address, None)
         pl.log("herdr", "closed", address, name, "of spawn", sid + ": its agent is gone and only a shell was left")
+
+
+def agent_in(t, now=None):
+    """Whether a live agent runs in this hc terminal: its terminal key names it, or its process is the terminal's.
+    Called with the lock held."""
+    address = t.get("address") or ""
+    pids = {int(p) for p in (t.get("pid"), (t.get("foreground") or {}).get("pid")) if p}
+    return any((address and hc_address(r.get("terminal")) == address) or (r.get("pid") and int(r["pid"]) in pids)
+               for r in pl.sessions.values() if pl.is_live(r, now))
+
+
+# A worker's own terminal once its retire is complete. hc run --rm removes it when claude exits, unless the launch
+# keeps a shell open after it (Windows: PEERLINK_CLAUDE as a pwsh -NoExit wrapper), and then nothing would. So once a
+# retired worker's session is gone, its terminal is ended and removed: only the address its spawn was started in, only
+# while hc still labels it with that spawn, and never while any agent is live in it or from the spawn.
+RETIRE_CLOSE_WAIT_S = 5  # claude ends on its own first; hc --rm then takes the terminal itself where it can
+
+
+def retired_hires(rec):
+    """The retired worker spawns whose terminal may be closed now that this session is gone. Called with the lock held."""
+    sid, aid = rec.get("id") or "", rec.get("agent") or ""
+    return [sp["id"] for sp in pl.spawns.values()
+            if sp.get("worker") and sp.get("status") == "retired" and sp.get("hc") and not sp.get("hc_closed")
+            and ((sid and sp.get("agent_id") == sid) or (aid and pl.spawn_agent(sp) == aid))]
+
+
+def _retired_still(spawn_id, now=None):
+    """The spawn, while its terminal may still be closed: a retired worker with no agent live. Lock held."""
+    sp = pl.spawns.get(spawn_id) or {}
+    if not sp.get("worker") or sp.get("status") != "retired" or not sp.get("hc") or sp.get("hc_closed"):
+        return None
+    aid = pl.spawn_agent(sp)
+    if (aid and pl.agent_session(aid)) or any(r.get("id") == sp.get("agent_id") and pl.is_live(r, now) for r in pl.sessions.values()):
+        return None
+    return sp
+
+
+def close_retired_hire(spawn_id, wait=time.sleep):
+    """End and remove a retired worker's terminal, whatever runs in it, once its session is gone (see above). Run in a
+    thread: it waits RETIRE_CLOSE_WAIT_S and asks hc, outside the daemon lock."""
+    wait(RETIRE_CLOSE_WAIT_S)
+    hc = pl.find_hc()
+    with pl.lock:
+        sp = _retired_still(spawn_id)
+        address = sp.get("hc") if sp else ""
+    if not hc or not address:
+        return
+    t = pl.hc_terminal(address)
+    if not t or t.get("address") != address or (t.get("labels") or {}).get("peerlink.spawn") != spawn_id:
+        return  # already gone (hc --rm took it), or the address is another terminal's now
+    with pl.lock:
+        # Looked at again: the lock was let go while hc answered.
+        if not _retired_still(spawn_id) or agent_in(t):
+            return
+    try:
+        subprocess.run([hc, "kill", address], timeout=10, capture_output=True, text=True)
+        subprocess.run([hc, "rm", address], timeout=10, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError) as err:
+        pl.log("herdr", "couldn't close", address, "of retired spawn", spawn_id + ":", repr(err))
+        return
+    with pl.lock:
+        sp = pl.spawns.get(spawn_id)
+        if sp:
+            sp["hc_closed"] = time.time()
+            pl.save_spawns()
+    pl.log("herdr", "closed", address, t.get("name") or "", "of spawn", spawn_id + ": its worker retired")
 
 
 def name_herdr_tab(tab, name):

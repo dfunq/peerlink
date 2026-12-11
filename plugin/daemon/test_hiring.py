@@ -291,6 +291,52 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(d.spawns[sp]["status"], "retired")
         self.assertIn(f"w0 retired, {tid} done.", self.told("lead"))
 
+    def closes_on_exit(self, sid, terms):
+        """The session ends as its plugin says it did after /exit; returns the hc commands peerlink ran then."""
+        ran, started = [], []
+        with patched("hc_terminal", side_effect=lambda a: terms.get(a, {})), patched("find_hc", return_value="/bin/hc"), \
+                unittest.mock.patch.object(d.threading, "Thread", side_effect=lambda target, args, daemon: unittest.mock.Mock(start=lambda: started.append((target, args)))):
+            d.session_gone(sid)
+            with unittest.mock.patch("subprocess.run", side_effect=lambda argv, **_: ran.append(argv[1:]) or unittest.mock.Mock(returncode=0)):
+                for target, args in started:
+                    target(*args, wait=lambda s: None)
+        return ran
+
+    def test_retire_closes_the_worker_s_terminal_even_when_its_wrapper_keeps_a_shell_open(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        d.spawns[sp]["hc"] = "t5"
+        d.sessions[sid]["terminal"] = "hc:t5@40"
+        # Windows: PEERLINK_CLAUDE started claude through pwsh -NoExit, so the shell stays once claude exits.
+        terms = {"t5": {"address": "t5", "state": "live", "pid": 40, "argv": ["pwsh.exe", "-NoExit", "-File", "C:\\x\\run-claude.ps1"],
+                        "foreground": {}, "labels": {"peerlink.spawn": sp}}}
+        self.assertEqual(d.retire(sid, {})[0], 200)
+        self.assertEqual(self.closes_on_exit(sid, terms), [["kill", "t5"], ["rm", "t5"]])
+
+    def test_a_standing_agent_s_terminal_stays_when_its_session_ends(self):
+        status, out = d.request_spawn({"by": "s-lead", "dir": self.dirs[1], "purpose": "standing", "first_prompt": "go", "name": "notes"})
+        self.assertEqual(status, 200, out)
+        sid = self.register(out["id"], "notes")
+        d.spawns[out["id"]]["hc"] = "t6"
+        terms = {"t6": {"address": "t6", "state": "live", "pid": 41, "foreground": {}, "labels": {"peerlink.spawn": out["id"]}}}
+        self.assertEqual(self.closes_on_exit(sid, terms), [])
+
+    def test_a_worker_whose_session_ends_without_a_retire_keeps_its_terminal(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        d.spawns[sp]["hc"] = "t5"
+        terms = {"t5": {"address": "t5", "state": "live", "pid": 40, "foreground": {}, "labels": {"peerlink.spawn": sp}}}
+        self.assertEqual(self.closes_on_exit(sid, terms), [])
+
+    def test_a_retired_worker_s_terminal_stays_while_it_is_live_in_a_new_session(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        d.spawns[sp]["hc"] = "t5"
+        self.assertEqual(d.retire(sid, {})[0], 200)
+        d.sessions["s-w0b"] = dict(d.sessions[sid], id="s-w0b", terminal="hc:t5@40")
+        terms = {"t5": {"address": "t5", "state": "live", "pid": 40, "foreground": {}, "labels": {"peerlink.spawn": sp}}}
+        self.assertEqual(self.closes_on_exit(sid, terms), [])
+
     def gone_agents_mail(self, i=0):
         """An agent that worked in folder i retired, and a message to it came in after."""
         d.agent_of["s-gone"] = "a-gone"
