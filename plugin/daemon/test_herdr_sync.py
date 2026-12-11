@@ -623,15 +623,16 @@ class SpentHireTest(unittest.TestCase):
         self.now = time.time()
         self.terms = {}
         self.ran = []
-        d.spawns["s7"] = {"id": "s7", "status": "started", "updated": self.now - 3600, "agent": "a7"}
+        d.spawns["s7"] = {"id": "s7", "status": "started", "updated": self.now - 3600, "agent": "a7", "hc": "t1"}
         for p in (patched("hc_terminal", side_effect=lambda a: self.terms.get(a, {})), patched("find_hc", return_value="/bin/hc"),
                   patched("log")):
             p.start()
             self.addCleanup(p.stop)
 
     def term(self, address, fg="zsh", spawn="s7", turn=3):
+        argv = fg if isinstance(fg, list) else [fg] if fg else []
         self.terms[address] = {"address": address, "state": "live", "pid": 10, "turn": turn, "status_ms": None, "name": "w-" + spawn,
-                               "foreground": {"argv": [fg], "pid": 11}, "labels": {"peerlink.spawn": spawn} if spawn else {}}
+                               "foreground": {"argv": argv, "pid": 11} if argv else {}, "labels": {"peerlink.spawn": spawn} if spawn else {}}
 
     def run_hc(self, argv, **_):
         self.ran.append(argv[1:])
@@ -663,10 +664,38 @@ class SpentHireTest(unittest.TestCase):
     def test_a_hire_whose_agent_is_live_or_that_just_started_is_left_alone(self):
         d.sessions["x"] = {"id": "x", "agent": "a7", "last_seen": time.time(), "terminal": ""}
         self.term("t1")
-        d.spawns["s8"] = {"id": "s8", "status": "started", "updated": self.now}
+        d.spawns["s8"] = {"id": "s8", "status": "started", "updated": self.now, "hc": "t2"}
         self.term("t2", spawn="s8")
+        d.spawns["s9"] = {"id": "s9", "status": "retired", "updated": self.now - 3600, "hc": "t3"}
         d.sessions["y"] = {"id": "y", "agent": "a9", "last_seen": time.time(), "terminal": "hc:t3@1"}
         self.term("t3", spawn="s9")
+        # Or whose process an agent reports as its own, whatever its terminal key says.
+        d.spawns["s6"] = {"id": "s6", "status": "retired", "updated": self.now - 3600, "hc": "t4"}
+        d.sessions["z"] = {"id": "z", "agent": "a6", "last_seen": time.time(), "terminal": "", "pid": 11}
+        self.term("t4", spawn="s6")
+        self.sweep(0)
+        self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
+
+    def test_a_windows_shell_a_wrapper_or_an_unknown_foreground_is_spent(self):
+        for n, fg in enumerate((["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoExit"], ["CMD.EXE"], None,
+                                ["C:\\tools\\run-claude.cmd"], ["/usr/bin/env", "-u", "X", "PEERLINK_AGENT=", "/bin/zsh"])):
+            spawn = f"s{20 + n}"
+            d.spawns[spawn] = {"id": spawn, "status": "retired", "updated": self.now - 3600, "hc": f"t{20 + n}"}
+            self.term(f"t{20 + n}", fg=fg, spawn=spawn)
+        with mock.patch.dict(os.environ, {"PEERLINK_CLAUDE": "C:\\tools\\run-claude.cmd"}):
+            self.sweep(0)
+            closed = self.sweep(herdr_wiring.SPENT_IDLE_S)
+        self.assertEqual(sorted(a[1] for a in closed if a[0] == "kill"), ["t20", "t21", "t22", "t23", "t24"])
+
+    def test_claude_itself_as_peerlink_claude_is_never_a_wrapper(self):
+        self.term("t1", fg=["C:\\x\\claude.exe"])
+        with mock.patch.dict(os.environ, {"PEERLINK_CLAUDE": "C:\\x\\claude.exe"}):
+            self.sweep(0)
+            self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
+
+    def test_another_machine_s_terminal_or_one_not_started_at_that_address_is_left_alone(self):
+        self.term("t1", spawn="s99")  # a spawn id this daemon never had: another machine's daemon started it
+        self.term("t2")  # s7's label, but s7 was started in t1
         self.sweep(0)
         self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
 
@@ -676,6 +705,82 @@ class SpentHireTest(unittest.TestCase):
         self.term("t1", turn=4)
         self.assertEqual(self.sweep(herdr_wiring.SPENT_IDLE_S), [])
         self.assertEqual(self.sweep(2 * herdr_wiring.SPENT_IDLE_S), [["kill", "t1"], ["rm", "t1"]])
+
+
+class RetiredHireTest(unittest.TestCase):
+    """close_retired_hire: once a retired worker's session is gone, its own terminal is ended and removed whatever runs
+    in it (a pwsh -NoExit wrapper keeps a shell open after claude), and no other terminal ever is."""
+
+    def setUp(self):
+        scratch_home()
+        kept = (dict(d.sessions), dict(d.spawns))
+
+        def restore():
+            d.sessions.clear()
+            d.sessions.update(kept[0])
+            d.spawns.clear()
+            d.spawns.update(kept[1])
+
+        self.addCleanup(restore)
+        d.sessions.clear()
+        d.spawns.clear()
+        self.terms, self.ran = {}, []
+        d.spawns["s7"] = {"id": "s7", "status": "retired", "worker": True, "updated": time.time(), "agent": "a7",
+                          "agent_id": "w7", "hc": "t1"}
+        self.term("t1")
+        for p in (patched("hc_terminal", side_effect=lambda a: self.terms.get(a, {})), patched("find_hc", return_value="/bin/hc"),
+                  patched("log"), patched("save_spawns")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def term(self, address, spawn="s7"):
+        self.terms[address] = {"address": address, "state": "live", "pid": 10, "name": "w-" + spawn,
+                               "argv": ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoExit", "-File", "C:\\tools\\run-claude.ps1"],
+                               "foreground": {"argv": ["pwsh.exe", "-NoExit"], "pid": 11}, "labels": {"peerlink.spawn": spawn}}
+
+    def run_hc(self, argv, **_):
+        self.ran.append(argv[1:])
+        return mock.Mock(returncode=0, stdout="", stderr="")
+
+    def gone(self, sid="w7", agent="a7"):
+        """The worker's session ends (its plugin said so); returns what hc was told to do."""
+        d.sessions[sid] = {"id": sid, "agent": agent, "last_seen": time.time(), "terminal": "hc:t1@10"}
+        started = []
+        with mock.patch.object(d.threading, "Thread", side_effect=lambda target, args, daemon: mock.Mock(start=lambda: started.append(args))):
+            d.session_gone(sid)
+        with mock.patch("subprocess.run", side_effect=self.run_hc):
+            for args in started:
+                herdr_wiring.close_retired_hire(*args, wait=lambda s: None)
+        return self.ran
+
+    def test_a_retired_worker_s_terminal_is_closed_with_its_shell_once_its_session_is_gone(self):
+        self.assertEqual(self.gone(), [["kill", "t1"], ["rm", "t1"]])
+        self.assertTrue(d.spawns["s7"].get("hc_closed"))
+        self.ran.clear()
+        self.assertEqual(self.gone(), [])  # once only
+
+    def test_a_worker_after_clear_closes_it_too(self):
+        self.assertEqual(self.gone(sid="w7b"), [["kill", "t1"], ["rm", "t1"]])
+
+    def test_a_standing_agent_or_a_worker_not_retired_keeps_its_terminal(self):
+        d.spawns["s7"]["worker"] = False
+        self.assertEqual(self.gone(), [])
+        d.spawns["s7"].update(worker=True, status="started")
+        self.assertEqual(self.gone(), [])
+
+    def test_a_terminal_with_an_agent_live_in_it_or_from_the_spawn_is_never_closed(self):
+        d.sessions["x"] = {"id": "x", "agent": "a8", "last_seen": time.time(), "terminal": "hc:t1@10"}
+        self.assertEqual(self.gone(), [])
+        d.sessions["x"].update(terminal="", pid=11)
+        self.assertEqual(self.gone(), [])
+        d.sessions["x"].update(pid=0, agent="a7")
+        self.assertEqual(self.gone(), [])
+
+    def test_an_address_hc_has_given_another_terminal_or_one_already_gone_is_left_alone(self):
+        self.term("t1", spawn="s8")
+        self.assertEqual(self.gone(), [])
+        self.terms.clear()
+        self.assertEqual(self.gone(), [])
 
 
 class HerdrTreeTest(unittest.TestCase):

@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.51"
+VERSION = "0.12.52"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -2607,6 +2607,9 @@ def session_gone(sid):
     waits an hour for the next agent in its folder (adopt() hands it over). A named agent's waits under its name, for
     as long as mail to it does."""
     rec = sessions.pop(sid, None) or {}
+    # A retired worker's terminal goes with it, even when its launch keeps a shell open (close_retired_hire).
+    for spawn_id in retired_hires(rec) if rec else []:
+        threading.Thread(target=close_retired_hire, args=(spawn_id,), daemon=True).start()
     unacked = [m for m, _ in handed.pop(sid, {}).values()]
     box = inboxes.setdefault(sid, [])
     box.extend(m for m in unacked if m not in box)
@@ -4881,7 +4884,7 @@ def tilde_path(p):
 IS_WINDOWS = os.name == "nt"
 
 
-from herdr_wiring import (close_spent_hires, hc_address, herdr_retry, write_herdr_tree, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
+from herdr_wiring import (close_retired_hire, close_spent_hires, hc_address, retired_hires, herdr_retry, write_herdr_tree, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
     lead_terminal, name_herdr_tab, note_herdr_agent, note_herdr_space, start_herdr, sync_doc, sync_soon)  # noqa: E402,F401
 
 
