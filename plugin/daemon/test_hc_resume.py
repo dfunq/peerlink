@@ -32,6 +32,7 @@ def decode(report, token=TOKEN):
 
 
 class Report(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "the resume report is only sent outside Windows, and these POSIX paths aren't absolute there")
     def test_matches_the_published_examples(self):
         # The protocol's own example: the same bytes its reference implementation authenticates.
         got = h.set_report(TOKEN, 74877, ["nvim", "-S", "/home/user/.local/state/nvim/sessions/8f2c1d.vim"], now=1795543200)
@@ -42,6 +43,7 @@ class Report(unittest.TestCase):
         self.assertEqual(h.clear_report(TOKEN, 74877, now=1795543200),
                          b"\x1b]7577;pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\x1b\\")
 
+    @unittest.skipIf(os.name == "nt", "the resume report is only sent outside Windows, and these POSIX paths aren't absolute there")
     def test_set_and_clear_round_trip(self):
         r = decode(h.set_report("tok", 5, ["claude", "--resume", SID], "/Users/x/web"), "tok")
         self.assertEqual((r["pid"], r["argv"], r["cwd"]), ("5", ["claude", "--resume", SID], "/Users/x/web"))
