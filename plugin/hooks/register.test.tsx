@@ -2404,3 +2404,32 @@ test('a session you opened yourself keeps Claude Code native messaging', async (
   expect(ran).toEqual(['billing-api'])
   expect((await $.session.receive({ origin: { kind: 'peer' }, text: 'hello' } as any) as any).text).toBe('hello')
 })
+
+const resumeRuns = (ran: string[][]) => ran.filter(a => a.some(x => x.endsWith('hc_resume.py'))).map(a => a.slice(a.findIndex(x => x.endsWith('hc_resume.py')) + 1))
+
+test('in a Herdr Core terminal the session tells the core how to resume it, again after a /clear, and clears it on /exit only', async ($, on) => {
+  const { clock, ids, ran, proc } = engine(on, { env: { HC_TERMINAL_ID: 't7', OSC7577_TOKEN: 'tok' } })
+  proc.pid = 4242
+  fakeDaemon(on)
+  on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
+  await $.session.start(START)
+  expect(resumeRuns(ran)).toEqual([['set', '4242', 'me-session', expect.any(String)]])
+  // The same session registering again (a daemon restart) doesn't send it twice.
+  ids.current = 'new-session'
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(resumeRuns(ran).at(-1)).toEqual(['set', '4242', 'new-session', expect.any(String)])
+  const n = resumeRuns(ran).length
+  await $.session.end({ reason: 'other', sessionId: 'new-session' } as any)
+  expect(resumeRuns(ran).length).toBe(n) // a signal or shutdown keeps it: that is the reboot
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'new-session' } as any)
+  expect(resumeRuns(ran).at(-1)).toEqual(['clear', '4242'])
+})
+
+test('outside a Herdr Core terminal nothing is reported for resume', async ($, on) => {
+  const { ran, proc } = engine(on, { env: { HC_TERMINAL_ID: 't7' } }) // no OSC7577_TOKEN
+  proc.pid = 4242
+  fakeDaemon(on)
+  await $.session.start(START)
+  expect(resumeRuns(ran)).toEqual([])
+})

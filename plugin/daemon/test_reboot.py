@@ -214,6 +214,31 @@ class AlreadyRunning(unittest.TestCase):
         self.then = lambda: self.live("api", "a2", "s9")  # opened by hand while the first one starts
         self.assertEqual(self.resume(self.saved("web", "a1", "s1"), self.saved("api", "a2", "s2")), ["web"])
 
+    def core_terminal(self, **info):
+        """Herdr Core's terminal t7 as hc gets it, with the herdr launcher found and on."""
+        for name, value in (("hc_address", lambda key: "t7" if key == "hc:t7@1" else ""), ("find_hc", lambda: "/x/hc"),
+                            ("hc_terminal", lambda addr: info)):
+            p = mock.patch.object(d, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_herdr_core_already_brought_it_back_in_its_terminal(self):
+        self.core_terminal(state="live", pid=10, foreground={"pid": 11, "argv": ["claude", "--resume", "s1", "--model", "opus"]})
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", terminal="hc:t7@1"), self.saved("api", "a2", "s2")), ["api"])
+        self.assertEqual(d.resume_ask["note"], "resumed 1; already running 1: web")
+        self.assertTrue(any("herdr core already brought it back in t7" in n for n in self.notes), self.notes)
+
+    def test_a_terminal_core_brought_back_as_a_plain_shell_still_resumes(self):
+        self.core_terminal(state="live", pid=10, foreground={"pid": 10, "argv": ["/bin/zsh", "-l"]})
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", terminal="hc:t7@1")), ["web"])
+
+    def test_core_terminal_that_is_gone_or_runs_something_else_still_resumes(self):
+        self.core_terminal(state="finished", pid=10, foreground={"argv": ["claude"]})
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", terminal="hc:t7@1")), ["web"])
+        self.started.clear()
+        self.core_terminal(state="live", pid=10, foreground={"pid": 11, "argv": ["vim", "claude"]})
+        self.assertEqual(self.resume(self.saved("web", "a1", "s1", terminal="hc:t7@1")), ["web"])
+
     def named(self, *names):
         p = mock.patch.object(d, "named_agent", lambda n: {"name": n} if n in names else None)
         p.start()
