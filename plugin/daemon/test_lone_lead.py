@@ -124,6 +124,18 @@ class LoneLead(unittest.TestCase):
         self.assertEqual([d.leads(d.sessions[s]) for s in ("w1", "w2")], ["", ""])
         self.assertEqual([d.parent_of(d.sessions[s]) for s in ("w1", "w2")], ["", ""])
 
+    def test_a_retiring_worker_back_from_a_clear_never_leads_while_the_lead_changes_session(self):
+        """the lead's session is between two; its worker, retired but still running on a post-/clear session
+        its spawn doesn't name, is the only agent in the lead's folder and must not pass for the lead."""
+        d.config["space_leads"]["apps"] = {"cwd": "/x/site", "how": "only", "agent": "a-apps"}
+        self.live("w1b", "w-1", "/x/site", "apps")
+        d.sessions["w1b"]["agent"] = "a-w1"
+        d.spawns["sp-w1"] = {"id": "sp-w1", "worker": True, "status": "retired", "agent_id": "w1", "agent": "a-w1",
+                             "dir": "/x/site", "updated": time.time()}
+        self.assertIsNone(d.lead_rec("apps"))
+        self.assertEqual(d.leads(d.sessions["w1b"]), "")
+        self.assertEqual(d.parent_of(d.sessions["w1b"]), "")
+
     def test_a_worker_an_older_version_pinned_as_lead_gives_way_to_the_standing_agent(self):
         d.config["space_leads"]["apps"] = {"cwd": "/x/site", "how": "only", "agent": "a-w1"}  # 0.9.118 pinned a worker
         self.live("apps", "apps", "/x/site", "apps")
