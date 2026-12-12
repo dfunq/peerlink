@@ -84,6 +84,14 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("starts no real agents", json.dumps(out))
         self.assertEqual(rig.real_claude_runs(), [])
 
+    @staticmethod
+    def without_paths(text, *paths):
+        """`text` with every temp path (as given, resolved, or with other slashes) removed: mkdtemp's random
+        letters can spell a short agent name, so a name check must not see them."""
+        for p in sorted({q for p in paths for q in (p, os.path.realpath(p), p.replace("\\", "/"), p.replace("/", "\\"))}, key=len, reverse=True):
+            text = text.replace(p, "")
+        return text
+
     def test_a_start_in_a_folder_whose_agent_runs_or_just_left_needs_force(self):
         """A lead lost sight of an agent moved to another space and started a second one in its folder; and a
         restart while the old session was briefly offline resumed its conversation, split in two."""
@@ -101,7 +109,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(code, 409, out)
         # Out of the lead's view: neither the agent nor its space is named.
         self.assertIn("An agent out of your view is running in", out["error"])
-        self.assertNotIn("qa", out["error"].replace(shop, ""))
+        self.assertNotIn("qa", self.without_paths(out["error"], shop, rig.work))
         time.sleep(1.6)  # qa misses its heartbeats: offline, not ended
         for a in (lead, mate):
             a.call("POST", f"/api/sessions/{a.sid}/heartbeat", {"summary": "here", "secret": a.secret})
@@ -109,7 +117,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(code, 409, out)
         self.assertIn("An agent out of your view went offline", out["error"])
         self.assertIn("resume its conversation", out["error"])
-        self.assertNotIn("qa", out["error"].replace(shop, ""))
+        self.assertNotIn("qa", self.without_paths(out["error"], shop, rig.work))
         code, out = mate.call("POST", "/api/spawns", ask)
         self.assertIn("qa (space qa) went offline", out["error"])
         code, out = lead.call("POST", "/api/spawns", {**ask, "force": True})
