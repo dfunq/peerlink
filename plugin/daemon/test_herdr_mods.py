@@ -224,7 +224,9 @@ class OnlyFromYourBrowser(unittest.TestCase):
             self.assertEqual(rig.user("GET", "/api/config")["herdr_mods_source"], "")
 
     def test_the_versions_are_read_by_the_web_ui(self):
-        with Rig(env={"PEERLINK_TEST": "1"}) as rig:
+        # The daemon reads herdr-app's folder: point it at an empty temp one, never at this machine's real install.
+        app = tempfile.mkdtemp(prefix="herdr-app-")
+        with Rig(env={"PEERLINK_TEST": "1", "HERDR_APP_HOME": app}) as rig:
             out = rig.user("GET", "/api/herdr/mods")
             self.assertEqual((out["installed"], out["loaded"], out["restart"]), (None, None, False))
 
