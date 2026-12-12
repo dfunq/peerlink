@@ -143,6 +143,18 @@ class HeardTest(unittest.TestCase):
         voice._locked.clear()
         self.target = voice.resolve_target(view(), doc(), TERMS)
 
+    def hold_window(self):
+        """A send window no stalled runner can outrun: the test fires the send itself with fire()."""
+        d.config["voice_send_delay"] = 60
+
+    def fire(self):
+        """The waiting text's window runs out now."""
+        with voice._lock:
+            pend = voice.state["pending"]
+            pend["until"] = 0
+            pid = pend["id"]
+        voice._due(pid)
+
     def wait_send(self, n=1, timeout=3):
         end = time.time() + timeout
         while len(self.sends.argv) < n and time.time() < end:
@@ -150,9 +162,11 @@ class HeardTest(unittest.TestCase):
         return self.sends.argv
 
     def test_sent_with_the_voice_prefix_after_the_window(self):
+        self.hold_window()
         voice.heard("run the tests", self.target)
         self.assertEqual(self.sends.argv, [], "nothing is sent inside the cancel window")
         self.assertEqual(voice.snapshot()["pending"]["text"], "run the tests")
+        self.fire()
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] run the tests"]])
         self.assertIsNone(voice.state["pending"])
         end = time.time() + 3  # the send is recorded just after hc returns
@@ -161,16 +175,18 @@ class HeardTest(unittest.TestCase):
         self.assertTrue(voice.state["last"]["ok"])
 
     def test_esc_cancels_inside_the_window(self):
+        self.hold_window()
         voice.heard("delete the branch", self.target)
         self.assertTrue(voice.cancel())
-        time.sleep(0.6)
+        time.sleep(0.2)
         self.assertEqual(self.sends.argv, [])
         self.assertTrue(voice.state["last"]["cancelled"])
 
     def test_saying_cancel_cancels(self):
+        self.hold_window()
         voice.heard("delete the branch", self.target)
         voice.heard("Cancel.", self.target)
-        time.sleep(0.6)
+        time.sleep(0.2)
         self.assertEqual(self.sends.argv, [])
 
     def test_a_non_agent_tab_gets_nothing(self):
@@ -191,20 +207,23 @@ class HeardTest(unittest.TestCase):
         self.assertFalse(any("ls -la" in " ".join(a) for a in self.sends.argv), self.sends.argv)
 
     def test_more_speech_to_the_same_tab_joins_and_waits_again(self):
-        # A wider window here: a slow runner can take 0.3 s between two short sleeps.
-        d.config["voice_send_delay"] = 1.5
-        if True:
-            voice.heard("and so", self.target)
-            time.sleep(1.0)
-            voice.heard("my fellow Americans", self.target)
-            time.sleep(1.0)
-            self.assertEqual(self.sends.argv, [], "the window started again: 2 s in, still waiting")
-            self.assertEqual(self.wait_send(timeout=5), [["/bin/hc", "send", "t1", "[voice] and so my fellow Americans"]])
+        self.hold_window()
+        voice.heard("and so", self.target)
+        first = voice.state["pending"]["until"]
+        voice.heard("my fellow Americans", self.target)
+        pend = voice.state["pending"]
+        self.assertEqual(pend["text"], "and so my fellow Americans")
+        self.assertGreaterEqual(pend["until"], first, "the window started again")
+        self.assertEqual(self.sends.argv, [])
+        self.fire()
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] and so my fellow Americans"]])
 
     def test_speech_to_another_tab_sends_the_waiting_one_to_its_own_tab(self):
+        self.hold_window()
         other = voice.resolve_target(view(tab="tb3", pane="pc"), doc(), TERMS)
         voice.heard("first", self.target)
         voice.heard("second", other)
+        self.fire()
         sent = self.wait_send(2)
         self.assertIn(["/bin/hc", "send", "t1", "[voice] first"], sent)
         self.assertIn(["/bin/hc", "send", "t3", "[voice] second"], sent)
@@ -241,6 +260,7 @@ class HeardTest(unittest.TestCase):
         self.assertEqual(voice._locked, {})
 
     def test_interleaved_speech_and_text_in_order(self):
+        self.hold_window()
         # speech1, speech2, text1, text2: the order the helper writes them when you speak again during transcribing.
         with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
             voice.on_event({"event": "speech", "id": 7})
@@ -251,6 +271,7 @@ class HeardTest(unittest.TestCase):
         self.assertTrue(voice.state["hearing"], "utterance 8 is still being heard")
         voice.on_event({"event": "silence", "id": 8})
         self.assertFalse(voice.state["hearing"])
+        self.fire()
         self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] one"]])
 
     def test_text_whose_speech_never_came_goes_nowhere(self):
@@ -270,19 +291,22 @@ class HeardTest(unittest.TestCase):
         # Seen live: "I don't like using escape because that's gonna cancel" / "ongoing" / "thing." went as three
         # sends, because each piece's text came back from whisper after the previous piece's window had run out.
         # While the next piece to the same tab is still being heard or transcribed, the waiting text holds for it.
-        d.config["voice_send_delay"] = 0.2
+        # The window runs out (fire) while piece 2 and then piece 3 are still being transcribed: no send then.
+        self.hold_window()
         with mock.patch.object(voice, "gather", lambda: (view(), doc(), TERMS)):
             voice.on_event({"event": "speech", "id": 1})
             voice.on_event({"event": "text", "id": 1, "text": "that's gonna cancel"})
             voice.on_event({"event": "speech", "id": 2})
-            time.sleep(0.6)  # whisper is slow on piece 2: well past the window
+            self.fire()  # whisper is slow on piece 2: well past the window
             self.assertEqual(self.sends.argv, [], "held while piece 2 isn't text yet")
             voice.on_event({"event": "text", "id": 2, "text": "the ongoing"})
             voice.on_event({"event": "speech", "id": 3})
-            time.sleep(0.4)
+            self.fire()
+            self.assertEqual(self.sends.argv, [], "held while piece 3 isn't text yet")
             voice.on_event({"event": "text", "id": 3, "text": "thing."})
-        self.assertEqual(self.wait_send(timeout=3), [["/bin/hc", "send", "t1", "[voice] that's gonna cancel the ongoing thing."]])
-        time.sleep(0.4)
+        self.fire()
+        self.assertEqual(self.wait_send(), [["/bin/hc", "send", "t1", "[voice] that's gonna cancel the ongoing thing."]])
+        time.sleep(0.3)
         self.assertEqual(len(self.sends.argv), 1)
 
     def test_speech_to_another_tab_doesnt_hold_this_one(self):
@@ -512,12 +536,41 @@ class HeardTest(unittest.TestCase):
         self.assertIn("still waiting on a dialog", voice.state["last"]["error"])
 
     def test_voice_json_is_written_for_the_mod(self):
+        self.hold_window()
         voice.heard("hello", self.target)
         with open(os.path.join(d.HOME, "voice.json")) as f:
             got = json.load(f)
         self.assertEqual(got["pending"]["text"], "hello")
         self.assertEqual(got["pending"]["to"], "work / api")
         voice.cancel()
+
+
+    def test_voice_json_never_goes_back_to_older_state(self):
+        # Two threads publish: A took its snapshot first (nothing pending) but its write is slow, B took a newer one
+        # (a text waiting) and writes first. A's late write must not put the older state back over it.
+        self.hold_window()
+        wrote, in_write, release = [], threading.Event(), threading.Event()
+        real = voice.pl.write_json
+        def slow_write(path, data, **kw):
+            wrote.append(data["pending"] and data["pending"]["text"])
+            if len(wrote) == 1:
+                in_write.set()
+                release.wait(5)
+            return real(path, data, **kw)
+        with mock.patch.object(voice.pl, "write_json", slow_write):
+            a = threading.Thread(target=voice.publish)
+            a.start()
+            self.assertTrue(in_write.wait(5))
+            voice.state["pending"] = {"id": 99, "text": "newer", "target": self.target, "until": time.time() + 60}
+            b = threading.Thread(target=voice.publish)
+            b.start()
+            b.join(0.5)  # unserialized, B writes now; otherwise it waits for A
+            release.set()
+            a.join(5)
+            b.join(5)
+        with open(os.path.join(d.HOME, "voice.json")) as f:
+            self.assertEqual(json.load(f)["pending"]["text"], "newer")
+        voice.state["pending"] = None
 
 
 class SupervisorTest(unittest.TestCase):
