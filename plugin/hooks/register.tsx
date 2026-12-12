@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.12.52'
+const DAEMON_VERSION = '0.12.53'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -998,13 +998,26 @@ async function runNext($: EngineInterface) {
   }
 }
 
+// The goal to set again after the clear: Claude Code's /clear drops any active /goal. Same cleaning as the daemon's
+// clean_goal, and the same limit as set_goal's.
+const GOAL_MAX_CHARS = 1000
+let handoffGoal = ''
+
+function cleanGoal(text: string) {
+  return text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').split(/\s+/).filter(Boolean).join(' ')
+}
+
 async function clearNow($: EngineInterface) {
   if (!clearing) return
   clearing = false
+  const goal = handoffGoal
+  handoffGoal = ''
   $.ui.toast(`peerlink: clearing context, as asked ${clearAskedBy || 'from the web UI'}`)
   const own = !!handoff
   clearAskedBy = ''
   await $.command.run({ command: 'clear' }).catch(() => undefined)
+  // /clear drops the active goal: set it again, before the notes prompt starts a turn under it.
+  if (goal) await $.command.run({ command: 'goal', args: goal }).catch((err) => $.ui.log(`peerlink: /goal didn't run after the clear: ${String(err)}`))
   // Cleared by its own choice between tasks: start the fresh context on its notes rather than leave it idle until
   // someone writes, since the notes usually name what's next. Not while the usage limit holds, nor with wake off.
   // The notes go in the prompt itself: the prompt hooks that carry them don't run for a submitted prompt, and taking
@@ -2152,13 +2165,17 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'clear_context',
       description:
-        "Clear your own context when you finish a task, so the next one starts small: every turn re-reads your whole context, and a large one drains your user's usage limit fast. First save anything worth keeping past this task to your memory (or the project's notes), then call this with a short handoff. Your context clears once this turn ends and a fresh turn starts on your notes, so name what's next in them; messages waiting for you, your open tasks and your open threads all carry over.",
+        "Clear your own context when you finish a task, so the next one starts small: every turn re-reads your whole context, and a large one drains your user's usage limit fast. First save anything worth keeping past this task to your memory (or the project's notes), then call this with a short handoff. Your context clears once this turn ends and a fresh turn starts on your notes, so name what's next in them; messages waiting for you, your open tasks and your open threads all carry over. /clear also drops any active /goal: pass goal to keep yours.",
       inputSchema: {
         type: 'object',
         properties: {
           notes: {
             type: 'string',
             description: "What your fresh context should start with: work still in flight, what you promised and to whom, where things are (paths, branches, ticket ids). Brief; durable facts belong in memory",
+          },
+          goal: {
+            type: 'string',
+            description: 'Only if you have an active /goal still unmet: it, in one line (newlines become spaces), up to 1000 characters, set again after the clear. Leave out when it was met or you have none; it is never set again on its own',
           },
         },
         required: ['notes'],
@@ -2554,7 +2571,10 @@ export const register: Register = (on, options) => {
     const fill = await contextPercent($)
     if ((await $.session.turns().catch(() => 2)) <= 1 && (fill === undefined || fill < 10))
       return text('Not cleared: your context was just cleared and is already small. Carry on, and clear after your next task.')
+    const goal = cleanGoal(String((e as any).goal ?? ''))
+    if (goal.length > GOAL_MAX_CHARS) return text(`Not cleared: goal is ${goal.length} characters, over the ${GOAL_MAX_CHARS} limit: give it in one shorter line.`)
     handoff = notes.slice(0, 4000)
+    handoffGoal = goal
     clearing = true
     clearAskedBy = 'by this agent, between tasks'
     $.ui.log('peerlink: this agent asked to clear its context; it clears when this turn ends.')
