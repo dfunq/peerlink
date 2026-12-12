@@ -218,6 +218,22 @@ async function terminalOf($: EngineInterface) {
   }
   return terminal || undefined
 }
+// In a Herdr Core terminal, tell the core how to bring this session back after a reboot (the program resume protocol,
+// OSC 7577): `claude --resume <session id>` with the flags the session started with, in its folder. hc_resume.py
+// writes the report to the terminal and leaves out any flag that could hold a secret. Again after a /clear or resume
+// (a new session id); cleared when the user quits on purpose. Nothing happens outside Herdr Core, or on Windows.
+let resumeReported = ''
+async function reportResume($: EngineInterface, cwd: string, clear = false) {
+  if (onWindows($) || !sessionId) return
+  if (!(await $.env.get('HC_TERMINAL_ID')) || !(await $.env.get('OSC7577_TOKEN'))) return
+  if (!clear && resumeReported === sessionId) return
+  const py = await pythonCmd($)
+  const claude = await processId($)
+  if (!py.length || !claude) return
+  const args = clear ? ['clear', String(claude)] : ['set', String(claude), sessionId, cwd]
+  const run = await $.process.run([...py, '-B', `${$.plugin.root}/daemon/hc_resume.py`, ...args], { timeoutMs: 8000 }).catch(() => undefined)
+  resumeReported = clear || run?.exitCode !== 0 ? '' : sessionId
+}
 let cancelPoll: (() => void) | undefined
 let lastRoster = ''
 let lastPeers = new Map<string, { who: string; line: string }>() // the roster this conversation last saw, by agent
@@ -606,6 +622,7 @@ async function announce($: EngineInterface, succeeds?: string) {
     previous = res.data.previous ?? null
     if (res.data.secret) await keepSecret($, res.data.secret)
     await offerFeedback($).catch(() => {})
+    await reportResume($, cwd).catch(() => {})
   }
   if (res.status === 403 && !refusedSaid) {
     refusedSaid = true
@@ -2285,6 +2302,8 @@ export const register: Register = (on, options) => {
     // next poll register the new session as this one's successor.
     if (e.reason === 'clear' || e.reason === 'resume') return next(e)
     cancelPoll?.()
+    // Only /exit and /logout are on purpose: any other end may be the reboot, which Herdr Core should resume.
+    if (e.reason === 'prompt_input_exit' || e.reason === 'logout') await reportResume($, '', true).catch(() => {})
     if (sessionId) {
       try {
         // Why it ended: only /exit and /logout are on purpose. Any other end (a signal, a shutdown) keeps the agent

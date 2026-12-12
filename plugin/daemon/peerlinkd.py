@@ -95,7 +95,7 @@ import voice  # noqa: E402
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
-              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "herdr_adapter.py",
+              "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "hc_resume.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
               "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "herdr_pull.py", "auth.py", "registry.py", "router.py",
               "voice.py", "peerlink_dictate.py", "dictate-requirements.txt", "launchguard.py")
@@ -5133,6 +5133,20 @@ def resume_in_terminal(a):
     return f"in its herdr terminal {addr}", ""
 
 
+def restored_in_terminal(a):
+    """The herdr terminal where Herdr Core already brought this agent back, or '': its own terminal is live and claude
+    runs in the foreground there (Core ran the resume command the session reported, see hc_resume.py). Starting the
+    agent again would run a second copy of it."""
+    addr = hc_address(a.get("terminal") or "")
+    if not addr or not config.get("use_herdr", True) or not find_hc():
+        return ""
+    info = hc_terminal(addr)
+    argv = [str(x) for x in (info.get("foreground") or {}).get("argv") or []]
+    if info.get("state") == "live" and argv and re.sub(r"\.exe$", "", os.path.basename(argv[0].replace("\\", "/"))) == "claude":
+        return addr
+    return ""
+
+
 def resume_one(a):
     """Bring one agent back: in its own herdr terminal if that's waiting, else a new one (herdr, tmux, Terminal)."""
     if not resumable(a) or not os.path.isdir(a.get("cwd") or ""):
@@ -5183,6 +5197,14 @@ def resume_all(ask, gap_s=2):
         if rec:
             running.append(a.get("name") or a["sid"])
             log("reboot", "not resuming", running[-1], a["sid"], ": already running as", as_what)
+            continue
+        try:
+            there = restored_in_terminal(a)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            there = ""
+        if there:  # Herdr Core brought it back in its own terminal; it registers itself once it is up
+            running.append(a.get("name") or a["sid"])
+            log("reboot", "not resuming", running[-1], a["sid"], ": herdr core already brought it back in", there)
             continue
         try:
             how, err = resume_one(a)
