@@ -291,6 +291,17 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(d.spawns[sp]["status"], "retired")
         self.assertIn(f"w0 retired, {tid} done.", self.told("lead"))
 
+    def test_a_retire_repeated_after_a_clear_tells_the_lead_only_once(self):
+        sp = self.hire()
+        sid = self.register(sp, "w0")
+        self.assertEqual(d.retire(sid, {})[0], 200)
+        told = d.spawns[sp]["updated"]
+        with unittest.mock.patch.object(d, "tell_hirer") as tell:
+            status, out = d.retire(sid, {})
+        self.assertEqual(status, 200, out)
+        tell.assert_not_called()
+        self.assertEqual(d.spawns[sp]["updated"], told)
+
     def closes_on_exit(self, sid, terms):
         """The session ends as its plugin says it did after /exit; returns the hc commands peerlink ran then."""
         ran, started = [], []

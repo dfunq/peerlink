@@ -5484,8 +5484,9 @@ def retire(sid, body):
         if target is by and still:
             return 409, {"error": "you still own " + ", ".join(f"{t['id']} ({t['title'][:60]})" for t in still)
                                   + ": mark each done or failed with update_task first, then retire"}
-        if sp["status"] == "retired" and (target.get("terminate") or {}).get("idle"):
-            # peerlink's idle retire already ended its spawn and told the lead: this ask only makes the end stick.
+        if sp["status"] == "retired":
+            # Already ended and the lead told (by peerlink's idle retire, or by an earlier retire this worker repeats
+            # after a /clear): this ask only makes the end stick, with no second note.
             who = display_name(target)
             line = f"{who} retired" if target is by else f"You retired {who}"
         else:
