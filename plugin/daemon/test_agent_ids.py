@@ -3,6 +3,7 @@ worktree) through a reused id; and a worker's spawn is the one that started it, 
 import os
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -76,6 +77,14 @@ class WorkerSpawn(unittest.TestCase):
     def test_a_retired_spawn_is_no_ones_worker_spawn_by_agent(self):
         d.spawns["s12"] = {"id": "s12", "agent": "a30", "agent_id": "old-session", "worker": True, "status": "retired", "created": 1}
         self.assertIsNone(d.worker_spawn({"id": "someone-else", "agent": "a30"}))
+
+    def test_a_worker_just_retired_is_still_one_after_a_clear_until_its_session_is_gone(self):
+        """its spawn is 'retired' while the process still runs; a session from a /clear is known by agent only."""
+        d.spawns["s9"] = {"id": "s9", "agent": "a31", "agent_id": "old-session", "worker": True, "status": "retired",
+                          "created": 1, "updated": time.time() - 3}
+        self.assertEqual(d.worker_spawn({"id": "after-clear", "agent": "a31"})["id"], "s9")
+        d.spawns["s9"]["updated"] = time.time() - 700
+        self.assertIsNone(d.worker_spawn({"id": "after-clear", "agent": "a31"}))
 
 
 if __name__ == "__main__":

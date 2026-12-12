@@ -47,15 +47,21 @@ def spawn_agent(sp):
     return sp.get("agent") or pl.agent_of.get(sp.get("agent_id") or "", "")
 
 
+RETIRED_STILL_S = 600  # a worker retired this recently, still running, is still a worker
+
+
 def worker_spawn(rec):
     """The spawn that started this agent as a worker, or None: kept by agent, so it holds across /clear. The spawn of
-    this very session first; else the newest one still running for its agent, never one that ended (a worker that
-    retired long ago may have had the same agent id, from before ids were never reused)."""
+    this very session first; else the newest one still running for its agent, never one that ended long ago (a
+    worker that retired long ago may have had the same agent id, from before ids were never reused). One retired just
+    now still counts while its agent runs: a retiring worker back from /clear is a worker until its process is gone,
+    and must not pass for a standing agent that leads its hirer's space in that moment."""
     sid, aid = (rec or {}).get("id") or "", (rec or {}).get("agent") or ""
     mine = [sp for sp in pl.spawns.values() if sp.get("worker") and sid and sp.get("agent_id") == sid]
     if mine:
         return mine[-1]
-    theirs = [sp for sp in pl.spawns.values() if sp.get("worker") and aid and sp["status"] == "started" and spawn_agent(sp) == aid]
+    theirs = [sp for sp in pl.spawns.values() if sp.get("worker") and aid and spawn_agent(sp) == aid
+              and (sp["status"] == "started" or (sp["status"] == "retired" and time.time() - sp.get("updated", 0) < RETIRED_STILL_S))]
     return max(theirs, key=lambda sp: sp.get("created", 0)) if theirs else None
 
 
