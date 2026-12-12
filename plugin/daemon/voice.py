@@ -191,12 +191,28 @@ def snapshot():
         }
 
 
+_pub_seq = [0]  # the number of the newest snapshot taken
+_written = [0]  # the number of the newest snapshot written
+_write_lock = threading.Lock()
+
+
 def publish():
-    """voice.json for the herdr-app mod. A failed write is logged, never raised: the state is still served."""
-    try:
-        pl.write_json(os.path.join(pl.HOME, "voice.json"), snapshot(), backup=False)
-    except OSError as err:
-        pl.log("voice", "couldn't write voice.json:", err)
+    """voice.json for the herdr-app mod. A failed write is logged, never raised: the state is still served.
+
+    Several threads publish at once (timers, deliveries, the helper's reader). Each snapshot is numbered when it's
+    taken, and a write that finds a newer one already written is dropped: the file never goes back to older state."""
+    with _lock:
+        snap = snapshot()
+        _pub_seq[0] += 1
+        n = _pub_seq[0]
+    with _write_lock:
+        if n < _written[0]:
+            return
+        _written[0] = n
+        try:
+            pl.write_json(os.path.join(pl.HOME, "voice.json"), snap, backup=False)
+        except OSError as err:
+            pl.log("voice", "couldn't write voice.json:", err)
 
 
 def _set(**kw):
