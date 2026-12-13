@@ -3,6 +3,7 @@ what it copies; peerlink saves the folder, passes --pull, reports what the insta
 browser. Versions: what's installed, what herdr loaded, and what the mods folder has."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -79,6 +80,18 @@ class InstallHerdrMods(ModsFolder):
         self.assertEqual(ran["app"], self.app)
         self.assertEqual((out["version"], out["copied"], out["clone_differs"]), ("0.13.5", ["~/x"], False))
         self.assertNotIn("ok", out)
+
+    def test_runs_the_installer_with_the_console_python(self):
+        seen = []
+        real = subprocess.run
+        with unittest.mock.patch.object(d, "console_python", lambda: sys.executable), \
+                unittest.mock.patch.object(d.subprocess, "run", lambda args, **kw: seen.append(args) or real(args, **kw)):
+            self.assertEqual(d.install_herdr_mods(self.src)[0], 200)
+        self.assertEqual(seen[0][0], sys.executable)
+        with unittest.mock.patch.object(d, "console_python", lambda: "C:\\py\\python.exe"), \
+                unittest.mock.patch.object(d.subprocess, "run", lambda args, **kw: seen.append(args) or real([sys.executable, *args[1:]], **kw)):
+            d.install_herdr_mods(self.src)
+        self.assertEqual(seen[1][0], "C:\\py\\python.exe", "not the daemon's own (pythonw.exe on Windows)")
 
     def test_pull_anyway_and_no_pull(self):
         d.install_herdr_mods(self.src, pull_anyway=True)
