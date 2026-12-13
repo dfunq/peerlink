@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -801,7 +801,8 @@ def install_herdr_mods(source=None, pull=True, pull_anyway=False):
     if not os.path.isfile(script):
         return 400, {"error": f"{tilde_path(src)} has no installer/install.py: update the clone to herdr-mods 0.11 or newer "
                               "(git pull there), then install again"}
-    args = [sys.executable or "python3", script, "--source", src, "--json"]
+    # console_python: on Windows python.exe, not the daemon's pythonw.exe, so the installer's output can be read.
+    args = [console_python(), script, "--source", src, "--json"]
     if pull_anyway:
         args.append("--pull-anyway")
     elif pull:
