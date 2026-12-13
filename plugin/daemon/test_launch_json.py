@@ -1,6 +1,6 @@
 """How other programs run peerlink: ~/.peerlink/bin/peerlink (a sh script), peerlink.cmd beside it on Windows, which
 can't run a sh script, and launch.json for programs that run Python themselves (a herdr mod). Each is rewritten only
-when it changes. On Windows CI the real launcher runs `peerlink voice pause` against a daemon."""
+when it changes. On Windows CI the real launcher runs `peerlink status` against a daemon."""
 import json
 import os
 import subprocess
@@ -14,7 +14,6 @@ import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-launch-test-")
 
 import peerlinkd as d  # noqa: E402
-import voice  # noqa: E402
 from rig import Rig  # noqa: E402
 
 
@@ -32,14 +31,14 @@ class LaunchJson(unittest.TestCase):
     def test_names_the_python_and_this_daemon(self):
         d.write_launcher()
         conf = json.loads(raw(d.LAUNCH_JSON))
-        self.assertEqual(conf, {"python": voice.helper_python(sys.executable), "daemon": os.path.abspath(d.__file__)})
+        self.assertEqual(conf, {"python": d.console_python(sys.executable), "daemon": os.path.abspath(d.__file__)})
         before = os.stat(d.LAUNCH_JSON).st_mtime_ns
         d.write_launcher()
         self.assertEqual(os.stat(d.LAUNCH_JSON).st_mtime_ns, before)
 
     def test_on_windows_a_cmd_beside_the_sh_script(self):
         d.write_launcher(windows=True)
-        py, daemon = voice.helper_python(sys.executable, True), os.path.abspath(d.__file__)
+        py, daemon = d.console_python(sys.executable, True), os.path.abspath(d.__file__)
         self.assertEqual(raw(d.LAUNCHER_CMD), f'@"{py}" "{daemon}" %*\r\n'.encode())
         # The sh script keeps LF line ends, so Git Bash can still run it: "#!/bin/sh\r" is no interpreter.
         self.assertEqual(raw(d.LAUNCHER_PATH), f'#!/bin/sh\nexec "{py}" "{daemon}" "$@"\n'.encode())
@@ -111,8 +110,7 @@ class NonAsciiFolder(unittest.TestCase):
         paths = {"LAUNCHER_PATH": os.path.join(home, "bin", "peerlink"), "LAUNCHER_CMD": os.path.join(home, "bin", "peerlink.cmd"),
                  "LAUNCH_JSON": os.path.join(home, "launch.json")}
         with unittest.mock.patch.multiple(d, __file__=stub, **paths), \
-                unittest.mock.patch.object(d.sys, "executable", venv_py), \
-                unittest.mock.patch.object(d.voice, "helper_python", lambda exe, windows=None: exe):
+                unittest.mock.patch.object(d.sys, "executable", venv_py):
             d.write_launcher(windows=True)
         return folder, stub, venv_py, paths
 
@@ -147,7 +145,7 @@ class NonAsciiFolder(unittest.TestCase):
                 self.assert_runs(paths["LAUNCHER_CMD"], stub, venv_py, flags)
         script = os.path.join(root, "ascii", "cp.cmd")  # the code page after peerlink.cmd is the one before it
         with open(script, "w") as f:
-            f.write(f'@chcp\r\n@call "{paths["LAUNCHER_CMD"]}" voice >nul\r\n@chcp\r\n')
+            f.write(f'@chcp\r\n@call "{paths["LAUNCHER_CMD"]}" status >nul\r\n@chcp\r\n')
         out = subprocess.run(["cmd", "/c", script], capture_output=True, timeout=60,
                              creationflags=subprocess.CREATE_NO_WINDOW).stdout.decode("ascii", "replace")
         pages = [ln.split(":")[-1].strip(" .") for ln in out.splitlines() if ":" in ln]
@@ -158,27 +156,27 @@ class NonAsciiFolder(unittest.TestCase):
         ran = os.path.join(os.path.dirname(stub), "ran.json")
         if os.path.exists(ran):
             os.remove(ran)
-        out = subprocess.run([launcher, "voice", "pause"], capture_output=True, timeout=60, creationflags=flags)
+        out = subprocess.run([launcher, "config", "notify"], capture_output=True, timeout=60, creationflags=flags)
         self.assertEqual(out.returncode, 7, out.stderr.decode("mbcs", "replace"))
         with open(ran, encoding="utf-8") as f:
             got = json.load(f)
-        self.assertEqual(got["argv"], ["voice", "pause"])
+        self.assertEqual(got["argv"], ["config", "notify"])
         self.assertEqual(os.path.normcase(got["exe"]), os.path.normcase(venv_py))
 
 
 class LauncherRuns(unittest.TestCase):
-    """The launcher the daemon writes, run as a program would run it (peerlink.cmd on Windows), pauses the mic."""
+    """The launcher the daemon writes, run as a program would run it (peerlink.cmd on Windows), reaches the daemon."""
 
-    def test_voice_pause_and_resume_through_the_launcher(self):
+    def test_status_through_the_launcher(self):
         with Rig() as rig:
             launcher = os.path.join(rig.home, "bin", "peerlink.cmd" if os.name == "nt" else "peerlink")
             rig.wait(lambda: os.path.exists(launcher), "the launcher", timeout=10)
             self.assertEqual(rig.call("GET", "/api/status")[1].get("launcher"), launcher)
-            for what, paused in (("pause", True), ("resume", False)):
-                out = subprocess.run([launcher, "voice", what], env=rig.env, capture_output=True, text=True, timeout=60)
-                self.assertEqual(out.returncode, 0, out.stderr)
-                self.assertIs(json.loads(out.stdout)["paused"], paused)
-                self.assertIs(rig.call("GET", "/api/voice")[1]["paused"], paused)
+            st = rig.call("GET", "/api/status")[1]
+            out = subprocess.run([launcher, "status"], env=rig.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn(f"peerlink {st['version']} on ", out.stdout)
+            self.assertIn(f"(pid {st['pid']})", out.stdout)
 
 
 if __name__ == "__main__":

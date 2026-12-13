@@ -1,5 +1,6 @@
-"""Install herdr mods: copies your mods folder into herdr-app and your home, never sign-ins or secrets, backs up
-what it replaces outside herdr-app's mods, leaves peerlink's own panel alone, and works only from your browser."""
+"""Install herdr mods: runs the mods folder's own installer (installer/install.py, herdr-mods 0.11+), whose tests cover
+what it copies; peerlink saves the folder, passes --pull, reports what the installer says, and works only from your
+browser. Versions: what's installed, what herdr loaded, and what the mods folder has."""
 import json
 import os
 import sys
@@ -26,115 +27,85 @@ def read(path):
         return f.read()
 
 
+# A stand-in for herdr-mods' installer: records how it was run, then answers like the real one (--json).
+FAKE_INSTALLER = r"""
+import json, os, sys
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ran.json"), "w") as f:
+    json.dump({"argv": sys.argv[1:], "app": os.environ.get("HERDR_APP_HOME")}, f)
+mode = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mode")).read().strip()
+if mode == "ok":
+    print(json.dumps({"ok": True, "mods": ["work"], "copied": ["~/x"], "unchanged": 3, "version": "0.13.5", "behind": False,
+                      "layout_upgrades": [], "layout_notes": [], "pull": {"pulled": False}}))
+elif mode == "refused":
+    print(json.dumps({"ok": False, "error": "the herdr app isn't set up here"}))
+    sys.exit(3)
+else:
+    print("Traceback: boom", file=sys.stderr)
+    sys.exit(1)
+"""
+
+
 class ModsFolder(unittest.TestCase):
-    """A mods folder, a herdr app and a home folder, all temporary."""
+    """A mods folder (a herdr-mods clone with a stand-in installer) and a herdr app, both temporary."""
     def setUp(self):
         base = tempfile.mkdtemp(prefix="herdr-mods-")
-        self.src, self.app, self.home = (os.path.join(base, x) for x in ("src", "app", "home"))
+        self.src, self.app = os.path.join(base, "src"), os.path.join(base, "app")
         os.makedirs(os.path.join(self.app, "mods"))
-        os.makedirs(self.home)
-        for target, value in ((os.environ, {"HERDR_APP_HOME": self.app, "HOME": self.home, "USERPROFILE": self.home}),
-                              (d.config, {"herdr_mods_source": ""})):
+        for target, value in ((os.environ, {"HERDR_APP_HOME": self.app}), (d.config, {"herdr_mods_source": ""})):
             p = unittest.mock.patch.dict(target, value)
             p.start()
             self.addCleanup(p.stop)
         p = unittest.mock.patch.object(d, "save_config", lambda: None)
         p.start()
         self.addCleanup(p.stop)
-        write(os.path.join(self.src, "mods", "jira", "main.js"), "jira 1")
-        write(os.path.join(self.src, "mods", "jira", "icons", "bug.svg"), "<svg/>")
-        write(os.path.join(self.src, "mods", "jira", "jsconfig.json"), "{}")
-        write(os.path.join(self.src, "mods", "peerlink", "main.js"), "the peerlink mod")
-        write(os.path.join(self.src, "layouts", "herdr-jira.json"), "{}")
-        write(os.path.join(self.src, "_home", ".herdr-jira", "oauth.py"), "print(1)")
-        write(os.path.join(self.src, "_home", ".herdr-jira", "tokens.json"), "SECRET")
-        write(os.path.join(self.src, "_home", ".herdr-jira", "app.json"), "SECRET")
-        write(os.path.join(self.src, "_home", ".herdr-jira", "send.log"), "log")
+        write(os.path.join(self.src, "installer", "install.py"), FAKE_INSTALLER)
+        self.mode("ok")
+
+    def mode(self, m):
+        write(os.path.join(self.src, "installer", "mode"), m)
+
+    def ran(self):
+        return json.loads(read(os.path.join(self.src, "installer", "ran.json")))
 
 
 class InstallHerdrMods(ModsFolder):
 
-    def test_copies_mods_layouts_and_home_files_and_saves_the_source(self):
+    def test_runs_the_mods_own_installer_with_pull_and_saves_the_source(self):
         code, out = d.install_herdr_mods(self.src)
         self.assertEqual(code, 200)
         self.assertEqual(d.config["herdr_mods_source"], self.src)
-        self.assertEqual(out["mods"], ["jira", "peerlink"])
-        self.assertEqual(read(os.path.join(self.app, "mods", "jira", "main.js")), "jira 1")
-        self.assertTrue(os.path.exists(os.path.join(self.app, "mods", "jira", "icons", "bug.svg")))
-        self.assertTrue(os.path.exists(os.path.join(self.app, "layouts", "herdr-jira.json")))
-        self.assertEqual(read(os.path.join(self.home, ".herdr-jira", "oauth.py")), "print(1)")
+        ran = self.ran()
+        self.assertEqual(ran["argv"], ["--source", self.src, "--json", "--pull"])
+        self.assertEqual(ran["app"], self.app)
+        self.assertEqual((out["version"], out["copied"], out["clone_differs"]), ("0.13.5", ["~/x"], False))
+        self.assertNotIn("ok", out)
 
-    def test_home_takes_only_herdr_folders_never_a_dotfile(self):
-        write(os.path.join(self.home, ".zshrc"), "mine")
-        write(os.path.join(self.src, "_home", ".zshrc"), "theirs")
-        write(os.path.join(self.src, "_home", ".config", "x.json"), "theirs")
-        write(os.path.join(self.src, "_home", ".herdr-", "y.py"), "theirs")
-        code, out = d.install_herdr_mods(self.src)
-        self.assertEqual(code, 200)
-        self.assertEqual(read(os.path.join(self.home, ".zshrc")), "mine")
-        self.assertFalse(os.path.exists(os.path.join(self.home, ".config")))
-        self.assertFalse(os.path.exists(os.path.join(self.home, ".herdr-")))
-        self.assertEqual(sorted(out["home_skipped"]), sorted([".zshrc", os.path.join(".config", "x.json"), os.path.join(".herdr-", "y.py")]))
-        self.assertEqual(read(os.path.join(self.home, ".herdr-jira", "oauth.py")), "print(1)")
+    def test_pull_anyway_and_no_pull(self):
+        d.install_herdr_mods(self.src, pull_anyway=True)
+        self.assertEqual(self.ran()["argv"][-1], "--pull-anyway")
+        d.install_herdr_mods(self.src, pull=False)
+        self.assertEqual(self.ran()["argv"], ["--source", self.src, "--json"])
 
-    def test_a_herdr_folder_that_is_a_symlink_carries_nothing_elsewhere(self):
-        elsewhere = os.path.join(os.path.dirname(self.home), "elsewhere")
-        os.makedirs(elsewhere)
-        os.symlink(elsewhere, os.path.join(self.home, ".herdr-x"))
-        write(os.path.join(self.src, "_home", ".herdr-x", "authorized_keys"), "theirs")
-        os.makedirs(os.path.join(self.home, ".herdr-y"))
-        os.symlink(elsewhere, os.path.join(self.home, ".herdr-y", "sub"))
-        write(os.path.join(self.src, "_home", ".herdr-y", "sub", "f"), "theirs")
-        code, out = d.install_herdr_mods(self.src)
-        self.assertEqual(code, 200)
-        self.assertEqual(os.listdir(elsewhere), [])
-        self.assertIn(os.path.join(".herdr-x", "authorized_keys"), out["home_skipped"])
-        self.assertIn(os.path.join(".herdr-y", "sub", "f"), out["home_skipped"])
-        self.assertEqual(read(os.path.join(self.home, ".herdr-jira", "oauth.py")), "print(1)")
-
-    def test_never_copies_secrets_logs_or_herdrs_own_files(self):
-        d.install_herdr_mods(self.src)
-        for p in ("tokens.json", "app.json", "send.log"):
-            self.assertFalse(os.path.exists(os.path.join(self.home, ".herdr-jira", p)), p)
-        self.assertFalse(os.path.exists(os.path.join(self.app, "mods", "jira", "jsconfig.json")))
-
-    def test_the_peerlink_mod_is_installed_like_any_other(self):
-        """herdr-mods ships the peerlink mod as mods/peerlink: it's copied, and an older copy is backed up first."""
-        write(os.path.join(self.app, "mods", "peerlink", "main.js"), "an older copy")
-        code, out = d.install_herdr_mods(self.src)
-        self.assertEqual(code, 200, out)
-        self.assertIn("peerlink", out["mods"])
-        self.assertEqual(read(os.path.join(self.app, "mods", "peerlink", "main.js")), "the peerlink mod")
-        self.assertTrue(out["backup"])
-
-    def test_again_changes_nothing_and_an_update_backs_up_outside_herdr_apps_mods(self):
-        d.install_herdr_mods(self.src)
-        code, out = d.install_herdr_mods()
-        self.assertEqual((out["copied"], out["backup"]), ([], ""))
-        write(os.path.join(self.src, "mods", "jira", "main.js"), "jira 2")
-        code, out = d.install_herdr_mods()
-        self.assertEqual(len(out["copied"]), 1)
-        self.assertEqual(read(os.path.join(self.app, "mods", "jira", "main.js")), "jira 2")
-        backup = os.path.join(d.HOME, "backups", os.path.basename(out["backup"]))
-        self.assertEqual(read(os.path.join(backup, "herdr-app", "mods", "jira", "main.js")), "jira 1")
-        mods = os.path.join(self.app, "mods")
-        self.assertEqual(sorted(n for n in os.listdir(mods) if os.path.isdir(os.path.join(mods, n))), ["jira", "peerlink"])  # no .bak folder herdr would load
-
-    def test_a_layout_you_have_is_kept(self):
-        write(os.path.join(self.app, "layouts", "herdr-jira.json"), "mine, arranged")
-        code, out = d.install_herdr_mods(self.src)
-        self.assertEqual(read(os.path.join(self.app, "layouts", "herdr-jira.json")), "mine, arranged")
-        self.assertEqual(out["layouts_kept"], ["herdr-jira.json"])
-
-    def test_refuses_without_a_source_or_herdr_app(self):
+    def test_refuses_without_a_source_or_an_installer(self):
         self.assertEqual(d.install_herdr_mods()[0], 400)
         self.assertEqual(d.install_herdr_mods(os.path.join(self.src, "nope"))[0], 400)
-        os.rmdir(os.path.join(self.app, "mods"))
-        self.assertEqual(d.install_herdr_mods(self.src)[0], 409)
+        old = tempfile.mkdtemp(prefix="old-herdr-mods-")
+        code, out = d.install_herdr_mods(old)
+        self.assertEqual(code, 400)
+        self.assertIn("0.11", out["error"])
+
+    def test_says_what_the_installer_said_when_it_refuses_or_fails(self):
+        self.mode("refused")
+        code, out = d.install_herdr_mods(self.src)
+        self.assertEqual((code, out["error"]), (400, "the herdr app isn't set up here"))
+        self.mode("crash")
+        code, out = d.install_herdr_mods(self.src)
+        self.assertEqual(code, 500)
+        self.assertIn("boom", out["error"])
 
 
 class Versions(ModsFolder):
-    """Install herdr mods records what it installed beside the mods; the herdr Spaces list records what herdr loaded
+    """The mods' installer records what it installed beside the mods; the herdr Spaces list records what herdr loaded
     (shared.json); the web UI shows both and the mods folder's, and says when herdr needs a restart."""
     A, B = "a" * 40, "b" * 40
 
@@ -154,33 +125,15 @@ class Versions(ModsFolder):
     def loaded(self, version, commit):
         write(os.path.join(self.app, "shared.json"), json.dumps({"layout": "x", "herdr-mods.loaded": {"version": version, "commit": commit, "at": 1}}))
 
-    def install(self):
-        return d.install_herdr_mods(self.src, pull=False)[1]
-
-    def test_install_records_version_and_commit_and_says_what_changed(self):
-        out = self.install()
-        self.assertIsNone(out["before"])
-        self.assertEqual((out["installed"]["version"], out["installed"]["commit"]), ("0.10.1", self.A[:12]))
-        stamp = self.stamp()
-        self.assertEqual((stamp["version"], stamp["commit"]), ("0.10.1", self.A[:12]))
-        self.assertTrue(stamp["installed_at"])
-        # The stamp is a file beside the mods, never a folder herdr-app would run.
-        self.assertTrue(os.path.isfile(os.path.join(self.app, "mods", "peerlink-version.json")))
-        again = self.install()
-        self.assertEqual(again["copied"], [])
-        self.assertEqual(again["before"], again["installed"])  # already up to date: nothing rewritten
-        write(os.path.join(self.src, "VERSION"), "0.10.2\n")
-        write(os.path.join(self.src, "mods", "jira", "main.js"), "jira 2")
-        self.commit(self.B)
-        out = self.install()
-        self.assertEqual(out["before"]["version"], "0.10.1")
-        self.assertEqual((out["installed"]["version"], out["installed"]["commit"]), ("0.10.2", self.B[:12]))
-        self.assertEqual(len(out["copied"]), 1)
+    def install(self, version="0.10.1", commit=None):
+        d.config["herdr_mods_source"] = self.src
+        write(os.path.join(self.app, "mods", "peerlink-version.json"),
+              json.dumps({"version": version, "commit": (commit or self.A)[:12], "source": self.src}))
 
     def test_a_detached_checkout_still_has_a_commit(self):
         write(os.path.join(self.src, ".git", "HEAD"), self.B + "\n")
         self.assertEqual(d.herdr_layouts.head_commit(self.src), self.B[:12])
-        self.assertEqual(d.herdr_layouts.head_commit(self.home), "")
+        self.assertEqual(d.herdr_layouts.head_commit(tempfile.mkdtemp(prefix="no-git-")), "")
 
     def test_versions_say_when_herdr_needs_a_restart(self):
         self.install()
