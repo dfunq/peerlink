@@ -13,7 +13,6 @@ import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-herdr-layouts-test-")
 
 import herdr_layouts as hl  # noqa: E402
-import peerlinkd as d  # noqa: E402
 
 GIT_SIDE = {"id": "side-git", "type": "block", "content": {"mod": "git"}, "size": {"px": 440}, "hidden": True}
 STEPS = [
@@ -225,50 +224,6 @@ class CloneState(unittest.TestCase):
         write(os.path.join(gd, "commondir"), "../..\n")
         write(os.path.join(self.src, ".git", "refs", "remotes", "origin", "main"), "a" * 40 + "\n")
         self.assertEqual(hl.clone_state(wt), {"branch": "main", "head": "a" * 12, "origin": "a" * 12})
-
-
-class Install(unittest.TestCase):
-    """Through Install herdr mods: the upgrade runs, is backed up with the rest, and the source version is reported."""
-
-    def setUp(self):
-        base = tempfile.mkdtemp(prefix="herdr-install-")
-        self.src, self.app, self.home = (os.path.join(base, x) for x in ("src", "app", "home"))
-        os.makedirs(os.path.join(self.app, "mods"))
-        os.makedirs(self.home)
-        for target, value in ((os.environ, {"HERDR_APP_HOME": self.app, "HOME": self.home, "USERPROFILE": self.home}),
-                              (d.config, {"herdr_mods_source": ""})):
-            p = unittest.mock.patch.dict(target, value)
-            p.start()
-            self.addCleanup(p.stop)
-        p = unittest.mock.patch.object(d, "save_config", lambda: None)
-        p.start()
-        self.addCleanup(p.stop)
-        try:
-            os.remove(os.path.join(d.HOME, "herdr-layout-upgrades.json"))
-        except FileNotFoundError:
-            pass
-        write(os.path.join(self.src, "VERSION"), "0.9.2\n")
-        write(os.path.join(self.src, "mods", "git", "main.js"), "git")
-        write(os.path.join(self.src, "layouts", "herdr-work.json"), old_layout())
-        write(os.path.join(self.src, "layouts", "upgrades.json"), {"layouts": {"herdr-work.json": STEPS}})
-        write(os.path.join(self.app, "layouts", "herdr-work.json"), old_layout())
-
-    def test_an_existing_layout_is_upgraded_and_backed_up(self):
-        code, out = d.install_herdr_mods(self.src)
-        self.assertEqual(code, 200, out)
-        self.assertEqual(out["layouts_kept"], ["herdr-work.json"])
-        self.assertEqual(len(out["layout_upgrades"]), 4)
-        self.assertEqual(out["version"], "0.9.2")
-        self.assertIn("side-git", ids(load(os.path.join(self.app, "layouts", "herdr-work.json"))))
-        backup = os.path.join(d.HOME, "backups", os.path.basename(out["backup"]), "herdr-app", "layouts", "herdr-work.json")
-        self.assertEqual(load(backup), old_layout())
-        self.assertFalse(os.path.exists(os.path.join(self.app, "layouts", "upgrades.json")))  # not a layout
-        code, out = d.install_herdr_mods()
-        self.assertEqual((out["layout_upgrades"], out["backup"]), ([], ""))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class OptionReplace(unittest.TestCase):

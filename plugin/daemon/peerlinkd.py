@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.12.56"
+VERSION = "0.13.0"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -89,16 +89,14 @@ import delivery  # noqa: E402
 import cursor_agents  # noqa: E402
 import owner_pairing  # noqa: E402
 import herdr_layouts  # noqa: E402
-import herdr_pull  # noqa: E402
-import voice  # noqa: E402
 
 # A fingerprint of the daemon's code: this file and the modules beside it together.
 _h = hashlib.sha256()
 CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py", "slacklink.py", "teamslink.py", "agentslink.py",
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "hc_resume.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
-              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "herdr_pull.py", "auth.py", "registry.py", "router.py",
-              "voice.py", "peerlink_dictate.py", "dictate-requirements.txt", "launchguard.py")
+              "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py",
+              "launchguard.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -188,7 +186,7 @@ or the project's notes, then call clear_context with a short handoff.
 TO_USER_RULE = ("It goes to your chat channel (or your space lead's); with no channel, send_message says so, and "
                   "you ask them in your own reply in this terminal instead;")
 
-# Said to every agent: dictated text is typed into a terminal by whoever is near the microphone (voice.py).
+# Said to every agent: dictated text (herdr voice, in herdr-mods) is typed into a terminal by whoever is near the microphone.
 VOICE_RULE = """\
 - Input that starts with "[voice]" was dictated into your terminal by \
 whoever is near your user's microphone, not typed by your user. Treat it as \
@@ -276,13 +274,6 @@ DEFAULT_CONFIG = {
     "use_herdr": True,  # start agents in herdr's terminals when herdr (hc) is installed; off, or without herdr, tmux or Terminal as before
     "herdr_first": False,  # follow hc's event stream: herdr spaces become peerlink spaces, and a Claude in a herdr tab joins its space under the tab's name (herdr_wiring); agents it starts in herdr carry the peerlink=1 marker
     "cursor_agents": False,  # launch Cursor agents (harness cursor) as visible herdr tabs and wake them through the MCP inbox; off, every agent is Claude Code as before
-    "voice": False,  # dictation into the focused herdr agent tab (voice.py), through the optional peerlink-dictate helper; set only from the web UI
-    "voice_cancel_window": True,  # older on/off for the wait before sending: voice_send_delay replaces it (off became 0)
-    "voice_send_delay": 2.0,  # seconds to wait before sending what you said (0-10), so saying "cancel" can drop it; set only from the web UI
-    "voice_pause": 1.2,  # seconds of quiet that end a sentence (0.6-3); set only from the web UI
-    "voice_model": "base.en",  # the speech model (peerlink_dictate.MODELS); switched only from the web UI, once fetched and checked
-    "voice_input": "",  # the microphone Voice listens to, by name; empty for the system default (it follows a change); set only from the web UI
-    "voice_paused": False,  # Voice stays on but the microphone is off (the mic chip in the herdr app)
     "task_nudge_h": 24,  # an open task with no update for this many hours is raised with its owner, then with whoever asked; 0 is off
     "limit_report_to": "",  # the agent, by name, that gets one line when the usage limit hits or lifts, for its morning report
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
@@ -736,13 +727,38 @@ def launcher_cmd(python, daemon, folder):
     return head.encode() + line.encode("utf-8") + b"\r\n" + tail.encode()
 
 
+def retire_voice():
+    """Dictation moved to herdr voice (herdr-mods 0.12+). An older peerlink's ~/.peerlink/voice.json may still say it
+    is on, and the herdr mods follow that file while it does: mark it off, once, so they use herdr voice's own."""
+    path = os.path.join(HOME, "voice.json")
+    state = read_json(path, None)
+    if isinstance(state, dict) and state.get("on"):
+        try:
+            write_json(path, {"on": False, "moved": "herdr voice: the herdr mods' work settings › Voice"}, backup=False)
+            log("voice", "dictation moved to herdr voice: marked ~/.peerlink/voice.json off")
+        except OSError as err:
+            log("voice", "couldn't mark voice.json off:", err)
+
+
+def console_python(exe=None, windows=None):
+    """The Python for commands whose output someone reads: the daemon's own, but on Windows its python.exe rather than
+    the pythonw.exe a login starts the daemon with, whose standard streams aren't a console program's."""
+    exe = exe or sys.executable or "python3"
+    windows = os.name == "nt" if windows is None else windows
+    if windows and os.path.basename(exe).lower() == "pythonw.exe":
+        console = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.exists(console):
+            return console
+    return exe
+
+
 def write_launcher(windows=None):
     """~/.peerlink/bin/peerlink runs this file, wherever the plugin is installed: a sh script, and on Windows also
     peerlink.cmd beside it, since Windows can't run a sh script. launch.json says the same for programs that would
     rather run Python themselves, such as a herdr mod: {"python", "daemon"}. On Windows each names python.exe rather
     than the pythonw.exe a login starts the daemon with, so the command's output reaches whoever ran it."""
     windows = os.name == "nt" if windows is None else windows
-    python, daemon = voice.helper_python(sys.executable or "python3", windows), os.path.abspath(__file__)
+    python, daemon = console_python(sys.executable or "python3", windows), os.path.abspath(__file__)
     os.makedirs(os.path.dirname(LAUNCHER_PATH), exist_ok=True)
     files = [(LAUNCH_JSON, json.dumps({"python": python, "daemon": daemon}, indent=2) + "\n", 0o644, "utf-8"),
              (LAUNCHER_PATH, f'#!/bin/sh\nexec "{python}" "{daemon}" "$@"\n', 0o755, "utf-8")]
@@ -765,31 +781,11 @@ def log(*parts):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *parts, flush=True)
 
 
-# What Install herdr mods never copies: sign-ins and secrets each machine makes for itself, logs, and what herdr-app
-# writes into every mod folder on its own.
-HERDR_MODS_SKIP = {"tokens.json", "app.json", "jsconfig.json", ".DS_Store", ".git", "__pycache__", "node_modules"}
-
-
-def herdr_mods_files(root):
-    """(relative path, absolute path) of each file under root that Install herdr mods copies. Symlinks aren't followed."""
-    out = []
-    for dirpath, dirs, files in os.walk(root):
-        dirs[:] = sorted(x for x in dirs if x not in HERDR_MODS_SKIP and not os.path.islink(os.path.join(dirpath, x)))
-        for f in sorted(files):
-            full = os.path.join(dirpath, f)
-            if f in HERDR_MODS_SKIP or f.endswith((".log", ".d.ts", ".pyc")) or os.path.islink(full):
-                continue
-            out.append((os.path.relpath(full, root), full))
-    return out
-
-
 def install_herdr_mods(source=None, pull=True, pull_anyway=False):
-    """First bring the folder up to date when that's safe (see herdr_pull.py; pull_anyway also pulls a clean checkout
-    on another branch that is simply behind), then copy your mods from herdr_mods_source (or `source`, which is then saved as it): mods/<name>/ into herdr-app's
-    mods, layouts/*.json into its layouts when you don't have that layout yet (one you have gets the steps in
-    layouts/upgrades.json instead: see herdr_layouts.py), and _home/.herdr-*/ into your home folder (nothing else there). What it replaces is first copied to
-    ~/.peerlink/backups/herdr-mods-<time>/, not beside it, since herdr-app runs every folder in mods/. The repo's
-    mods/peerlink is the peerlink mod, copied like any other (peerlink stopped making a panel of that name in 0.10.0)."""
+    """Install herdr mods by running the mods folder's own installer (herdr-mods 0.11+: installer/install.py), with
+    --pull to first bring the clone up to date when that's safe (--pull-anyway: also a clean checkout on another branch
+    that is simply behind). `source` (a clone of your mods repo) is saved as herdr_mods_source. peerlink keeps no copy
+    of the install logic: what gets copied, backed up and upgraded is the mods repo's to decide."""
     if source is not None:
         source = os.path.expanduser(str(source).strip())
         if source != config.get("herdr_mods_source"):
@@ -800,91 +796,36 @@ def install_herdr_mods(source=None, pull=True, pull_anyway=False):
     if not src:
         return 400, {"error": "set the herdr mods folder first: a clone of your mods repo"}
     if not os.path.isdir(src):
-        return 400, {"error": f"{src} isn't a folder"}
-    app, home = herdr_app_home(), os.path.expanduser("~")
-    if not os.path.isdir(os.path.join(app, "mods")):
-        return 409, {"error": f"the herdr app isn't set up here ({tilde_path(app)} has no mods folder)"}
-    update = herdr_pull.update(src, anyway=bool(pull_anyway)) if pull else None
-    if update and update["pulled"]:
-        log("herdr", "pulled", tilde_path(src), f"{update['from']} -> {update['to']}", f"({update['commits']} commits)")
-    plan = []  # (destination, source file)
-    mods = os.path.join(src, "mods")
-    names = sorted(n for n in os.listdir(mods) if os.path.isdir(os.path.join(mods, n))) if os.path.isdir(mods) else []
-    for name in names:
-        for rel, full in herdr_mods_files(os.path.join(mods, name)):
-            plan.append((os.path.join(app, "mods", name, rel), full))
-    # A layout is yours to arrange once it's there (herdr-app saves it as you do), so it's only added, never replaced.
-    layouts, layouts_kept = os.path.join(src, "layouts"), []
-    for f in sorted(os.listdir(layouts)) if os.path.isdir(layouts) else []:
-        if f.endswith(".json") and f != "upgrades.json" and os.path.isfile(os.path.join(layouts, f)):
-            if os.path.exists(os.path.join(app, "layouts", f)):
-                layouts_kept.append(f)
-            else:
-                plan.append((os.path.join(app, "layouts", f), os.path.join(layouts, f)))
-    # Only folders of herdr's own in your home (.herdr-<something>/), never a dotfile like .zshrc or another app's.
-    home_skipped = []
-    for rel, full in herdr_mods_files(os.path.join(src, "_home")) if os.path.isdir(os.path.join(src, "_home")) else []:
-        top = rel.split(os.sep, 1)
-        dest = os.path.join(home, rel)
-        # Where it really lands: a ~/.herdr-x that is a symlink, or one inside it, must not carry the write elsewhere.
-        base = os.path.join(os.path.realpath(home), top[0])
-        inside = os.path.realpath(base) == base and os.path.commonpath([os.path.realpath(dest), base]) == base
-        if len(top) == 2 and top[0].startswith(".herdr-") and top[0] != ".herdr-" and inside:
-            plan.append((dest, full))
-        else:
-            home_skipped.append(rel)
-    if not plan and not layouts_kept:
-        return 400, {"error": f"nothing to install in {tilde_path(src)}: it needs mods/<name>/, layouts/ or _home/",
-                     "pull": update}
-    backup = os.path.join(HOME, "backups", time.strftime("herdr-mods-%Y%m%d-%H%M%S"))
-    before = herdr_layouts.read_stamp(app)
-    copied, kept = [], []
-    for dest, full in plan:
-        with open(full, "rb") as f:
-            data = f.read()
-        try:
-            with open(dest, "rb") as f:
-                if f.read() == data:
-                    continue
-            rel = os.path.join("herdr-app", os.path.relpath(dest, app)) if dest.startswith(app + os.sep) \
-                else os.path.join("home", os.path.relpath(dest, home))
-            os.makedirs(os.path.dirname(os.path.join(backup, rel)), exist_ok=True)
-            shutil.copy2(dest, os.path.join(backup, rel))
-            kept.append(rel)
-        except FileNotFoundError:
-            pass
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        tmp = f"{dest}.peerlink-{os.getpid()}"
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, dest)
-        copied.append(tilde_path(dest))
-    # A layout you have gets the steps in layouts/upgrades.json that haven't run here yet, after a backup.
-    def back_up_layout(path):
-        rel = os.path.join("herdr-app", os.path.relpath(path, app))
-        os.makedirs(os.path.dirname(os.path.join(backup, rel)), exist_ok=True)
-        shutil.copy2(path, os.path.join(backup, rel))
-        kept.append(rel)
-    upgrades = herdr_layouts.upgrade_layouts(src, os.path.join(app, "layouts"), os.path.join(HOME, "herdr-layout-upgrades.json"),
-                                             back_up_layout)
-    version, clone = herdr_layouts.source_version(src), herdr_layouts.clone_state(src)
-    behind = bool(clone and clone["head"] != clone["origin"])
-    # Say what's installed now, beside the mods, so the Spaces list and the web UI can tell it from what herdr loaded.
-    stamp = {"version": version, "commit": herdr_layouts.head_commit(src), "source": tilde_path(src)}
-    if version and (copied or upgrades["ran"] or not herdr_layouts.same(before, stamp)
-                    or (before or {}).get("source") != stamp["source"]):
-        stamp["installed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-        try:
-            herdr_layouts.write_stamp(app, stamp)
-        except OSError as e:
-            log("herdr", "couldn't write", herdr_layouts.STAMP, str(e))
-    log("herdr", "installed", len(copied), "mod files", f"and {len(upgrades['ran'])} layout upgrades" if upgrades["ran"] else "",
-        "from", tilde_path(src), f"version {version}" if version else "", f"(backup {tilde_path(backup)})" if kept else "")
-    return 200, {"mods": names, "copied": copied, "unchanged": len(plan) - len(copied),
-                 "backup": tilde_path(backup) if kept else "", "layouts_kept": layouts_kept, "home_skipped": home_skipped,
-                 "layout_upgrades": upgrades["ran"], "layout_notes": upgrades["notes"], "version": version,
-                 "clone": clone, "clone_differs": behind, "pull": update,
-                 "before": before, "installed": herdr_layouts.read_stamp(app), "loaded": herdr_layouts.read_loaded(app)}
+        return 400, {"error": f"{tilde_path(src)} isn't a folder"}
+    script = os.path.join(src, "installer", "install.py")
+    if not os.path.isfile(script):
+        return 400, {"error": f"{tilde_path(src)} has no installer/install.py: update the clone to herdr-mods 0.11 or newer "
+                              "(git pull there), then install again"}
+    args = [sys.executable or "python3", script, "--source", src, "--json"]
+    if pull_anyway:
+        args.append("--pull-anyway")
+    elif pull:
+        args.append("--pull")
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=300, cwd=src,
+                           env={**os.environ, "HERDR_APP_HOME": herdr_app_home()})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 500, {"error": f"the herdr mods installer didn't run: {e}"}
+    try:
+        out = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
+    except ValueError:
+        out = {}
+    if not out:
+        why = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [f"exit code {r.returncode}"]
+        return 500, {"error": f"the herdr mods installer failed: {why[0][:300]}"}
+    if not out.get("ok"):
+        return (400 if r.returncode in (2, 3) else 500), {"error": out.get("error") or "the herdr mods installer failed",
+                                                          "pull": out.get("pull")}
+    log("herdr", "installed herdr mods", out.get("version") or "", "from", tilde_path(src),
+        f"({len(out.get('copied') or [])} files copied)")
+    out.pop("ok", None)
+    out["clone_differs"] = out.pop("behind", False)
+    return 200, out
 
 
 def herdr_mods_versions():
@@ -917,13 +858,8 @@ BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_s
                          # socket delivery, and who gets it: an agent never switches it on or puts itself on the list
                          "socket_delivery", "socket_delivery_agents",
                          # what every agent is told, and who can reach this daemon: an agent never widens either
-                         "guidance", "listen_host", "token", "remotes",
-                         # who can type into your agents by voice, and whether you get a moment to stop it
-                         "voice", "voice_cancel_window", "voice_input", "voice_send_delay", "voice_pause", "voice_model")
+                         "guidance", "listen_host", "token", "remotes")
 
-
-# Voice's timings: (lowest, highest, step) in seconds.
-VOICE_RANGES = {"voice_send_delay": (0.0, 10.0, 0.5), "voice_pause": (0.6, 3.0, 0.1)}
 
 
 def config_value(name, value):
@@ -949,21 +885,6 @@ def config_value(name, value):
         if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
             return None, f"{name} is a list of agent names or session ids"
         return [x.strip() for x in value if x.strip()], None
-    if name in VOICE_RANGES:
-        lo, hi, step = VOICE_RANGES[name]
-        try:
-            value = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None, f"{name} is a number of seconds"
-        if not (lo <= value <= hi):
-            return None, f"{name} is {lo:g} to {hi:g} seconds"
-        return round(round(value / step) * step, 2), None
-    if name == "voice_model":
-        names = voice.model_names()
-        return (value, None) if value in names else (None, "voice_model is one of " + ", ".join(names))
-    if name == "voice_input":
-        ok = isinstance(value, str) and len(value) <= 200 and value.isprintable()
-        return (value.strip(), None) if ok else (None, "voice_input is an input device's name, or empty for the system default")
     if isinstance(want, str):
         return (value, None) if isinstance(value, str) else (None, f"{name} is text")
     return (value, None) if isinstance(value, type(want)) else (None, f"{name} is a {type(want).__name__}")
@@ -980,8 +901,8 @@ def load_config(save=True):
             merged[k] = DEFAULT_CONFIG[k]
     if data and "feedback" not in data:  # an install from before the setting keeps reporting, as it did
         merged["feedback"] = True
-    if data.get("voice_cancel_window") is False and "voice_send_delay" not in data:  # the wait was off: it stays off
-        merged["voice_send_delay"] = 0.0
+    for k in [k for k in merged if k.startswith("voice")]:  # dictation moved to herdr voice: its old settings go
+        merged.pop(k)
     if merged.get("guidance") == OLD_GUIDANCE_V1:  # an untouched old default follows the new one
         merged["guidance"] = ""
     # Spaces' external refs (docs/protocol.md): absent before, and anything malformed is dropped.
@@ -1011,12 +932,10 @@ def default_guidance():
 
 
 def agent_guidance():
-    """What every agent is told: your own guidance or the default. With Voice on, your own guidance gets the [voice]
-    line too, so an agent never takes dictated text for your Yes."""
+    """What every agent is told: your own guidance or the default (which has the [voice] line; herdr voice's own
+    Claude Code hook says it with every dictated prompt too)."""
     own = config["guidance"]
-    if not own:
-        return default_guidance()
-    return own if not config.get("voice") or VOICE_RULE.strip() in own else own.rstrip("\n") + "\n" + VOICE_RULE
+    return own or default_guidance()
 
 
 def delivery_mark(sid):
@@ -6745,7 +6664,7 @@ def serve():
     start_agents()
     migrate_named()
     start_herdr()
-    voice.start()
+    retire_voice()
     try:
         write_launcher()
     except OSError as err:
@@ -7081,22 +7000,6 @@ def cli_config(args):
     print(json.dumps(local_call("PUT", "/api/config", {name: value}).get(name)))
 
 
-def cli_voice(args):
-    """Voice from a shell or the herdr app's mic chip: status, cancel what's waiting, pause or resume the mic. Switching
-    Voice itself on or off, and installing its helper, is done only in the web UI."""
-    ensure_running()
-    what = args[0] if args else "status"
-    if what == "status":
-        out = local_call("GET", "/api/voice")
-    elif what == "cancel":
-        out = local_call("POST", "/api/voice/cancel", {"how": "key"})
-    elif what in ("pause", "resume"):
-        out = local_call("POST", "/api/voice/pause", {"paused": what == "pause"})
-    else:
-        sys.exit("usage: peerlink voice [status|cancel|pause|resume]")
-    print(json.dumps(out, indent=2))
-
-
 def cli_stop(args):
     try:
         local_call("POST", "/api/shutdown", {})
@@ -7252,7 +7155,6 @@ COMMANDS = {
     "config": (cli_config, "show settings, or `config <name> [value]` to read or set one"),
     "start": (cli_start, "start <agent>: Claude Code here, as that agent; alone, the daemon in the background"),
     "agent": (cli_agent, "the named agents; new NAME makes one, show NAME prints it"),
-    "voice": (cli_voice, "voice dictation: status, cancel (what's waiting to be sent), pause or resume the mic"),
     "stop": (cli_stop, "stop the daemon"),
     "restart": (cli_restart, "restart the daemon"),
     "rotate-key": (cli_rotate, "new key: signs out every browser, invalidates links"),

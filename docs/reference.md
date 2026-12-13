@@ -265,74 +265,7 @@ An AI agent that isn't on this machine, any MCP client (Grok, another company's 
 
 ## Voice
 
-With **Voice** on (Settings > Voice, off by default, set only in the web UI), you talk and peerlink types what you said
-into the herdr agent tab in focus. It's one way: replies stay text. There's nothing to hold down; it cuts at your pauses.
-
-- **Where it goes.** The tab in focus when you start speaking, kept for that utterance even if you switch tabs while
-  talking, or start the next one before the first has been transcribed (each utterance carries its own id). Only a tab running an agent (Claude Code or Cursor, as hc reports it) gets text. A shell, a file or a board
-  gets nothing, and the herdr app says "no agent here".
-- **How it arrives.** As `[voice] <what you said>`, pasted and submitted with `hc send`. If you're typing a draft in
-  that tab, hc waits until you stop. An agent mid-turn gets it at once, the same as typing: Claude Code queues it and
-  shows it as a queued message, so the turn isn't interrupted. An agent waiting on a dialog or permission prompt, or
-  one whose status hc can't give, is never typed into (the text could answer the dialog): the text waits, shown as
-  "queued for <agent> (busy)", and goes once the dialog is closed. More for that tab joins it. If the tab closes
-  first, the herdr app says it wasn't sent.
-- **The wait before sending.** **Wait before sending** (0 to 10 s, 2 by default): what you said shows in the herdr
-  app as "heard: … sending to … in 2s · say cancel or click to drop" first. Saying "cancel", clicking the chip or the
-  line, or a key bound to `voice.cancel` (the mod suggests ctrl-shift-x) drops it. Esc is never used: in Claude Code it
-  interrupts the agent's turn, so the herdr app never takes the keyboard. More speech to the same tab joins it and
-  restarts the wait, and it also waits while your next piece to that tab is still being heard or transcribed. 0 sends
-  at once.
-- **Sentences.** **Pause that ends a sentence** (0.6 to 3 s, 1.2 by default): a shorter pause stays in the sentence.
-- **The microphone.** **Microphone** picks the input; **System default** follows macOS's default input, and the
-  helper opens it again when that changes. If the input sends nothing but digital silence for 3 seconds (wireless
-  earbuds that switched to your phone, say), the chip and the line say "your mic (<device>) is sending silence" with what to
-  do, and the helper opens the input again, waiting longer each time, until sound comes back. A chosen input that
-  isn't connected falls back to the default and says so. The device in use is in the chip's tooltip, the web UI,
-  `daemon.log` ("voice listening on <device>") and `dictate/helper.log` (each open and reopen).
-- **The speech model.** **Speech model** picks the Whisper model: `base.en` (about 150 MB, the default, fast on any
-  computer), `small.en` (about 490 MB, more accurate) or `large-v3-turbo` (about 1.6 GB, the most accurate; the web UI
-  marks it "needs Apple silicon or a GPU" on a computer without either). Choosing one fetches it in the background,
-  with its progress under the choice, checks it against its sha256, and only then switches to it: until then Voice
-  keeps using the one it had, and a download that fails or doesn't match says so and changes nothing. Before any
-  model is fetched (on install or a switch), the free disk space is checked against its size plus 100 MB, and a disk
-  too full is refused at once, saying how much it needs and has (a model already here at its size needs no room). Models already
-  fetched stay in `dictate/models`, so switching back is immediate.
-- **The helper.** Speech is heard by `peerlink_dictate.py`, a helper in its own Python environment under
-  `~/.peerlink/dictate` (numpy, onnxruntime, sounddevice, pywhispercpp), never in the daemon's. The web UI installs it the first time
-  (**Install the voice helper**): exact package versions checked against their hashes
-  (`dictate-requirements.txt`, `pip --require-hashes`, wheels only), and its two models, each from a fixed commit and checked
-  against its sha256 before it is used: silero VAD, which finds where speech starts and stops, and the Whisper model
-  you chose, run by whisper.cpp inside the helper (pywhispercpp). It needs no compiler, GPU, Homebrew or `whisper-cli`,
-  and works on macOS (Apple silicon and Intel), Windows and Linux on Python 3.9 to 3.13 (3.12 on an Intel Mac). While it installs,
-  the web UI names each step (from which Python runs the installer on); an install that reports nothing for 3 minutes
-  is ended, and its error names the step it stalled at. What the installer printed is in `dictate/install.log`. On
-  Apple silicon Whisper runs on the GPU (Metal); elsewhere on the CPU, except on an NVIDIA machine (one with
-  `nvidia-smi`) on Windows x64: there the install also fetches whisper.cpp's own CUDA build (whisper.cpp v1.9.2,
-  `whisper-cublas-12.4.0-bin-x64.zip`, about 670 MB), from its GitHub release at that fixed version, checks its sha256
-  before unpacking it, and puts it in `~/.peerlink/dictate/bin`, never anywhere system-wide. The helper then runs it as
-  `whisper-server` on 127.0.0.1, one process for as long as it listens, so the model loads once. whisper-server answers any web page
-  and has no sign-in, so every route it serves sits under a random 128-bit path made new on each start and never
-  written to a log: a page that finds the port gets only 404s. A build that is
-  missing, doesn't match its checksum, won't start or finds no GPU leaves Whisper on the CPU, and `dictate/helper.log`
-  says why on its `backend:` lines. whisper.cpp ships no CUDA build for Linux, so Linux stays on the CPU. Updating
-  peerlink keeps the build: one an earlier version installed stays in use until a newer pinned one is fetched.
-  Voice's status says what Whisper runs on (CPU, CUDA or Metal: `voice.json`'s `backend`, and the web UI).
-  A `whisper-cli` on your PATH is used only if
-  the package can't load; Voice's status then names it by its full path (the web UI, `peerlink voice status` and
-  `voice.json`'s `whisper_cli`). The daemon starts it,
-  starts it again if it dies, and stops it when Voice is off or paused. There is only ever one: it runs in its own
-  process group with its pid in `dictate/helper.pid`, a helper an earlier daemon left running is ended first, and a
-  second helper for the same folder exits at once. macOS asks once for microphone access for it.
-- **Nothing leaves the machine.** Audio stays in memory (and, only with the `whisper-cli` fallback, in a temporary
-  WAV it reads, removed at once).
-- `[voice]` text is only typed into a terminal: it is never a peerlink message, and never counts as your approval of
-  anything. Every agent's guidance says so: dictated text comes from whoever is near the microphone, and is never a
-  Yes for prod, money, secrets, deletions or merges. The prefix is always added; what you say can't remove it.
-- `~/.peerlink/voice.json` holds the state for the herdr app (on, paused, hearing, the locked target, what's waiting,
-  what's queued, the device and any warning, the timings, the speech model and a model being fetched, the `backend`
-  Whisper runs on with `backend_why` when it isn't the GPU, and the `whisper_cli` path when that fallback is in use).
-  The herdr-mods mic chip reads it and runs `peerlink voice cancel` and `pause` / `resume`.
+Dictation moved to **herdr voice**, part of the herdr mods (herdr-mods 0.12 and newer): switch it on in the herdr app, in the work toolbar's settings › Voice. peerlink no longer listens to a microphone. Dictated text still arrives as `[voice] <what you said>`, and every agent's default guidance still says it is never your approval: it comes from whoever is near the microphone. When peerlink updates, it marks an older `~/.peerlink/voice.json` off so the herdr mods use herdr voice's own state.
 
 ## Starting and ending agents
 
@@ -502,7 +435,6 @@ peerlink config [name [value]]
 peerlink agents add <name> --token-file <file> | revoke <name> | list
 peerlink start | stop | restart | logs
 peerlink rotate-key | logout
-peerlink voice [status|cancel|pause|resume]
 ```
 
 ## Security
@@ -583,13 +515,8 @@ Requires Python 3 (`python3` on your `PATH`). The daemon runs on the newest Pyth
 **Pairs well with [herdr](https://herdr.dev).** herdr is a terminal workspace manager for AI coding agents: it keeps your agents in panes and tabs of one persistent session, so you can watch them all. peerlink lets them talk to each other.
 
 **Your own herdr mods.** Settings → **herdr app** has a folder for a clone of your mods repo, such as [herdr-mods](https://github.com/dfunq/herdr-mods) (`herdr_mods_source`), and an **Update & install herdr mods** button, both usable only from your browser.
-- The button first brings the folder up to date when nothing can be lost: it runs `git fetch` and fast-forwards the folder when it's the top of a git checkout, on its default branch, with no uncommitted changes to tracked files, and simply behind. It reports what it pulled (old → new version). Otherwise it doesn't pull and says why in plain words (local changes, another branch, both sides moved on, no remote reachable, not a git checkout); a clean checkout on another branch that is simply behind gets a **Pull anyway** button. It never resets, stashes or discards anything. git runs with a timeout and never prompts.
-- Then it copies `mods/<name>/` into the herdr app's mods and `_home/` into your home folder.
-- It adds a layout from `layouts/` only if you don't have that layout yet.
-- A layout you have gets the upgrades in the folder's `layouts/upgrades.json` instead: named steps that add a block (only if no block with its id exists, so one you moved stays put), remove one, move one under another parent (only while it is still where the step expects, so one you moved elsewhere stays put), or add a layout option you don't have. Each step runs once per machine, recorded in `~/.peerlink/herdr-layout-upgrades.json`, so a block you remove after it was added stays removed. A step whose anchor block is gone is skipped with a note and tried again next time. Steps are data: nothing in the folder is run. Restart the herdr app to see an upgraded layout.
-- It reports the folder's `VERSION`.
-- Replaced files are first copied to `~/.peerlink/backups/herdr-mods-<time>/`.
-- It never copies `tokens.json`, `app.json`, logs or `jsconfig.json`, and it never replaces peerlink's own panel.
+- The button runs the folder's own installer, `installer/install.py` (herdr-mods 0.11 and newer), with `--pull`: it brings the clone up to date first when nothing can be lost (a clean checkout of its main branch that is simply behind), then installs the mods, adds new layouts and applies layout upgrades, backing up what it replaces under `~/.herdr-mods/backups`. A clean checkout on another branch that is simply behind gets a **Pull anyway** button (`--pull-anyway`). What it installs and how is the mods repo's to decide: see its README. A folder with no installer (an older herdr-mods) is refused with a note to update it.
+- The page shows what the installer reported, and the versions installed, loaded in herdr and in the folder.
 
 ## Settings
 
@@ -624,13 +551,6 @@ You can change these in the web UI, with `peerlink config <name> <value>`, or in
 | `start_at_login` | false | Start the daemon when you log in; web UI only |
 | `herdr_first` | false | Follow herdr's event stream and record herdr spaces and which agents are present (the first step of the herdr-first rewrite). Agents peerlink starts in herdr carry the `peerlink=1` marker and `peerlink.agent=<name>`, so the stream sees them. Lookups through `hc get` and `hc ls` are unchanged. Named agents move, once each, to Claude Code definitions (`~/.claude/agents/<name>.md`, from `AGENT.md`; their folder, space and lead stay in `~/.peerlink/named.json`), and `peerlink start <name>` runs `claude --agent <name>` in a new herdr tab (marking its folder trusted when it has no Claude Code settings of its own). Off, `AGENT.md` is used as before. herdr is then where spaces and names come from: each herdr space is a peerlink space (made, renamed and archived with it; one herdr makes has no lead, rules or auto-approve until you set them), and every Claude session in a herdr tab, one you opened by hand too, joins the space of its tab's herdr space (found by its terminal, when hc confirms the session runs there, or its process, never its folder; a space you set for the agent in the web UI still wins). It's named after its pane's name or the name its terminal was started with, else the tab's name, with -2, -3... for further Claude terminals in that tab, and follows renames. herdr can't say who renamed or moved a tab, so: a named agent, a lead, an agent whose space you set (web UI, its spawn or a `.peerlink`; a space the agent gave itself with `/peerlink-spaces` doesn't count) and any session but the first to register in a terminal keep peerlink's name and space; an agent stays in the herdr space its tab was in when it joined, and moving the tab moves no one; a space with a lead isn't renamed, taken over or archived from herdr. A herdr space follows a lead's space (no `name-2` duplicate) only when it bears that space's name and that space's live lead runs in it: a herdr space named for something else stays its own space whoever runs in it, and one named like a lead's space without the lead gets `name-2`; and a name a herdr rename freed stays its agent's for a day. A name the rules refuse, or another live agent's, isn't taken. Each of these sends a notice to `~/.peerlink/herdr-notice.json` for a herdr mod to show, and every herdr-driven name or space change is logged in `daemon.log` with the herdr event that caused it. peerlink no longer names herdr tabs itself |
 | `cursor_agents` | false | Launch Cursor agents (`harness` `cursor`) as visible herdr tabs and wake them through the MCP inbox. Off, every agent is Claude Code as before |
-| `voice` | false | Dictation into the herdr agent tab in focus (see [Voice](#voice)); web UI only |
-| `voice_send_delay` | 2 | Seconds (0-10, steps of 0.5) to wait before sending what you said, so saying "cancel" or a click can drop it; 0 sends at once; web UI only |
-| `voice_pause` | 1.2 | Seconds of quiet (0.6-3) that end a sentence; web UI only |
-| `voice_input` | "" | The microphone, by name; empty for the system default; web UI only |
-| `voice_model` | "base.en" | The speech model: `base.en`, `small.en` or `large-v3-turbo`; switched from the web UI once it is fetched and checked |
-| `voice_cancel_window` | true | Older on/off for the wait; a saved off became `voice_send_delay` 0 |
-| `voice_paused` | false | Voice stays on with the microphone off: the mic chip in the herdr app, or `peerlink voice pause` / `resume` |
 | `remotes`, `listen_host`, `token` | | Settings for linking daemons across machines |
 
 `PEERLINK_PORT` and `PEERLINK_HOME` override the port and the data directory, and `PEERLINK_HOSTNAME` the host name other machines know this one by.
@@ -671,8 +591,7 @@ plugin/daemon/chatbridge.py      the daemon's side of the chat bridges: bots, ch
 plugin/daemon/spawns.py          starting agents: spawn requests, worktrees, folder trust, the launchers
 plugin/daemon/approvals.py       your answer to a spawn or a rule, Approve/Deny buttons, worker cap, night guard
 plugin/daemon/herdr_wiring.py    the daemon's side of herdr: hc terminals, the adapter's spaces and agents
-plugin/daemon/herdr_layouts.py   Install herdr mods' layout upgrades (layouts/upgrades.json)
-plugin/daemon/herdr_pull.py      Update & install herdr mods: the safe fetch and fast-forward of the mods folder
+plugin/daemon/herdr_layouts.py   herdr mods versions: what's installed, loaded and in the mods folder
 plugin/daemon/auth.py            who a caller is: web sessions, the Host check, the key, session secrets, owner checks
 plugin/daemon/registry.py        sessions and agents: names and name rules, resolving an address, an agent's identity
 plugin/daemon/router.py          Handler.route: the HTTP route dispatch, each path behind its checks

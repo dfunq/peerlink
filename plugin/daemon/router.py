@@ -104,8 +104,6 @@ def route(self, method):
             return self.reply(403, {"error": "Install herdr mods works only from the web UI in your browser"})
         body = self.body()
         return self.reply(*pl.install_herdr_mods(body.get("source"), pull_anyway=body.get("pull_anyway") is True))
-    if rest and rest[0] == "voice":
-        return self.reply(*pl.voice.route(rest[1:], method, self.body() if method != "GET" else {}, bool(browser) and not self.key_ok()))
     if rest == ["clean"] and method == "POST":
         # Only you, in the browser: no agent wipes the record of what other agents did.
         if not browser or self.key_ok():
@@ -167,8 +165,6 @@ def route(self, method):
             if pl.config.get("herdr_first"):
                 pl.migrate_named()
                 pl.start_herdr()
-            if any(k.startswith("voice") for k in checked):
-                pl.voice.applied()
             why = pl.sync_autostart() if "start_at_login" in checked else ""
             return self.reply(200, {**pl.config, **({"start_at_login_error": why} if why else {})})
 
