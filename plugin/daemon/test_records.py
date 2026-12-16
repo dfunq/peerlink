@@ -160,15 +160,9 @@ class RecordsTest(unittest.TestCase):
 
     def test_the_rules_lead_changes_any_rule_only_with_the_code_your_terminal_answer_sends_back(self):
         lead, other = peerlinkd.sessions["s-lead"], peerlinkd.sessions["s-other"]
-        # The code only asks you on screen; "the screen" here answers as `screen` says, at once.
-        screen, asked = ["yes"], []
-
-        def ask_then(question, ok, do):
-            asked.append(question)
-            if screen[0] == "yes":
-                do()
-            return 202, {"asked": True}
-        patch = patched("ask_then", ask_then)
+        # Your terminal Yes applies it: nothing is asked on screen.
+        asked = []
+        patch = patched("ask_then", lambda question, ok, do: asked.append(question) or (202, {"asked": True}))
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(peerlinkd.config.update, {"rules_lead": "", "rules_lead_agent": ""})
@@ -189,15 +183,8 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(peerlinkd.confirm_lead_change(other, {"code": ask["code"], "approve": True})[0], 403)
         status, ask = peerlinkd.propose_lead_change(lead, {"op": "add", "text": "Ship on Tuesdays."})
         self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": "nope", "approve": True})[0], 403)
-        # Your No on screen leaves it undone, and the code is spent.
-        screen[0] = "no"
-        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True}), (202, {"asked": True}))
-        self.assertEqual(asked[-1], 'Rules lead lead asks to add this standing rule for every space: "Ship on Tuesdays."\n\nAllow it?')
-        self.assertFalse([r for r in peerlinkd.rules.values() if r["text"] == "Ship on Tuesdays."])
-        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 403)
-        screen[0] = "yes"
-        ask = peerlinkd.propose_lead_change(lead, {"op": "add", "text": "Ship on Tuesdays."})[1]
-        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 202)
+        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 200)
+        self.assertEqual(asked, [])
         r = next(r for r in peerlinkd.rules.values() if r["text"] == "Ship on Tuesdays.")
         rid = r["id"]
         self.assertEqual((r["status"], r["space"], r["requester"]["name"], r["via"]), ("active", "*", "lead", "terminal"))
@@ -211,10 +198,10 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": False})[1], {"denied": True})
         self.assertEqual((peerlinkd.rules[mine]["status"], len(asked)), ("active", n))  # a terminal No asks nothing on screen
         ask = peerlinkd.propose_lead_change(lead, {"op": "edit", "id": mine, "text": "Answer in plain English.", "space": "elsewhere"})[1]
-        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 202)
+        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 200)
         self.assertEqual((peerlinkd.rules[mine]["text"], peerlinkd.rules[mine]["space"]), ("Answer in plain English.", "elsewhere"))
         ask = peerlinkd.propose_lead_change(lead, {"op": "delete", "id": rid})[1]
-        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 202)
+        self.assertEqual(peerlinkd.confirm_lead_change(lead, {"code": ask["code"], "approve": True})[0], 200)
         self.assertNotIn(rid, peerlinkd.rules)
         # A code older than ten minutes is gone; renaming the lead in Settings takes the right away at once.
         ask = peerlinkd.propose_lead_change(lead, {"op": "on", "id": mine})[1]

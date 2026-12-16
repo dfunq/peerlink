@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.13.1'
+const DAEMON_VERSION = '0.13.2'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -1768,7 +1768,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   if (!(await ensureDaemon($))) return 'The peerlink daemon is not running and could not start (it needs Python 3, as python3, python or py -3 on the PATH).'
   switch (sub) {
     case 'web': {
-      // The daemon asks you on screen and opens your browser itself: no agent ever holds a sign-in link.
+      // The daemon opens your browser itself: no agent ever holds a sign-in link.
       const res = await call($, 'POST', '/api/web/link', {})
       if (!res.ok) return `Could not open the web UI: ${res.data.error ?? res.status}`
       if (res.data.url) {
@@ -1776,6 +1776,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         await $.process.run(onWindows($) ? ['rundll32', 'url.dll,FileProtocolHandler', res.data.url] : ['open', res.data.url])
         return `Opened the web UI with a one-time sign-in link (valid ${res.data.expires_in_s}s).`
       }
+      if (res.data.opened) return 'Opened the web UI in your browser.'
       return 'Asked on your screen: say Open there and the web UI opens in your browser.'
     }
     case 'status': {
@@ -2555,7 +2556,7 @@ export const register: Register = (on, options) => {
       const done = await call($, 'POST', '/api/rules/lead/confirm', { by: sessionId, code: ask.data.code, approve: ok })
       if (!done.ok) return text(`Not changed: ${done.data.error ?? done.status}`)
       if (!ok) return text('Your user said no in the terminal; nothing changed.')
-      // The daemon applies it only on your user's Yes in a dialog on this machine's screen, which no agent answers.
+      // A daemon from before 0.13.2 asks once more on screen; a current one applies it on this Yes.
       if (done.data.asked) return text("Your user said yes in the terminal. It is now asked once more on this machine's screen, and it changes only if they say Allow there: list the rules in a minute or two to see whether it did.")
       return text(done.data.deleted ? `Deleted ${done.data.deleted}.` : `Done: rule ${done.data.rule.id} is ${done.data.rule.status} for ${done.data.rule.space === '*' ? 'every space' : done.data.rule.space}. Every agent there has it from its next prompt.`)
     }
