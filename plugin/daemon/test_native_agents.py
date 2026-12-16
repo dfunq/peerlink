@@ -165,8 +165,21 @@ class DeliveryMarkTest(unittest.TestCase):
                 mock.patch.object(d._socket_delivery, "deliver", return_value=True) as sock:
             self.assertTrue(d.deliver({"id": "s1"}, msg))
             mark = d.delivery_mark("s1")
-        self.assertEqual(sock.call_args[0][1]["text"], f"[{mark}]\nhi")
+        self.assertEqual(sock.call_args[0][1]["text"], f"[{mark}]\nmessage id: m1\nhi")
         self.assertEqual(msg["text"], "hi")
+
+    def test_two_senders_share_the_mark_but_not_the_id(self):
+        # TOOL-263: the mark is the recipient's, so the id line is what tells messages apart.
+        with mock.patch.object(d, "key", ["k1"]):
+            a = d.marked({"id": "s1"}, {"id": "m7", "text": "one", "from_name": "x"})["text"].split("\n")
+            b = d.marked({"id": "s1"}, {"id": "m8", "text": "two", "from_name": "y"})["text"].split("\n")
+        self.assertEqual(a[0], b[0])
+        self.assertEqual((a[1], b[1]), ("message id: m7", "message id: m8"))
+
+    def test_a_reply_to_the_mark_is_refused_with_the_way_out(self):
+        code, out = d.send({"from": "s1", "to": "x", "text": "ok", "reply_to": "pl-e49d3622afade096635a626c"})
+        self.assertEqual(code, 400)
+        self.assertIn("message id: m", out["error"])
 
     def test_sessions_are_told_their_own_mark(self):
         from rig import Rig
