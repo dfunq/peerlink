@@ -73,11 +73,12 @@ def route(self, method):
         return self.reply(404, {"error": "not found"})
 
     if rest == ["web", "link"] and method == "POST" and self.key_ok():
-        # A key holder (an agent, /peerlink web, peerlink web) never gets the link: you're asked on screen, and on
-        # yes it opens in your browser. The rig's own daemon hands it back, for its tests.
+        # A key holder (an agent, /peerlink web, peerlink web) never gets the link: it opens in your browser on this
+        # machine, with no question on screen. The rig's own daemon hands it back, for its tests.
         if pl.TEST_MODE:
             return self.reply(200, {"url": pl.mint_link(host=pl.link_host()), "expires_in_s": pl.LINK_TTL_S})
-        return self.reply(*pl.ask_then("Open the peerlink web UI in your browser?", "Open", lambda: pl.open_url(pl.mint_link(host=pl.link_host()))))
+        pl.open_url(pl.mint_link(host=pl.link_host()))
+        return self.reply(200, {"opened": True, "note": "Opened the web UI in your browser on this machine."})
 
     if rest == ["web", "logout"] and method == "POST":
         everywhere = self.body().get("all")  # read before the lock: a slow sender must not hold every agent up

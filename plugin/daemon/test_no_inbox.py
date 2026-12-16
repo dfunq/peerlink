@@ -260,10 +260,9 @@ class DecideInTerminalTest(unittest.TestCase):
             self.assertEqual(code, 403, out)
         for path in (f"/api/schedules/{cid}", f"/api/schedules/{cid}/enable"):
             self.assertEqual(self.raw(rig, "POST", path, {"status": "active"}, key)[0], 403, path)
-        # Nor can it get a browser session to do it with: the sign-in link is asked on screen and never handed back.
+        # Nor can it get a browser session to do it with: the sign-in link opens in your browser, never handed back.
         code, out = self.raw(rig, "POST", "/api/web/link", {}, key)
         self.assertNotIn("url", out)
-        rig.wait(lambda: rig.output().count("turned down on screen") >= 2 or code == 409, "the sign-in question's no")
         self.assertEqual(self.statuses(rig, sid, cid), ("pending", "pending"))
 
     def test_another_agent_cannot_queue_a_peerlink_run_in_yours(self):

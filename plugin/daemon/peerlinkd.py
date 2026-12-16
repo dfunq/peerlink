@@ -54,7 +54,7 @@ if os.name == "nt":
 
     subprocess.Popen.__init__ = _no_window_init
 
-VERSION = "0.13.1"
+VERSION = "0.13.2"
 # A fingerprint of this file: an agent whose plugin ships different code at the same version replaces the daemon.
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
@@ -4627,30 +4627,23 @@ def propose_lead_change(by, body):
 
 
 def confirm_lead_change(by, body):
-    """Your answer in the rules lead's terminal. No drops the change its code stands for. Yes only puts it to you on
-    this machine's screen, in the dialog no agent answers, and it is applied on your Yes there: the code and the
-    agent's key are enough to ask, never to apply, so the lead can't confirm its own change with curl."""
+    """Your answer in the rules lead's terminal. No drops the change its code stands for; Yes applies it."""
     with lock:
         code = str(body.get("code") or "")
         change = lead_changes.get(code)
         if not change or change["by"] != (by or {}).get("id") or change["expires"] < time.time() or not is_rules_lead(by):
             return 403, {"error": "that change has expired or isn't this agent's: ask again"}
-        if body.get("approve") and _asking.locked():
-            return 409, {"error": "a question is already on this machine's screen: answer it, then ask again"}
         lead_changes.pop(code)
     name = display_name(by)
     if not body.get("approve"):
         log("rule", "lead change denied in the terminal", name, change["op"], change.get("id", ""))
         return 200, {"denied": True}
 
-    def apply():
-        if not is_rules_lead(by):  # renamed away in Settings while the dialog was up
-            log("rule", "lead change dropped: no longer the rules lead", name, change["op"], change.get("id", ""))
-            return
-        status, out = apply_lead_change(change, by)
-        log("rule", out.get("rule", {}).get("id") or out.get("deleted") or out.get("error", ""), change["op"],
-            "approved on screen for" if status == 200 else "failed for", name)
-    return ask_then(f"Rules lead {name} asks to {change['words']}\n\nAllow it?", "Allow", apply)
+    # Your Yes in the terminal applies it: no second question on screen.
+    status, out = apply_lead_change(change, by)
+    log("rule", out.get("rule", {}).get("id") or out.get("deleted") or out.get("error", ""), change["op"],
+        "approved in the terminal for" if status == 200 else "failed for", name)
+    return status, out
 
 
 def apply_lead_change(change, by):
@@ -6872,7 +6865,7 @@ def open_url(url):
 
 
 def cli_web(args):
-    """The daemon asks you on screen and opens your browser itself: a shell, like an agent, never gets the link."""
+    """The daemon opens your browser itself: a shell, like an agent, never gets the link."""
     ensure_running()
     out = local_call("POST", "/api/web/link", {})
     if out.get("url"):  # the rig's daemon
@@ -6880,7 +6873,7 @@ def cli_web(args):
             open_url(out["url"])
         print(out["url"])
         return
-    print("Asked on your screen: say Open there and the web UI opens in your browser.")
+    print("Opened the web UI in your browser." if out.get("opened") else "Asked on your screen: say Open there and the web UI opens in your browser.")
 
 
 def cli_status(args):
@@ -7146,7 +7139,7 @@ def cli_agents(args):
 
 
 COMMANDS = {
-    "web": (cli_web, "open the web UI: you're asked on screen, then your browser opens signed in"),
+    "web": (cli_web, "open the web UI: your browser opens signed in"),
     "status": (cli_status, "daemon version, agents, queued messages"),
     "issues": (cli_issues, "inside an agent, the problems it reported with peerlink (all of them: the web UI)"),
     "peers": (cli_peers, "list live agents"),

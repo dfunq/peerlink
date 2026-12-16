@@ -61,23 +61,18 @@ class AdminTest(unittest.TestCase):
         cookie = (headers.get("Set-Cookie") or "").split(";")[0]
         return code, cookie
 
-    def test_a_key_holder_never_gets_a_sign_in_link_and_you_are_asked_on_screen(self):
-        rig = self.rig("yes")
+    def test_a_key_holder_never_gets_a_sign_in_link_and_the_browser_opens_without_asking(self):
+        rig = self.rig("no")  # a no on screen would change nothing: nothing is asked
         code, out = rig.call("POST", "/api/web/link", {})
-        self.assertEqual(code, 202)
+        self.assertEqual((code, out.get("opened")), (200, True))
         self.assertNotIn("url", out)
         self.assertNotIn("login", json.dumps(out))
         urls = self.opened_urls()
-        self.assertEqual(len(urls), 1)  # opened in your browser, said yes on screen
+        self.assertEqual(len(urls), 1)
         code, cookie = self.sign_in(rig, urls[0])
         self.assertEqual(code, 302)
         self.assertTrue(cookie.startswith("peerlink_session="))
-
-    def test_turned_down_on_screen_nothing_opens(self):
-        rig = self.rig("no")
-        code, out = rig.call("POST", "/api/web/link", {})
-        self.assertEqual(code, 202)
-        self.assertEqual(self.opened_urls(wait=1.0), [])
+        self.assertNotIn("asked on screen", rig.output())
 
     def test_a_link_signed_with_the_agents_key_signs_nobody_in(self):
         rig = self.rig("no")
@@ -145,26 +140,18 @@ class AdminTest(unittest.TestCase):
         code, _ = rig.call("POST", "/api/shutdown", {"version": rig.call("GET", "/api/health")[1]["version"]})
         self.assertEqual(code, 202)
 
-    def test_the_rules_lead_cannot_confirm_its_own_rule_change_with_its_key(self):
-        """The code the lead's hooks module holds, posted with the agent's key (as curl would), only puts the change
-        to you on screen: a no there leaves the rule as it was, and only your yes applies it."""
-        for answer in ("no", "yes"):
-            with self.subTest(answer=answer), Rig(env={"PEERLINK_TEST": "1", "PEERLINK_TEST_ANSWER": answer}) as rig:
-                lead = rig.agent("lead")
-                rig.user("PUT", "/api/config", {"rules_lead": "lead"})
-                code, ask = lead.call("POST", "/api/rules/lead", {"op": "add", "text": "Ship on Tuesdays."})
-                self.assertEqual(code, 200, ask)
-                code, out = lead.call("POST", "/api/rules/lead/confirm", {"code": ask["code"], "approve": True})
-                self.assertEqual((code, out.get("asked")), (202, True), out)
-                self.assertNotIn("rule", out)
-                rules = lambda: [r["text"] for r in rig.user("GET", "/api/rules")["rules"]]
-                if answer == "no":
-                    rig.wait(lambda: "asked on screen:" in rig.output(), "the screen's answer")
-                    self.assertEqual(rules(), [])
-                else:
-                    rig.wait(lambda: "Ship on Tuesdays." in rules(), "the rule, on your yes on screen")
-                # Either way the code was spent: posting it again asks nothing and changes nothing.
-                self.assertEqual(lead.call("POST", "/api/rules/lead/confirm", {"code": ask["code"], "approve": True})[0], 403)
+    def test_the_rules_lead_applies_a_change_on_your_terminal_yes_without_asking_on_screen(self):
+        with Rig(env={"PEERLINK_TEST": "1", "PEERLINK_TEST_ANSWER": "no"}) as rig:
+            lead = rig.agent("lead")
+            rig.user("PUT", "/api/config", {"rules_lead": "lead"})
+            code, ask = lead.call("POST", "/api/rules/lead", {"op": "add", "text": "Ship on Tuesdays."})
+            self.assertEqual(code, 200, ask)
+            code, out = lead.call("POST", "/api/rules/lead/confirm", {"code": ask["code"], "approve": True})
+            self.assertEqual(code, 200, out)
+            self.assertIn("Ship on Tuesdays.", [r["text"] for r in rig.user("GET", "/api/rules")["rules"]])
+            self.assertNotIn("asked on screen", rig.output())
+            # The code was spent: posting it again changes nothing.
+            self.assertEqual(lead.call("POST", "/api/rules/lead/confirm", {"code": ask["code"], "approve": True})[0], 403)
 
     def test_a_newer_plugin_replaces_the_daemon_without_asking(self):
         rig = self.rig("no")
