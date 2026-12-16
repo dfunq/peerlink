@@ -6,7 +6,7 @@ const REPLY_HINT = '(Reply with send_message, reply_to the id, only if a reply i
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.13.3'
+const DAEMON_VERSION = '0.13.4'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
@@ -1957,13 +1957,16 @@ function nativeMessaging(on: Parameters<Register>[0]) {
   on('session.receive', async ($, e, next) => {
     const origin = e.origin as any
     // Only another session's message: not the session's own agents, its team's mailbox, relays or Remote Control.
-    if (!managed || e.agentId !== undefined || 'teammate' in origin || !['peer', 'peer-send-message'].includes(origin.kind)) return next(e)
+    if (e.agentId !== undefined || 'teammate' in origin || !['peer', 'peer-send-message'].includes(origin.kind)) return next(e)
     const tag = cfg?.delivery_mark ? `[${cfg.delivery_mark}]\n` : ''
     // The mark opens the text, or the line after the wrapper's: a sender can't put it there without knowing it.
     const opening = e.text.match(/^<cross-session-message [^\n]*>\n/)?.[0].length ?? 0
     const at = !tag ? -1 : e.text.startsWith(tag) ? 0 : opening
+    // Taken out in every session, managed or not, so no agent sees its mark: one quoted to a peer would let that
+    // peer pass the check above.
     if (at >= 0 && e.text.startsWith(tag, at))
       return next({ ...e, text: e.text.slice(0, at) + e.text.slice(at + tag.length) })
+    if (!managed) return next(e)
     $.ui.log(`peerlink: refused a native message from another session (${origin.kind})`, { to: 'debug' })
     return { consumed: 'peerlink manages this agent: native cross-session messages are refused' }
   })
