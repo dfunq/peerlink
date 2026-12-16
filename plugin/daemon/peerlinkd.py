@@ -947,9 +947,14 @@ def delivery_mark(sid):
 
 
 def marked(agent, msg):
-    """msg with this daemon's delivery mark on its first line, for the agent's socket."""
+    """msg with this daemon's delivery mark on its first line, for the agent's socket, and the message's own id on the
+    next. The mark is the same on everything one session receives, so it is no message id: agents logged it as one and
+    put it in reply_to (TOOL-263)."""
     mark = delivery_mark((agent or {}).get("id") or "")
-    return {**msg, "text": f"[{mark}]\n{msg.get('text') or ''}"} if mark else msg
+    if not mark:
+        return msg
+    mid = f"message id: {msg['id']}\n" if msg.get("id") else ""
+    return {**msg, "text": f"[{mark}]\n{mid}{msg.get('text') or ''}"}
 
 
 def client_config(sid):
@@ -3453,6 +3458,9 @@ def send(body):
     to = body.get("to", "")
     if not text or not (to or body.get("reply_to")):
         return 400, {"error": "text, and to or reply_to, are required"}
+    if str(body.get("reply_to") or "").startswith("pl-"):
+        return 400, {"error": "reply_to takes the message's id (the \"message id: m...\" line under the [pl-...] mark), "
+                              "not the [pl-...] mark itself: that mark is the same on every message you receive"}
     kind = body.get("kind") or "message"
     if kind not in KINDS:
         return 400, {"error": "kind is message, task or announcement"}
