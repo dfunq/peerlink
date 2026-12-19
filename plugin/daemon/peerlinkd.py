@@ -3242,6 +3242,11 @@ def inbox_items(sid=None):
                  "title": f"Start an agent in {tilde_path(x['dir'])}", "text": f"{x['purpose']}\n\nSpace: {x['space']}\nFirst prompt: {x['prompt']}",
                  "by": x["requester"].get("id", "")}
                 for x in spawns.values() if x["status"] == "pending"]
+        # A queued worker was approved already: it waits for a slot, and you can still deny it from here.
+        out += [{"kind": "approval", "id": x["id"], "who": x["requester"].get("name", ""), "since": x["updated"], "queued": True,
+                 "title": f"Queued: a worker in {tilde_path(x['dir'])}, waiting for a free slot", "text": f"{x['purpose']}\n\nSpace: {x['space']}\nFirst prompt: {x['prompt']}",
+                 "by": x["requester"].get("id", "")}
+                for x in spawns.values() if x["status"] == "queued"]
         out += [{"kind": "approval", "id": c["id"], "who": c["requester"].get("name", ""), "since": c["created"],
                  "title": f"Schedule for {tilde_path(c['folder'])}: {when_text(c)}",
                  "text": f"{c['prompt']}\n\nApproving it: {start_note(c)}.", "by": c["requester"].get("id", "")}
@@ -3261,7 +3266,7 @@ def inbox_items(sid=None):
     return sorted(mine, key=lambda x: (order[x["kind"]], x["since"]))
 
 
-from approvals import (approval_question, close_buttons, decide_relayed, decide_rule, decide_spawn,  # noqa: E402,F401
+from approvals import (approval_question, cancel_spawn, close_buttons, decide_relayed, decide_rule, decide_spawn,  # noqa: E402,F401
     live_workers, night_guard_on, on_spawn_press, start_queued, worker_live)  # noqa: E402,F401
 
 

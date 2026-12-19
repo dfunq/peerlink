@@ -81,17 +81,65 @@ def decide_spawn(sid, approve, via):
         sp = pl.spawns.get(sid)
         if sp is None:
             return 404, {"error": f"no request {sid}"}
-        if sp["status"] != "pending":
-            return 409, {"error": f"{sid} is already {sp['status']}"}
+        # A queued worker was approved already and waits for a slot: Deny still takes it out of the queue.
+        if sp["status"] != "pending" and not (sp["status"] == "queued" and not approve):
+            return 409, {"error": f"{sid} is already {sp['status']}" + (": it starts when a worker slot frees" if sp["status"] == "queued" else "")}
+        was = sp["status"]
         sp["status"], sp["updated"] = ("approved" if approve else "denied"), time.time()
         pl.save_spawns()
     if approve:
         pl.start_spawn(sp, via)
     else:
         with pl.lock:
-            pl.spawn_told(sp, f"Your user denied {sid}, the agent you asked for in {sp['dir']}.")
+            pl.spawn_told(sp, f"Your user denied {sid}, the agent you asked for in {sp['dir']}" + (", and took it out of the queue." if was == "queued" else "."))
     close_buttons(sp)
     pl.log("spawn", sid, sp["status"], "via", via, sp["note"])
+    return 200, {"spawn": dict(sp)}
+
+
+def requester_space(sp):
+    """The space of the agent that asked for a spawn: as it was when it asked, else where its session is now, else the
+    space the spawn was for. Called with the lock held."""
+    req = sp.get("requester") or {}
+    if req.get("space"):
+        return req["space"]
+    rec = pl.sessions.get(req.get("id") or "")
+    return pl.space_of(rec)[0] if rec else sp.get("space") or ""
+
+
+def may_cancel_spawn(by, sp):
+    """Whether agent session `by` may withdraw spawn `sp`: it asked for it (in this session or an earlier one of the
+    same agent), or it leads the asker's space or a space above it. Never another lead's start outside its own chain.
+    Called with the lock held."""
+    req = sp.get("requester") or {}
+    if pl.asked_by(by["id"], sp) or (by.get("agent") and (req.get("agent") or pl.agent_of.get(req.get("id") or "")) == by["agent"]):
+        return True
+    space = requester_space(sp)
+    return bool(space) and ((bool(pl.leads(by)) and pl.space_of(by)[0] == space) or pl.leads_above(by, space))
+
+
+def cancel_spawn(sid, by=None):
+    """Withdraw a start that hasn't begun: pending (waiting for your yes) or queued (waiting for a worker slot). An
+    agent withdraws its own, or one asked for in a space it leads or one below it; you (by None) withdraw any. Nothing
+    is made for it, not its worktree either: that is made only when it starts."""
+    with pl.lock:
+        sp = pl.spawns.get(sid)
+        if sp is None:
+            return 404, {"error": f"no request {sid}"}
+        if by is not None and not may_cancel_spawn(by, sp):
+            return 403, {"error": f"{sid} isn't yours to cancel: only the agent that asked for it, or a lead of its space or one above it, may"}
+        if sp["status"] not in ("pending", "queued"):
+            hint = ": the agent it started ends with retire (or your user ends it)" if sp["status"] in ("approved", "started") else ""
+            return 409, {"error": f"{sid} is already {sp['status']}{hint}"}
+        was = sp["status"]
+        sp["status"], sp["updated"] = "cancelled", time.time()
+        who = "Your user" if by is None else pl.display_name(by)
+        if by is None or by["id"] != sp["requester"].get("id"):
+            pl.spawn_told(sp, f"{who} cancelled {sid}, the agent you asked for in {sp['dir']}"
+                              + (", while it was queued." if was == "queued" else ", before it was approved."))
+        pl.save_spawns()
+    close_buttons(sp)
+    pl.log("spawn", sid, "cancelled", "by", pl.display_name(by) if by else "you", "was", was)
     return 200, {"spawn": dict(sp)}
 
 
@@ -116,9 +164,13 @@ def decide_relayed(choice, via):
     if not verb:
         return []
     with pl.lock:
-        pending = lambda ids: [i for i in dict.fromkeys(ids) if (pl.schedules if i[0] == "c" else pl.spawns).get(i, {}).get("status") == "pending"]
+        approve = verb.group(1).lower() == "approve"
+        # Deny also reaches a queued worker; Approve only what still waits for a yes.
+        ok = ("pending",) if approve else ("pending", "queued")
+        pending = lambda ids: [i for i in dict.fromkeys(ids) if (pl.schedules.get(i, {}).get("status") == "pending" if i[0] == "c"
+                                                                 else pl.spawns.get(i, {}).get("status") in ok)]
         ids = pending(re.findall(r"\b([cs]\d+)\b", choice.lower()))
-    approve, done = verb.group(1).lower() == "approve", []
+    done = []
     for i in ids:
         code, _ = (pl.decide_schedule if i[0] == "c" else decide_spawn)(i, approve, via)
         if code == 200:
@@ -131,7 +183,8 @@ def on_spawn_press(press, decide=None, items=None):
     decide, items = decide or decide_spawn, pl.spawns if items is None else items
     _, sid, idx = (press["custom_id"].split(":") + ["", ""])[:3]
     sp = items.get(sid)
-    if not sp or sp["status"] != "pending":
+    deny_queued = idx != "0" and items is pl.spawns and sp and sp["status"] == "queued"
+    if not sp or (sp["status"] != "pending" and not deny_queued):
         pl.chat_answer_press(press, f"{sid} is already {sp['status'] if sp else 'gone'}.")
         return
     pl.chat_answer_press(press)

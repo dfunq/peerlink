@@ -1037,11 +1037,11 @@ function renderInbox(){
   if(document.activeElement?.closest?.('#inboxlist'))return;
   const sched=i=>i.kind==='approval'&&/^c\d+$/.test(i.id),boot=i=>i.kind==='approval'&&/^b\d+$/.test(i.id),rule=i=>i.kind==='approval'&&/^r\d+$/.test(i.id);
   const btn=(a,t)=>`<button class="ghost small" data-iact="${a}">${t}</button>`;
-  const item=i=>`<div class="task" data-ikind="${esc(i.kind)}" data-iid="${esc(i.id)}"><div class="mh"><span class="tchip open">${sched(i)?'wants a schedule':boot(i)?'after a restart':rule(i)?'wants a rule':'wants a new agent'}</span><b class="ititle">${esc(plain(i.title))}</b><span class="when">${esc(i.id)}, waiting ${ago(i.since)}</span></div>
+  const item=i=>`<div class="task" data-ikind="${esc(i.kind)}" data-iid="${esc(i.id)}"><div class="mh"><span class="tchip open">${sched(i)?'wants a schedule':boot(i)?'after a restart':rule(i)?'wants a rule':i.queued?'queued worker':'wants a new agent'}</span><b class="ititle">${esc(plain(i.title))}</b><span class="when">${esc(i.id)}, ${i.queued?'queued':'waiting'} ${ago(i.since)}</span></div>
     <div class="small mut">from <b>${esc(i.who)}</b></div>
     ${(()=>{// The title is the first line, cut: when it was cut, the body keeps the whole text so nothing is lost mid-word.
       const t=i.text.trim(),[first,...rest]=t.split('\n'),more=first.trim()===i.title.trim()?rest.join('\n').trim():t;return more?`<div class="ftext md">${md(more)}</div>`:''})()}
-    <div class="tact">${btn('approve',sched(i)||rule(i)?'Approve':boot(i)?'Resume them':'Approve and start it')}${btn('deny','Deny')}</div></div>`;
+    <div class="tact">${i.queued?'<span class="small mut">Approved already: it starts when a worker slot frees.</span> ':btn('approve',sched(i)||rule(i)?'Approve':boot(i)?'Resume them':'Approve and start it')}${btn('deny','Deny')}</div></div>`;
   // By who's asking, the longest waiting first; a lone item still sits in its agent's panel.
   const byWho=new Map();for(const i of inbox){const k=i.who||'an agent';if(!byWho.has(k))byWho.set(k,[]);byWho.get(k).push(i)}
   const kinds=l=>[...new Set(l.map(i=>sched(i)?'schedule':boot(i)?'resume':rule(i)?'rule':'new agent'))].join(', ');
