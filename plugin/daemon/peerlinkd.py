@@ -949,7 +949,7 @@ def delivery_mark(sid):
 def marked(agent, msg):
     """msg with this daemon's delivery mark on its first line, for the agent's socket, and the message's own id on the
     next. The mark is the same on everything one session receives, so it is no message id: agents logged it as one and
-    put it in reply_to (TOOL-263)."""
+    put it in reply_to, so the id goes on its own line."""
     mark = delivery_mark((agent or {}).get("id") or "")
     if not mark:
         return msg
