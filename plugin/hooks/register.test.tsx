@@ -52,6 +52,9 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
     if (path.endsWith('/exiting')) return ok({ exit: !state.calledOff })
     if (path.endsWith('/retire')) return ok(body.agent ? { retired: body.agent, told: '', note: `You retired ${body.agent}` } : { retired: 'web', told: 'acme', note: 'web retired' })
     if (path === '/api/spawns' && body?.worker) return ok({ id: 's4', status: 'queued' })
+    if (path.startsWith('/api/spawns/') && path.endsWith('/cancel'))
+      return path === '/api/spawns/s4/cancel' ? ok({ spawn: { id: 's4', status: 'cancelled' } })
+        : { value: { status: 409, ok: false, headers: {}, text: JSON.stringify({ error: 's5 is already started' }) } }
     if (path.endsWith('/link')) return ok(body.theirs === 'pgs' ? { status: 'asked', lead: 'stripe' } : { status: 'linked' })
     if (path.endsWith('/note')) return ok({ task: 't3', direction: body.blocked ? 'up' : 'down', told: body.blocked ? ['acme'] : ['api', 'worker'] })
     if (path.startsWith('/api/tasks/') && !body)
@@ -937,6 +940,19 @@ test('a worker is told it was hired and how to finish, hires through request_spa
   expect(self).toContain('You retire when this turn ends; acme is told')
   const other = JSON.stringify(await $.tool.call({ tool: 'mcp__peerlink__retire', agent: 'w2' } as any))
   expect(other).toContain('You retired w2')
+})
+
+test('a lead withdraws a queued start with request_spawn cancel, or with schedule cancel given its s id', async ($, on) => {
+  engine(on)
+  const daemon = fakeDaemon(on, 1, null, [], { space: 'acme', leads: 'set' })
+  await $.session.start(START)
+  const done = JSON.stringify(await $.tool.call({ tool: 'mcp__peerlink__request_spawn', cancel: 's4' } as any))
+  expect(done).toContain('Cancelled s4')
+  expect(daemon.posted.find(p => p.path === '/api/spawns/s4/cancel')!.body).toEqual({ by: 'me-session' })
+  expect(daemon.posted.some(p => p.path === '/api/spawns')).toBe(false)
+  const viaSchedule = JSON.stringify(await $.tool.call({ tool: 'mcp__peerlink__schedule', action: 'cancel', id: 'S5' } as any))
+  expect(viaSchedule).toContain('Not cancelled: s5 is already started')
+  expect(daemon.posted.some(p => p.path.startsWith('/api/schedules/'))).toBe(false)
 })
 
 test("a worker gets retire up front and spawning behind ToolSearch; a lead the other way round", async ($, on) => {

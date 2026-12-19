@@ -33,6 +33,7 @@ class HiringTest(unittest.TestCase):
         d.load_discord()
         self.kept = copy.deepcopy(({k: d.config.get(k) for k in ("max_live_spawns", "night_guard", "auto_approve_folders", "worktree_root")}, d.spawns, d.tasks, d.messages))
         self.addCleanup(self.restore)
+        d.messages[:] = []  # start clean: inbox_items() reads them, and other test modules leave records without a ts
         self.dirs = [tempfile.mkdtemp(prefix="hire-") for _ in range(3)]
         # Worktrees go under a scratch root, never the real ~/Repos/worktrees.
         self.wt_root = os.path.join(tempfile.mkdtemp(prefix="wt-root-"), "worktrees")
@@ -262,6 +263,115 @@ class HiringTest(unittest.TestCase):
         d.start_queued()
         self.assertEqual(d.spawns[second]["status"], "started")
         self.assertIn(f"{second} left the queue", self.told("lead")[-1])
+
+    def test_a_lead_cancels_its_queued_hire_and_nothing_is_made_for_it(self):
+        d.config["max_live_spawns"] = 1
+        first = self.hire(0)
+        sid = self.register(first, "w0")
+        repo = self.repo()
+        second = self.hire(1, dir="", worktree={"repo": repo, "branch": "fix/not-needed"})
+        self.assertEqual(d.spawns[second]["status"], "queued")
+        path = d.spawns[second]["worktree"]["path"]
+        with patched("close_buttons") as cleared:
+            code, out = d.cancel_spawn(second, d.sessions["s-lead"])
+        self.assertEqual((code, out["spawn"]["status"]), (200, "cancelled"), out)
+        cleared.assert_called_once_with(d.spawns[second])
+        # The slot frees: the cancelled hire never starts, and its worktree is never made.
+        d.sessions.pop(sid)
+        d.start_queued()
+        self.assertEqual((d.spawns[second]["status"], self.launched), ("cancelled", [first]))
+        self.assertFalse(os.path.exists(path))
+        # Again, and once it started: refused, pointing at retire.
+        self.assertEqual(d.cancel_spawn(second, d.sessions["s-lead"])[0], 409)
+        code, out = d.cancel_spawn(first, d.sessions["s-lead"])
+        self.assertEqual(code, 409)
+        self.assertIn("retire", out["error"])
+
+    def test_an_agent_cancels_its_pending_start_and_its_discord_buttons_go(self):
+        d.config["auto_approve_folders"] = []
+        sp = self.hire(0)
+        self.assertEqual(d.spawns[sp]["status"], "pending")
+        d.spawns[sp]["discord_out"] = {"channel_id": "c1", "message_id": "42"}
+        with patched("chat_clear_buttons") as cleared:
+            self.assertEqual(d.cancel_spawn(sp, d.sessions["s-lead"])[0], 200)
+            for _ in range(50):
+                if cleared.called:
+                    break
+                time.sleep(0.02)
+        cleared.assert_called_once_with("c1", "42")
+        self.assertEqual(self.launched, [])
+        self.assertNotIn(sp, [i["id"] for i in d.inbox_items()])  # no longer waits for you
+
+    def test_another_session_of_the_asker_cancels_only_while_its_agent_is_known(self):
+        d.config["auto_approve_folders"] = []
+        sp = self.hire(0)
+        # A later session of the same agent (after a restart), with an agent id the daemon doesn't know (or has deleted).
+        d.sessions["s-lead2"] = {"id": "s-lead2", "name": "lead", "cwd": "/x/lead", "agent": "a-lead", "last_seen": time.time()}
+        with unittest.mock.patch.dict(d.agents, clear=False):
+            d.agents.pop("a-lead", None)
+            code, out = d.cancel_spawn(sp, d.sessions["s-lead2"])
+            self.assertEqual(code, 403, out)
+            self.assertEqual(d.spawns[sp]["status"], "pending")
+            d.agents["a-lead"] = {"id": "a-lead", "name": "lead"}
+            self.assertEqual(d.cancel_spawn(sp, d.sessions["s-lead2"])[0], 200)
+
+    def test_cancelling_reaches_the_askers_chain_and_no_other_lead(self):
+        d.config["auto_approve_folders"] = []
+        now = time.time()
+        for n in ("boss", "peer"):
+            d.sessions["s-" + n] = {"id": "s-" + n, "name": n, "cwd": "/x/" + n, "agent": "a-" + n, "last_seen": now}
+            d.agent_of["s-" + n] = "a-" + n
+        spaces = {"a-lead": "eng", "a-peer": "eng", "a-boss": "org", "a-other": "ops"}
+        leads = {"eng": {"cwd": "/x/lead", "how": "set"}, "org": {"cwd": "/x/boss", "how": "set"}, "ops": {"cwd": "/x/other", "how": "set"}}
+        with unittest.mock.patch.dict(d.config, {"agent_spaces": spaces, "space_leads": leads, "space_parents": {"eng": "org", "ops": "org"}}):
+            for rec in d.sessions.values():
+                rec.pop("_space", None)
+            by_lead = self.hire(0)
+            status, out = d.request_spawn({"by": "s-peer", "dir": self.dirs[1], "purpose": "help", "first_prompt": "go", "worker": True})
+            self.assertEqual(status, 200, out)
+            by_peer = out["id"]
+            self.assertEqual(d.spawns[by_peer]["requester"]["space"], "eng")
+            # A member of the space that isn't its lead, and the lead of a sibling space: neither may.
+            self.assertEqual(d.cancel_spawn(by_lead, d.sessions["s-peer"])[0], 403)
+            self.assertEqual(d.cancel_spawn(by_lead, d.sessions["s-other"])[0], 403)
+            self.assertEqual(d.spawns[by_lead]["status"], "pending")
+            # The lead of the asker's space, and the lead of a space above it, may; the asker is told who did it.
+            self.assertEqual(d.cancel_spawn(by_peer, d.sessions["s-lead"])[0], 200)
+            self.assertIn(f"lead cancelled {by_peer}", self.told("peer")[-1])
+            self.assertEqual(d.cancel_spawn(by_lead, d.sessions["s-boss"])[0], 200)
+            self.assertIn(f"boss cancelled {by_lead}", self.told("lead")[-1])
+            self.assertEqual(d.cancel_spawn("s999", d.sessions["s-boss"])[0], 404)
+
+    def test_your_deny_takes_a_queued_worker_out_of_the_queue(self):
+        d.config["max_live_spawns"] = 1
+        first = self.hire(0)
+        self.register(first, "w0")
+        queued = [self.hire(1), self.hire(2)]
+        items = {i["id"]: i for i in d.inbox_items()}
+        self.assertTrue(items[queued[0]]["queued"])
+        self.assertIn("Queued", items[queued[0]]["title"])
+        # Approve isn't for it: it was approved already and waits for a slot.
+        code, out = d.decide_spawn(queued[0], True, "the web UI")
+        self.assertEqual((code, d.spawns[queued[0]]["status"]), (409, "queued"))
+        self.assertIn("worker slot", out["error"])
+        code, out = d.inbox_act({"kind": "approval", "id": queued[0], "action": "deny"}, via="the web UI")
+        self.assertEqual((code, d.spawns[queued[0]]["status"]), (200, "denied"), out)
+        self.assertIn("took it out of the queue", self.told("lead")[-1])
+        # Deny on its Discord post, and a relayed "Deny s.." button, reach a queued one too; Approve never does.
+        with patched("chat_answer_press"):
+            d.on_spawn_press({"custom_id": f"ps:{queued[1]}:0", "channel_id": "c1", "author": "you"})
+            self.assertEqual(d.spawns[queued[1]]["status"], "queued")
+        self.assertEqual(d.decide_relayed(f"Approve {queued[1]}", "chat"), [])
+        self.assertEqual(d.decide_relayed(f"Deny {queued[1]}", "chat"), [f"denied {queued[1]}"])
+        self.assertEqual(self.launched, [first])
+
+    def test_discord_deny_on_a_queued_worker(self):
+        d.config["max_live_spawns"] = 1
+        self.register(self.hire(0), "w0")
+        queued = self.hire(1)
+        with patched("chat_answer_press"), patched("chat_via", lambda *a: "Discord"):
+            d.on_spawn_press({"custom_id": f"ps:{queued}:1", "channel_id": "c1", "author": "you"})
+        self.assertEqual(d.spawns[queued]["status"], "denied")
 
     def test_workers_that_waited_long_in_the_queue_still_start_one_slot_at_a_time(self):
         d.config["max_live_spawns"] = 1

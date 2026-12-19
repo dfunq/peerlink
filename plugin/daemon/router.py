@@ -639,6 +639,18 @@ def route(self, method):
                 return self.reply(403, {"error": "unknown agent; register again"})
             code, out = pl.cancel_schedule(rest[1], by)
         return self.reply(code, out)
+    if len(rest) == 3 and rest[0] == "spawns" and rest[2] == "cancel" and method == "POST":
+        # An agent withdraws a start it asked for (or one in a space it leads) while it's pending or queued; you deny it.
+        if browser and not self.key_ok():
+            return self.reply(*pl.cancel_spawn(rest[1]))
+        refused = self.not_actor(self.body())
+        if refused:
+            return self.reply(*refused)
+        with pl.lock:
+            by = pl.sessions.get(str(self.body().get("by") or ""))
+        if by is None:
+            return self.reply(403, {"error": "unknown agent; register again"})
+        return self.reply(*pl.cancel_spawn(rest[1], by))
     if rest == ["spawns"] and method == "GET":
         # Every start is yours to see, in the browser; a key caller sees the ones its own session asked for.
         sid = None if browser and not self.key_ok() else self.own_share(q)

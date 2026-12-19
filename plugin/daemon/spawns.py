@@ -415,7 +415,8 @@ def request_spawn(body):
             role = str(body.get("role") or "").strip()[:pl.ROLE_MAX]  # its own role comes back with it
         sp = {"id": f"s{n}", "dir": folder, "purpose": purpose[:1000], "prompt": prompt[:8000], "name": name, "role": role,
               "space": led or pl.clean_space(body.get("space") or "") or pl.space_of(by)[0],
-              "requester": {"id": by["id"], "agent": by.get("agent") or "", "name": pl.display_name(by), "cwd": by.get("cwd", "")},
+              "requester": {"id": by["id"], "agent": by.get("agent") or "", "name": pl.display_name(by), "cwd": by.get("cwd", ""),
+                            "space": pl.space_of(by)[0]},
               "status": "pending", "created": time.time(), "updated": time.time(), "note": ""}
         if worker:
             sp["worker"] = True

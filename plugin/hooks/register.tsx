@@ -1371,6 +1371,12 @@ async function proposeRule($: EngineInterface, rule: string) {
   return `Rule ${res.data.rule.id} for ${res.data.rule.space} waits for your user's approval.${res.data.note ? ` ${res.data.note}` : ''} You'll get a message when they decide; follow it yourself meanwhile.`
 }
 
+// Withdraw a start this agent asked for (or one in a space it leads) while it's pending or queued.
+async function cancelSpawn($: EngineInterface, id: string) {
+  const res = await call($, 'POST', `/api/spawns/${encodeURIComponent(id)}/cancel`, { by: sessionId })
+  return text(res.ok ? `Cancelled ${res.data.spawn.id}: nothing starts for it.` : `Not cancelled: ${res.data.error ?? res.status}`)
+}
+
 function text(t: string) {
   return { result: t } as any
 }
@@ -2072,7 +2078,7 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'request_spawn',
       description:
-        "Ask your user to start a new agent (a Claude Code session) in another folder, for work that belongs there. Nothing starts until they approve it in the web UI or on Discord, unless they let you go ahead without asking. If they do, the agent starts in your space, or the one you name, and gets first_prompt from you as its first message, so its replies come back to you. You're told if they deny it, or don't answer within a day.",
+        "Ask your user to start a new agent (a Claude Code session) in another folder, for work that belongs there. Nothing starts until they approve it in the web UI or on Discord, unless they let you go ahead without asking. If they do, the agent starts in your space, or the one you name, and gets first_prompt from you as its first message, so its replies come back to you. You're told if they deny it, or don't answer within a day. To withdraw a start you asked for (or one asked for in a space you lead) while it waits for approval or is queued, give only cancel with its id.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -2100,8 +2106,8 @@ export const register: Register = (on, options) => {
             type: 'boolean',
             description: "true to hire a worker for one piece of work: it counts against your user's cap on workers running at once (queued past it), can't start agents or schedules itself, and calls retire when done. Leave it out to start or restart a standing agent",
           },
+          cancel: { type: 'string', description: 'Instead of asking: the id of a start to withdraw, like s12, while it is pending or queued. Nothing starts for it and no worktree is made. One that started already ends with retire' },
         },
-        required: ['purpose', 'first_prompt'],
       },
       isDeferred: false,
     })
@@ -2147,7 +2153,7 @@ export const register: Register = (on, options) => {
           agent: { type: 'string', description: "create: the agent that runs it, by name; when it isn't running, its folder's agent or a new one there does. You if this and folder are left out" },
           folder: { type: 'string', description: 'create: a folder whose agent runs it, whichever one that is, instead of a named agent' },
           start: { type: 'boolean', description: 'create: start an agent there when none is running (the default, needs approval); false holds the prompt for the next agent instead' },
-          id: { type: 'string', description: 'cancel: the schedule id, like c3' },
+          id: { type: 'string', description: "cancel: the schedule id, like c3 (or a start's id, like s12, which withdraws that start)" },
         },
       },
       isDeferred: false,
@@ -2457,6 +2463,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'mcp__peerlink__request_spawn' }, async ($, e) => {
     const input = e as any
+    if (typeof input.cancel === 'string' && input.cancel.trim()) return cancelSpawn($, input.cancel.trim())
     const res = await call($, 'POST', '/api/spawns', { by: sessionId, dir: input.dir, purpose: input.purpose, first_prompt: input.first_prompt, space: input.space, name: input.name, role: input.role, worker: !!input.worker, worktree: input.worktree, model: input.model, effort: input.effort, harness: input.harness, resume: input.resume, force: !!input.force })
     if (!res.ok) return text(`Not asked: ${res.data.error ?? res.status}`)
     if (res.data.status === 'queued') return text(`${res.data.id} is queued without asking: your user's cap on workers running at once is reached. It starts when one retires, and you'll be told.`)
@@ -2494,6 +2501,8 @@ export const register: Register = (on, options) => {
       return text(lines.length ? (live.length ? '' : 'None of your schedules are active.\n') + lines.join('\n') : 'None of your schedules are active.')
     }
     if (action === 'cancel') {
+      // A start's id (s12) isn't a schedule: withdraw the start, as request_spawn's cancel does.
+      if (/^s\d+$/i.test(String(input.id ?? '').trim())) return cancelSpawn($, String(input.id).trim().toLowerCase())
       const res = await call($, 'POST', `/api/schedules/${encodeURIComponent(String(input.id ?? '').trim())}/cancel`, { by: sessionId })
       return text(res.ok ? `Cancelled ${res.data.schedule.id}.` : `Not cancelled: ${res.data.error ?? res.status}`)
     }
