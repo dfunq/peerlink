@@ -112,7 +112,11 @@ def may_cancel_spawn(by, sp):
     same agent), or it leads the asker's space or a space above it. Never another lead's start outside its own chain.
     Called with the lock held."""
     req = sp.get("requester") or {}
-    if pl.asked_by(by["id"], sp) or (by.get("agent") and (req.get("agent") or pl.agent_of.get(req.get("id") or "")) == by["agent"]):
+    if pl.asked_by(by["id"], sp):
+        return True
+    # By agent only while that agent is still known, as schedule_mine: an unknown or deleted agent id claims nothing.
+    aid = by.get("agent")
+    if aid and aid in pl.agents and (req.get("agent") or pl.agent_of.get(req.get("id") or "")) == aid:
         return True
     space = requester_space(sp)
     return bool(space) and ((bool(pl.leads(by)) and pl.space_of(by)[0] == space) or pl.leads_above(by, space))

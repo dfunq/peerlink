@@ -301,6 +301,19 @@ class HiringTest(unittest.TestCase):
         self.assertEqual(self.launched, [])
         self.assertNotIn(sp, [i["id"] for i in d.inbox_items()])  # no longer waits for you
 
+    def test_another_session_of_the_asker_cancels_only_while_its_agent_is_known(self):
+        d.config["auto_approve_folders"] = []
+        sp = self.hire(0)
+        # A later session of the same agent (after a restart), with an agent id the daemon doesn't know (or has deleted).
+        d.sessions["s-lead2"] = {"id": "s-lead2", "name": "lead", "cwd": "/x/lead", "agent": "a-lead", "last_seen": time.time()}
+        with unittest.mock.patch.dict(d.agents, clear=False):
+            d.agents.pop("a-lead", None)
+            code, out = d.cancel_spawn(sp, d.sessions["s-lead2"])
+            self.assertEqual(code, 403, out)
+            self.assertEqual(d.spawns[sp]["status"], "pending")
+            d.agents["a-lead"] = {"id": "a-lead", "name": "lead"}
+            self.assertEqual(d.cancel_spawn(sp, d.sessions["s-lead2"])[0], 200)
+
     def test_cancelling_reaches_the_askers_chain_and_no_other_lead(self):
         d.config["auto_approve_folders"] = []
         now = time.time()
