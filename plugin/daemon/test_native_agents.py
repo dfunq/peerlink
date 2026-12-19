@@ -169,7 +169,7 @@ class DeliveryMarkTest(unittest.TestCase):
         self.assertEqual(msg["text"], "hi")
 
     def test_two_senders_share_the_mark_but_not_the_id(self):
-        # TOOL-263: the mark is the recipient's, so the id line is what tells messages apart.
+        # The mark is the recipient's, not the sender's, so the id line is what tells messages apart.
         with mock.patch.object(d, "key", ["k1"]):
             a = d.marked({"id": "s1"}, {"id": "m7", "text": "one", "from_name": "x"})["text"].split("\n")
             b = d.marked({"id": "s1"}, {"id": "m8", "text": "two", "from_name": "y"})["text"].split("\n")
