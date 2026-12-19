@@ -33,6 +33,7 @@ class HiringTest(unittest.TestCase):
         d.load_discord()
         self.kept = copy.deepcopy(({k: d.config.get(k) for k in ("max_live_spawns", "night_guard", "auto_approve_folders", "worktree_root")}, d.spawns, d.tasks, d.messages))
         self.addCleanup(self.restore)
+        d.messages[:] = []  # start clean: inbox_items() reads them, and other test modules leave records without a ts
         self.dirs = [tempfile.mkdtemp(prefix="hire-") for _ in range(3)]
         # Worktrees go under a scratch root, never the real ~/Repos/worktrees.
         self.wt_root = os.path.join(tempfile.mkdtemp(prefix="wt-root-"), "worktrees")
