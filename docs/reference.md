@@ -139,6 +139,27 @@ Some things only you can do: a login, an approval, a decision. An agent sends th
 
 Only you, and people you let in on that chat, can answer there, never a bot.
 
+### Webhooks: a light, a plug, anything with a web address
+
+peerlink can call web addresses you choose when something starts or stops waiting on you, or an agent comes or goes: a light on your desk, a smart plug, Home Assistant, or your own script. Fill them in under **Settings → Webhooks**, one per event. Empty is off, and all of them start empty. Only you set them, in the web UI: an agent's key can't.
+
+| Setting | Called when |
+| --- | --- |
+| `webhook_waiting_on` | something waits on you (an approval, a question or a task), where nothing did |
+| `webhook_waiting_off` | nothing waits on you any more |
+| `webhook_waiting_changed` | the counts change, and once when the daemon starts |
+| `webhook_agent_online` | an agent comes online |
+| `webhook_agent_offline` | an agent goes offline |
+
+Each is a POST with a small JSON body:
+
+```json
+{"event": "waiting.on", "waiting": 2, "counts": {"question": 1, "approval": 1, "task": 0, "feedback": 0},
+ "host": "acme", "ts": "2026-01-02T09:30:00-0800"}
+```
+
+`waiting` counts approvals, questions and tasks; new feedback is in `counts` but doesn't turn it on. An agent event adds `"agent": "<its name>"`. Nothing anyone wrote leaves the machine: only counts and agent names. Write `GET http://...` for a plain GET with no body, for devices that take a bare web address, such as `GET http://plug.local/relay/0?turn=on`. The daemon looks every few seconds and sends the current on or off again every 5 minutes, so a device that restarted catches up. A device that doesn't answer is logged once in `daemon.log`; calls time out after 5 seconds and aren't retried.
+
 ## Discord
 
 Talk to your agents from Discord. Open **Channels** in the web UI and follow the three steps:
@@ -550,6 +571,7 @@ You can change these in the web UI, with `peerlink config <name> <value>`, or in
 | `resume_after_reboot` | true | After a reboot, ask you whether to resume the agents that were running (see [After a restart](#starting-and-ending-agents)); web UI only |
 | `start_at_login` | false | Start the daemon when you log in; web UI only |
 | `herdr_first` | false | Follow herdr's event stream and record herdr spaces and which agents are present (the first step of the herdr-first rewrite). Agents peerlink starts in herdr carry the `peerlink=1` marker and `peerlink.agent=<name>`, so the stream sees them. Lookups through `hc get` and `hc ls` are unchanged. Named agents move, once each, to Claude Code definitions (`~/.claude/agents/<name>.md`, from `AGENT.md`; their folder, space and lead stay in `~/.peerlink/named.json`), and `peerlink start <name>` runs `claude --agent <name>` in a new herdr tab (marking its folder trusted when it has no Claude Code settings of its own). Off, `AGENT.md` is used as before. herdr is then where spaces and names come from: each herdr space is a peerlink space (made, renamed and archived with it; one herdr makes has no lead, rules or auto-approve until you set them), and every Claude session in a herdr tab, one you opened by hand too, joins the space of its tab's herdr space (found by its terminal, when hc confirms the session runs there, or its process, never its folder; a space you set for the agent in the web UI still wins). It's named after its pane's name or the name its terminal was started with, else the tab's name, with -2, -3... for further Claude terminals in that tab, and follows renames. herdr can't say who renamed or moved a tab, so: a named agent, a lead, an agent whose space you set (web UI, its spawn or a `.peerlink`; a space the agent gave itself with `/peerlink-spaces` doesn't count) and any session but the first to register in a terminal keep peerlink's name and space; an agent stays in the herdr space its tab was in when it joined, and moving the tab moves no one; a space with a lead isn't renamed, taken over or archived from herdr. A herdr space follows a lead's space (no `name-2` duplicate) only when it bears that space's name and that space's live lead runs in it: a herdr space named for something else stays its own space whoever runs in it, and one named like a lead's space without the lead gets `name-2`; and a name a herdr rename freed stays its agent's for a day. A name the rules refuse, or another live agent's, isn't taken. Each of these sends a notice to `~/.peerlink/herdr-notice.json` for a herdr mod to show, and every herdr-driven name or space change is logged in `daemon.log` with the herdr event that caused it. peerlink no longer names herdr tabs itself |
+| `webhook_waiting_on`, `webhook_waiting_off`, `webhook_waiting_changed`, `webhook_agent_online`, `webhook_agent_offline` | empty | Web addresses called when something starts or stops waiting on you, or an agent comes or goes; `GET <url>` for a bare GET. See [Webhooks](#webhooks-a-light-a-plug-anything-with-a-web-address); web UI only |
 | `cursor_agents` | false | Launch Cursor agents (`harness` `cursor`) as visible herdr tabs and wake them through the MCP inbox. Off, every agent is Claude Code as before |
 | `remotes`, `listen_host`, `token` | | Settings for linking daemons across machines |
 

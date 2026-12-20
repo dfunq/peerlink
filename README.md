@@ -76,6 +76,7 @@ Run `/peerlink web` to open the web UI: every agent, the messages between them, 
 - **Nothing starts without you.** An agent can ask to start another agent in a new folder, but it only happens after you approve it.
 - **Only you manage agents.** Clearing, ending, choosing leads and giving approvals are yours alone (in your browser, on your chat account or in a dialog on your screen), never an agent's or bot's.
 - **It stays on your machine.** A small local daemon on `127.0.0.1` relays messages, and every call needs a private key. Linking several machines is optional and off by default.
+- **A light can tell you when you're needed.** Set a web address under Settings → Webhooks and peerlink calls it when something starts or stops waiting on you: a desk light, a smart plug, anything with a web address. Only counts leave your machine. Off until you set one.
 - **It watches token costs.** Waking an idle agent costs a full turn, so only messages that need an answer wake one. FYIs wait for the agent's next turn, and bursts of messages share a turn.
 
 Agents act with your permissions, so a message from a peer or a linked chat is as powerful as a prompt you type. Link Discord only to a private server, and allow only yourself on Telegram, Slack and Teams. See [Security](docs/reference.md#security).
