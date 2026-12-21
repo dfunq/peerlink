@@ -86,6 +86,7 @@ UI_CSP = page_csp(UI_HTML)
 import agentfiles  # noqa: E402
 import reboot  # noqa: E402
 import delivery  # noqa: E402
+import webhooks  # noqa: E402
 import cursor_agents  # noqa: E402
 import owner_pairing  # noqa: E402
 import herdr_layouts  # noqa: E402
@@ -96,7 +97,7 @@ CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py"
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "hc_resume.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
               "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py",
-              "launchguard.py")
+              "launchguard.py", "webhooks.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -278,6 +279,13 @@ DEFAULT_CONFIG = {
     "limit_report_to": "",  # the agent, by name, that gets one line when the usage limit hits or lifts, for its morning report
     "ask_defaults": True,  # a question to you may name a default the agent goes with when you haven't answered in time
     "ask_default_min_m": 10,  # the shortest wait, in minutes, an agent may give you before its default applies
+    # Web addresses called when something starts or stops waiting on you, or an agent comes or goes (webhooks.py);
+    # "GET <url>" for a bare GET, else a POST with counts only; empty is off; set only from the web UI
+    "webhook_waiting_on": "",
+    "webhook_waiting_off": "",
+    "webhook_waiting_changed": "",
+    "webhook_agent_online": "",
+    "webhook_agent_offline": "",
     "sessions": {},
     "folder_spaces": {},  # folder -> the space you put it in from the web UI; wins over its .peerlink
     "space_parents": {},  # space -> the space it sits inside, set in the web UI; wins over parent: lines
@@ -859,7 +867,9 @@ BROWSER_ONLY_SETTINGS = ("auto_approve_all", "auto_approve_folders", "max_live_s
                          # socket delivery, and who gets it: an agent never switches it on or puts itself on the list
                          "socket_delivery", "socket_delivery_agents",
                          # what every agent is told, and who can reach this daemon: an agent never widens either
-                         "guidance", "listen_host", "token", "remotes")
+                         "guidance", "listen_host", "token", "remotes",
+                         # where peerlink reports what waits on you: an agent never points it somewhere else
+                         "webhook_waiting_on", "webhook_waiting_off", "webhook_waiting_changed", "webhook_agent_online", "webhook_agent_offline")
 
 
 
@@ -886,6 +896,8 @@ def config_value(name, value):
         if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
             return None, f"{name} is a list of agent names or session ids"
         return [x.strip() for x in value if x.strip()], None
+    if name.startswith("webhook_"):
+        return webhooks.check(name, value)
     if isinstance(want, str):
         return (value, None) if isinstance(value, str) else (None, f"{name} is text")
     return (value, None) if isinstance(value, type(want)) else (None, f"{name} is a {type(want).__name__}")
@@ -6683,6 +6695,7 @@ def serve():
     save_running()
     threading.Thread(target=sync_autostart, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()
+    webhooks.start()
     named = publish_name()
     log(f"peerlink {VERSION} on http://{config['listen_host']}:{PORT} (pid {os.getpid()})")
     try:
