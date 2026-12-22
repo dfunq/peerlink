@@ -572,6 +572,9 @@ def agent_seen(rec):
         return
     changed = a.get("name") != display_name(rec)
     a["name"], a["seen"] = display_name(rec), time.time()
+    space = pl.space_of(rec)[0]
+    if a.get("space") != space:  # known after it has ended too: only an agent of its space may take over from it
+        a["space"], changed = space, True
     if rec.get("summary") and rec["summary"] != a.get("summary"):
         a.update(summary=rec["summary"], headline=rec.get("headline", ""), summary_ts=rec.get("summary_ts") or time.time())
         changed = True
@@ -647,6 +650,129 @@ def fresh_session_of(m, rec):
     return bool(one) and one["id"] == rec["id"]
 
 
+def move_mail(sid, box, rec):
+    """Hand rec the messages in `box`, out of inbox `sid`. Each move is logged, so a daemon restart finds them at rec
+    and nowhere else. Returns how many. Called with the lock held."""
+    pl.inboxes[sid] = [m for m in pl.inboxes[sid] if m not in box]
+    if not pl.inboxes[sid]:
+        pl.inboxes.pop(sid)
+    for m in box:
+        m["to"], m["to_name"] = rec["id"], display_name(rec)
+        pl.append_log({"id": m["id"], "to": rec["id"], "to_name": display_name(rec)})
+    pl.inboxes.setdefault(rec["id"], []).extend(box)
+    return len(box)
+
+
+def note_ask(rec, name):
+    """A new session was started under `name` (its spawn's, or its herdr tab's when it came up), which another agent of
+    its folder has or last had: keep that on its agent, so it can take over from that one once it has ended
+    (take_over_names). The folder's name every session starts with is no such ask: agents side by side in a folder all
+    have it. Never for a named agent, whose file says who it is, nor to or from a worker, new each time it's hired.
+    Called with the lock held."""
+    a, low = pl.agents.get(rec.get("agent") or "") or {}, str(name or "").strip().lower()
+    if not a or not low or a.get("asked") or a.get("declared") or pl.named_agent(low) or pl.worker_spawn(rec):
+        return
+    had = [o for o in pl.agents.values() if o["id"] != a["id"] and not o.get("declared") and str(o.get("name") or "").lower() == low
+           and same_folder(o.get("cwd") or "", rec.get("cwd") or "") and not pl.worker_spawn({"id": o.get("sid"), "agent": o["id"]})]
+    if had:
+        of = max(had, key=lambda o: (bool(agent_session(o["id"])), o.get("seen") or 0))
+        a["asked"] = {"name": name, "of": of["id"], "as": display_name(rec)}
+        save_agents()
+        pl.log("agent", rec["id"], "asked for the name", name, "of", of["id"], "and is", display_name(rec), "until that one has ended")
+
+
+def asking(rec):
+    """What note_ask kept for a session, {} once it goes by a name it was given since."""
+    asked = (pl.agents.get(rec.get("agent") or "") or {}).get("asked") or {}
+    return asked if asked and display_name(rec).lower() in (asked["name"].lower(), asked["as"].lower()) else {}
+
+
+def askers(aid):
+    """The agents started to take over from agent `aid` and still running. One whose process runs counts though it hasn't
+    registered yet (the daemon just restarted): it's a rival still. Called with the lock held."""
+    out = []
+    for a in pl.agents.values():
+        if (a.get("asked") or {}).get("of") == aid:
+            rec = agent_session(a["id"])
+            if asking(rec) if rec else a.get("pid") and pl.pid_alive(a["pid"]):
+                out.append(a["id"])
+    return out
+
+
+def has_ended(aid):
+    """Whether an agent has no live session and its process is known to be gone. A quiet one may only be stuck."""
+    pid = (pl.agents.get(aid) or {}).get("pid")
+    return bool(pid) and not pl.pid_alive(pid) and not agent_session(aid)
+
+
+def must_wait(rec, name):
+    """Whether a session may not have `name` yet, freed or not: it was started to take over from the agent that had it,
+    which still runs (quiet, say), or another was too. Called with the lock held."""
+    asked = asking(rec)
+    old = pl.agents.get(asked.get("of") or "")
+    if not old or asked["name"].lower() != str(name).lower() or display_name(rec).lower() == str(name).lower():
+        return False
+    return bool(agent_session(old["id"]) or (old.get("pid") and pl.pid_alive(old["pid"]))) or len(askers(old["id"])) > 1
+
+
+def take_over_names():
+    """Each session started under the name of an agent that has ended since takes over its name, schedules and unread
+    mail, when it's the only one that asked. Called with the lock held, by the reaper."""
+    for aid in {a["asked"]["of"] for a in pl.agents.values() if a.get("asked")}:
+        if has_ended(aid):
+            waiting = askers(aid)
+            rec = agent_session(waiting[0]) if len(waiting) == 1 else None
+            if rec:
+                take_over(rec, pl.agents[aid])
+
+
+def take_over(rec, old):
+    """Give rec the name, schedules and unread mail of `old`, an agent that has ended, if it's of the same folder and
+    space and nobody else has the name. Called with the lock held."""
+    name = asking(rec)["name"]
+    low, holds = name.lower(), pl.config.get("name_holds") or {}
+    # Closing its herdr tab a moment before it ended took its name off it and kept that for it: it's gone now.
+    kept = holds.get(low) or {}
+    kept = kept if kept.get("closed") and kept.get("agent") == old["id"] else None
+    if not kept and str(old.get("name") or "").lower() != low:
+        return  # renamed since: the name asked for isn't its any more
+    if not same_folder(old.get("cwd") or "", rec.get("cwd") or "") or (kept or old).get("space") != pl.space_of(rec)[0]:
+        return
+    if kept:
+        holds.pop(low)
+    was, rec["name"] = rec.get("name"), name
+    if name_holder(name, rec) or display_name(rec).lower() != low:
+        rec["name"] = was
+        if kept:
+            holds[low] = kept
+        return
+    # What it was handed and never acked goes back in its queue first.
+    for sid in [r["id"] for r in pl.sessions.values() if r.get("agent") == old["id"]]:
+        pl.session_gone(sid)
+    moved = 0
+    for sid in list(pl.inboxes):
+        if sid == rec["id"]:
+            continue
+        mine = sid == old.get("sid") or pl.agent_of.get(sid) == old["id"]
+        box = [m for m in pl.inboxes[sid] if mine or (sid.startswith("agent:") and m.get("agent_id") == old["id"])]
+        if box:
+            moved += move_mail(sid, box, rec)
+    taken = [c for c in pl.schedules.values() if c.get("agent") and not pl.named_agent(c["agent"])
+             and (c["agent_id"] == old["id"] if c.get("agent_id") in pl.agents else c["agent"].lower() == low)]
+    for c in taken:
+        c["agent"], c["agent_id"] = name, rec["agent"]
+    if taken:
+        pl.save_schedules()
+    a = pl.agents[rec["agent"]]
+    a.pop("asked")
+    a["reg"] = name
+    agent_seen(rec)
+    save_agents()
+    if kept:
+        pl.save_config()
+    pl.log("agent", rec["id"], "took over", name, "from", old["id"], f"which has ended: {len(taken)} schedules, {moved} unread messages")
+
+
 def adopt(rec, old=None, spawn=None):
     """Give rec the messages still queued for sessions that are gone: `old` (one it replaces), or any in its folder.
     `spawn`: the spawn rec is the agent for, whose first prompt waits for it alone."""
@@ -680,14 +806,7 @@ def adopt(rec, old=None, spawn=None):
                    or (sid.startswith("folder:") and m.get("to_cwd") == rec.get("cwd"))]
         if not box:
             continue
-        pl.inboxes[sid] = [m for m in pl.inboxes[sid] if m not in box]
-        if not pl.inboxes[sid]:
-            pl.inboxes.pop(sid)
-        for m in box:
-            m["to"], m["to_name"] = rec["id"], display_name(rec)
-            pl.append_log({"id": m["id"], "to": rec["id"], "to_name": display_name(rec)})
-        pl.inboxes.setdefault(rec["id"], []).extend(box)
-        moved += len(box)
+        moved += move_mail(sid, box, rec)
     # Handed to the session it replaces but never acked (it cleared or reloaded first): handed out again here.
     if old and old != rec["id"] and pl.handed.get(old):
         mine = pl.handed.setdefault(rec["id"], {})

@@ -272,6 +272,7 @@ def route(self, method):
                 pl.save_config()
             if spawn and spawn.get("name") and not rec.get("name"):
                 rec["name"] = pl.unique_name(spawn["name"], sid)
+                rec["_asked"] = spawn["name"]
                 # A standing agent started again by name; a worker is new each time. A start under a pinned lead's name
                 # that isn't its lead above's restart is a new agent too: a claim would hand it the gone lead's id, and
                 # its space with it, whenever the old session no longer holds its secret (i94).
@@ -285,7 +286,7 @@ def route(self, method):
                 # One the daemon started for a schedule says which agent it is for.
                 said = str(b.get("agent") or "").lower()
                 if said in pl.name_claims and not b.get("succeeds"):
-                    given = rec["_claim"] = pl.name_claims.pop(said)
+                    given = rec["_claim"] = rec["_asked"] = pl.name_claims.pop(said)
                 rec["name"] = pl.unique_name(given or b["name"], sid)
             if b.get("summary") is not None and b["summary"] != rec.get("summary"):
                 # The same summary its folder had before (a daemon restart, a resume) keeps its age.
@@ -340,6 +341,8 @@ def route(self, method):
             if spawn and spawn.get("harness") == "cursor" and spawn.get("hc") and not rec.get("terminal"):
                 rec["terminal"] = "hc:" + str(spawn["hc"])
             agent, before = pl.agent_for(rec, old)
+            agent["space"] = pl.space_of(rec)[0]
+            pl.note_ask(rec, rec.pop("_asked", ""))
             if refused and not declared:
                 agent["refused"] = str(b.get("agent")).strip().lower()
                 pl.log("agent", sid, "is a guest:", refused)

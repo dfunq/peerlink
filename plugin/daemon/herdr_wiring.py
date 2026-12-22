@@ -461,13 +461,18 @@ def apply_name(rec, addr, want, cause):
     was = pl.display_name(rec)
     if have and have.lower() != want.lower():
         holds = pl.config.setdefault("name_holds", {})
-        holds[have.lower()] = {"agent": identity(rec), "until": time.time() + pl.NAME_HOLD_S}
+        # closed: its tab went, nobody renamed it (take_over). It was in that tab's space until then.
+        closed = {} if want else {"closed": True, "space": (pl.agents.get(rec.get("agent") or "") or {}).get("space")}
+        holds[have.lower()] = {"agent": identity(rec), "until": time.time() + pl.NAME_HOLD_S, **closed}
     if want:
         rec["herdr_name"] = want
     else:
         rec.pop("herdr_name", None)
     pl.log("herdr", "agent", rec["id"], "named", pl.display_name(rec), "was", was, "- herdr event:", cause)
     pl.agent_seen(rec)
+
+
+CAME_UP_S = 120  # how long after an agent was made its first herdr tab still says what it was started as
 
 
 def place(doc, cause=""):
@@ -495,7 +500,7 @@ def place(doc, cause=""):
             slots.pop(gone)
         for gone in [a for a in owners if a not in where]:
             owners.pop(gone)
-        by_tab, wants = {}, []
+        by_tab, wants, came_up = {}, [], set()
         for rec in live:
             if rec["id"] not in pl.sessions:
                 continue
@@ -513,6 +518,10 @@ def place(doc, cause=""):
             owner = owners.setdefault(addr, identity(rec))
             why = locked(rec, owner)
             old = rec.get("herdr") or {}
+            # A new agent's first sight in a terminal of its own: the name there now is the one it was started under.
+            # One placed again after a daemon restart isn't new, and its tab may have been renamed since.
+            if not old and owner == identity(rec) and time.time() - (pl.agents.get(rec.get("agent") or "") or {}).get("created", 0) < CAME_UP_S:
+                came_up.add(rec["id"])
             home = old.get("home", "" if why else tab["space"])
             if home and home != tab["space"] and old.get("tab_space") != tab["space"]:
                 tell_once(addr, tab["space"], "moved", f"peerlink kept {pl.display_name(rec)} in its space",
@@ -555,6 +564,10 @@ def place(doc, cause=""):
                     why = f"the tab's name: {base_why}"
                 wants.append((rec, addr, (tab["name"] if n == 1 else f"{tab['name']}-{n}") if tab["name"] else label, why))
         for rec, addr, want, why in wants:
+            if want and rec["id"] in came_up:
+                pl.note_ask(rec, want)
+            if not why and want and pl.must_wait(rec, want):
+                continue  # take_over_names gives it the name once the agent that has it has ended
             if not why:
                 apply_name(rec, addr, want, cause)
             elif want and want != (rec.get("herdr_name") or "") and want.lower() != pl.display_name(rec).lower():
