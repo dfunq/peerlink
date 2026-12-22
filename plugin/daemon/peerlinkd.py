@@ -2949,7 +2949,7 @@ def auto_approved(rec):
 
 def approval_channel(rec):
     """The Discord channel to ask your approval in for an agent: one its folder is in, else its space lead's, else
-    the parent space lead's. '' when none of them has one, and the request waits under Approvals only."""
+    the parent space lead's. '' when none of them has one, and the request waits under Waiting on you only."""
     space = space_of(rec)[0]
     # A named lead is found by its name: a channel's entry for one names it.
     lead = lambda s: (space_lead(s)[0], (named_lead(s) or {}).get("name") or "") if s else ("", "")
@@ -2967,7 +2967,7 @@ def terminal_approval_note(item_id, channel):
         return ""
     return (f" No chat channel reaches your user: tell them in your reply here that {item_id} waits for them."
             f" They answer it in a terminal with /peerlink approve {item_id} or /peerlink deny {item_id} (each confirmed on their screen),"
-            " or in the web UI under Approvals. Nothing goes ahead until they do.")
+            " or in the web UI under Waiting on you. Nothing goes ahead until they do.")
 
 
 KINDS = ("message", "task", "announcement")
@@ -4996,7 +4996,7 @@ def post_resume_ask(wait_s=90):
             break
         time.sleep(1)
     else:
-        log("reboot", "the chat isn't connected: the question waits under Approvals")
+        log("reboot", "the chat isn't connected: the question waits under Waiting on you")
         resume_in_a_terminal(ask, wait_s)
         return
     try:
@@ -5023,12 +5023,12 @@ def resume_in_a_terminal(ask, wait_s=90):
                 rec = live[0]
                 task_message(None, rec.get("cwd", ""), "Ask your user, in your reply here: " + ask_view(ask)
                              + f"\n\nThey answer in a terminal with /peerlink approve {ask['id']} (resume them all) or /peerlink deny {ask['id']},"
-                             " each confirmed on their screen, or in the web UI under Approvals. No answer within a day is a no.", prefer=rec)
+                             " each confirmed on their screen, or in the web UI under Waiting on you. No answer within a day is a no.", prefer=rec)
                 resume_ask["told"] = display_name(rec)
                 log("reboot", "no chat channel: asked", display_name(rec), "to ask in its terminal")
                 return
         time.sleep(1)
-    log("reboot", "no chat channel and no agent is running yet: the question waits under Approvals and /peerlink approvals")
+    log("reboot", "no chat channel and no agent is running yet: the question waits under Waiting on you and /peerlink approvals")
 
 
 def decide_resume(bid, approve, via):
