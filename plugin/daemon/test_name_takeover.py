@@ -19,12 +19,12 @@ from daemon_patch import patched  # noqa: E402
 from rig import Agent, Rig  # noqa: E402
 from test_herdr_sync import HerdrSyncTest, doc, hspace, pane, setUpModule, tab  # noqa: E402,F401
 
-SWEEP = 25  # the daemon sweeps every 10 s
+SWEEP = 20  # far longer than the 1 s these daemons sweep at
 
 
 class NameTakeover(unittest.TestCase):
     def setUp(self):
-        self.rig = Rig(config={"peer_ttl_s": 3})
+        self.rig = Rig(env={"PEERLINK_REAP_S": "1"}, config={"peer_ttl_s": 3})
         self.rig.__enter__()
         self.addCleanup(self.rig.__exit__, None, None, None)
         self.lead = self.rig.agent("lead", space="shop", process=True)
@@ -91,11 +91,11 @@ class NameTakeover(unittest.TestCase):
         new = self.fresh()
         self.assertEqual(new.name, "web-2")
         self.lead.send(to="web", text="UNREAD")
-        self.beat(12, self.old)  # it stops reporting, its process still running: a sweep passes
+        self.beat(5, self.old)  # it stops reporting, its process still running: a sweep passes
         self.assertEqual((new.name, self.got(new, "UNREAD")), ("web-2", 0))
         self.assertEqual(self.scheduled(cid)["agent"], "web")
         self.rig.crash()  # who asked for what is on disk
-        self.beat(12, self.old)
+        self.beat(5, self.old)
         self.assertEqual((new.name, self.got(new, "UNREAD")), ("web-2", 0))
         self.old.proc.kill()  # no goodbye
         self.old.proc.wait()
@@ -104,7 +104,7 @@ class NameTakeover(unittest.TestCase):
         self.assertNotEqual(self.scheduled(cid)["agent_id"], "")
         self.assertEqual(self.scheduled(cid)["goes_to"], "web")
         self.rig.crash()
-        self.beat(12)
+        self.beat(3)
         self.assertEqual((new.name, self.got(new, "UNREAD")), ("web", 1))
         self.lead.send(to="web", text="AFTER")
         new.expect("AFTER")
@@ -122,14 +122,14 @@ class NameTakeover(unittest.TestCase):
         self.rig.crash()
         self.all.append(new)
         self.until(lambda: self.got(new, "UNREAD"), "it to be handed out again, unacked")
-        self.beat(12)
+        self.beat(3)
         self.assertEqual(self.got(new, "UNREAD"), 1)
 
     def test_of_two_that_asked_nobody_gets_it_until_one_is_left(self):
         one, two = self.fresh(), self.fresh()
         self.lead.send(to="web", text="UNREAD")
         self.end(self.old)
-        self.beat(13)
+        self.beat(4)
         self.assertEqual({one.name, two.name}, {"web-2", "web-3"})
         self.assertEqual(self.got(one, "UNREAD") + self.got(two, "UNREAD"), 0)
         self.end(one)
@@ -141,7 +141,7 @@ class NameTakeover(unittest.TestCase):
         away = self.opened(self.rig.folder("elsewhere/web", space="shop"))
         self.lead.send(to="web", text="UNREAD")
         self.end(self.old)
-        self.beat(13)
+        self.beat(4)
         self.assertNotIn("web", {plain.name, worker.name, away.name})
         self.assertEqual([self.got(a, "UNREAD") for a in (plain, worker, away)], [0, 0, 0])
 
@@ -150,7 +150,7 @@ class NameTakeover(unittest.TestCase):
         self.lead.send(to="web", text="UNREAD")
         self.beat(1)
         self.end(self.old)
-        self.beat(13)
+        self.beat(4)
         self.assertEqual((new.name, self.got(new, "UNREAD")), ("web-2", 0))
 
     def test_a_schedule_starts_no_copy_while_the_stuck_one_is_open_and_goes_to_the_fresh_one_after(self):
@@ -162,7 +162,7 @@ class NameTakeover(unittest.TestCase):
         self.assertEqual(len(self.launches()), before)
         self.old.quit()
         self.until(lambda: new.name == "web", "the takeover")
-        self.until(lambda: self.got(new, "TICK"), "the schedule to reach it", 75)
+        self.until(lambda: self.got(new, "TICK"), "the run it missed to reach it")
         self.assertEqual(len(self.launches()), before)
         self.assertEqual(self.rig.real_claude_runs(), [])
 

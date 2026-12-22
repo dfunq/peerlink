@@ -5983,9 +5983,12 @@ def tidy():
         log("tidy:", ", ".join(f"{k} {v}" for k, v in dropped.items()))
 
 
+REAP_EVERY_S = float(os.environ.get("PEERLINK_REAP_S") or 10)  # shorter only in tests, which wait for a sweep
+
+
 def reaper():
     while True:
-        time.sleep(10)
+        time.sleep(REAP_EVERY_S)
         try:
             reap()
         except Exception as err:  # one bad pass must not stop reaping, schedules and the limit for good
