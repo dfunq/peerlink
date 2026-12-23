@@ -123,13 +123,13 @@ class LimitsTest(unittest.TestCase):
         self.refused(a.send(ok=False, to="other", text="hi"))
 
     def test_a_start_the_daemon_makes_by_its_name_keeps_them(self):
-        a = self.limited("runner")
+        a = self.limited("helper")
         a.quit()
         self.rig.user("PUT", "/api/config", {"auto_approve_all": True})
-        code, asked = self.boss.call("POST", "/api/spawns", {"dir": a.cwd, "name": "runner", "purpose": "again", "first_prompt": "Hi.", "force": True})
+        code, asked = self.boss.call("POST", "/api/spawns", {"dir": a.cwd, "name": "helper", "purpose": "again", "first_prompt": "Hi.", "force": True})
         self.assertEqual(code, 200, asked)
-        code, out = self.rig.call("POST", "/api/sessions", {"id": "spawned-1", "name": "runner", "cwd": a.cwd, "secret": "", "pid": self.rig.sleeper().pid})
-        self.assertEqual((code, out["name"]), (200, "runner"), asked)
+        code, out = self.rig.call("POST", "/api/sessions", {"id": "spawned-1", "name": "helper", "cwd": a.cwd, "secret": "", "pid": self.rig.sleeper().pid})
+        self.assertEqual((code, out["name"]), (200, "helper"), asked)
         self.assertEqual((out["limits"] or {}).get("peer"), self.boss_id, asked)
         self.assertTrue(out["limits_kept"])
 
