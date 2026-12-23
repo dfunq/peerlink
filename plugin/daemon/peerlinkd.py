@@ -87,6 +87,7 @@ import agentfiles  # noqa: E402
 import reboot  # noqa: E402
 import delivery  # noqa: E402
 import webhooks  # noqa: E402
+import limits  # noqa: E402
 import cursor_agents  # noqa: E402
 import owner_pairing  # noqa: E402
 import herdr_layouts  # noqa: E402
@@ -97,7 +98,7 @@ CODE_FILES = ("peerlinkd.py", "chatlink.py", "discordlink.py", "telegramlink.py"
               "cronlib.py", "webui.py", "agentfiles.py", "reboot.py", "hc_resume.py", "herdr_adapter.py",
               "delivery.py", "cursor_agents.py", "owner_pairing.py", "owner_auth.swift", "tasks.py", "schedules.py", "chatbridge.py",
               "spawns.py", "approvals.py", "herdr_wiring.py", "herdr_layouts.py", "auth.py", "registry.py", "router.py",
-              "launchguard.py", "webhooks.py")
+              "launchguard.py", "webhooks.py", "limits.py")
 for _name in CODE_FILES:
     with open(os.path.join(_here, _name), "rb") as _f:
         _h.update(_f.read())
@@ -1004,6 +1005,9 @@ def client_config(sid):
         "auto_summary": config["auto_summary"],
         "auto_reload": config.get("auto_reload", True),
         "summary_model": config["summary_model"],
+        # What its launcher limited it to (limits.py), or None. Always there: a plugin that asked for limits and gets
+        # no answer about them is talking to a daemon that can't keep them.
+        "limits": limits.shown(limits.of(sid)),
     }
 
 
@@ -1629,7 +1633,8 @@ def rename_space(old, new):
 
 def offline_agents(limit=300):
     """Agents that aren't running now, newest first, for the web UI to list and delete."""
-    out = [{"id": a["id"], "name": a.get("name") or folder_name(a.get("cwd", "")), "cwd": a.get("cwd", ""), "seen": a.get("seen", 0)}
+    out = [{"id": a["id"], "name": a.get("name") or folder_name(a.get("cwd", "")), "cwd": a.get("cwd", ""), "seen": a.get("seen", 0),
+            **({"limits": limits.shown(a["limits"])} if a.get("limits") else {})}
            for a in agents.values() if not agent_session(a["id"])]
     return sorted(out, key=lambda a: -a["seen"])[:limit]
 
@@ -2181,6 +2186,7 @@ def public_peer(rec):
         "auto_approve": rec.get("cwd", "") in (config.get("auto_approve_folders") or []),
         "terminating": bool(rec.get("terminate")),
         "last_seen_s": round(time.time() - rec["last_seen"], 1),
+        **({"limits": limits.shown(limits.of(rec["id"]))} if limits.of(rec["id"]) else {}),
     }
 
 
@@ -3642,6 +3648,8 @@ def send(body):
             return 409, {"error": err}
 
     if target is None:
+        if sender_rec and limits.of(sender):  # its one peer is an agent of this machine: never asked for on another
+            return 404, {"error": f"{to} isn't running: this agent may message no one else"}
         if "@" in to or config.get("remotes"):
             return forward({**body, "to": to}, hops, spaces, parent, sender_rec)
         return 404, {"error": f"no live peer '{to}'; call list_peers"}
@@ -3685,7 +3693,7 @@ def send(body):
         # reply to a reply, waits for the agent's next turn (wake_for "all" wakes for everything, as before 0.8.11).
         # A plain message from the agent's lead or the agent that started it is a directive, so it wakes too.
         msg["wake"] = (config.get("wake_for", "needed") == "all" or msg["expects_reply"] or bool(parent and parent.get("expects_reply"))
-                       or is_boss(sender_rec, target))
+                       or is_boss(sender_rec, target) or bool(sender_rec and limits.of(sender) and limits.answers(sender_rec, target)))
         next_msg[0] += 1
         if kind == "task":
             if not parent_task and sender_rec:
@@ -5897,7 +5905,7 @@ def tidy():
     now = time.time()
     last_tidy[0] = now
     with lock:
-        for aid in [a["id"] for a in agents.values() if now - a.get("seen", now) > AGENT_KEPT_S and not agent_session(a["id"])]:
+        for aid in [a["id"] for a in agents.values() if now - a.get("seen", now) > AGENT_KEPT_S and not a.get("limits") and not agent_session(a["id"])]:
             agents.pop(aid)
             for sid in [k for k, v in agent_of.items() if v == aid]:
                 agent_of.pop(sid)

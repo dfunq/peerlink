@@ -47,6 +47,13 @@ def route(self, method):
         attrs = f"{pl.COOKIE}={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={pl.WEB_SESSION_TTL_S}"
         return self.reply(302, "", "text/plain", {"Set-Cookie": attrs, "Location": "/"})
 
+    # An agent whose launcher limited it (limits.py) gets the few routes it may use, and those only.
+    limited = ""
+    if self.is_local() and not self.via_remote:
+        refused, limited = pl.limits.gate(self, rest, method, q)
+        if refused:
+            return self.reply(*refused)
+
     self.owner = None
     if rest and rest[0] == "owner" and self.is_local() and not self.via_remote:
         return self.reply(*pl.owner_api(rest[1:], method, self))
@@ -224,6 +231,8 @@ def route(self, method):
                 _shown_to[asker] = shown | set(moved)
                 for sid in [s for s in _shown_to if s not in pl.sessions]:
                     del _shown_to[sid]
+        if limited:
+            seen = [pl.limits.view(p) for p in seen]
         return self.reply(200, {"host": pl.HOSTNAME, "space": space, "peers": seen, "leads": leads,
                                 **({"moved": moved} if moved else {})})
 
@@ -243,6 +252,11 @@ def route(self, method):
             if not pl.secret_ok(sid, b.get("secret")):
                 pl.log("agent", sid, "refused: it's running, and the caller doesn't have its secret")
                 return self.reply(403, {"error": "this session is running and has a secret you didn't show: restart Claude Code to register again"})
+            try:
+                limits = pl.limits.begin(sid, b)
+            except ValueError as err:
+                pl.log("agent", sid, "refused:", err)
+                return self.reply(400, {"error": f"not registered: {err}"})
             if b.get("succeeds") and not pl.secret_ok(b["succeeds"], b.get("secret")):
                 pl.log("agent", sid, "doesn't continue", b["succeeds"], "whose secret it doesn't have: it's a new session")
                 b["succeeds"] = None
@@ -340,6 +354,7 @@ def route(self, method):
             # A Cursor tab's address is on the spawn: the MCP client has no Claude terminal key of its own.
             if spawn and spawn.get("harness") == "cursor" and spawn.get("hc") and not rec.get("terminal"):
                 rec["terminal"] = "hc:" + str(spawn["hc"])
+            started_as = pl.limits.of_names(b.get("agent"), rec.get("_claim"), (spawn or {}).get("restarts"))
             agent, before = pl.agent_for(rec, old)
             agent["space"] = pl.space_of(rec)[0]
             pl.note_ask(rec, rec.pop("_asked", ""))
@@ -351,6 +366,7 @@ def route(self, method):
                 pl.save_config()
             if not rec.get("summary") and agent.get("summary"):
                 rec.update(summary=agent["summary"], headline=agent.get("headline", ""), summary_ts=agent.get("summary_ts") or time.time())
+            held, held_before = pl.limits.settle(limits, rec, agent, started_as)
             pl.save_agents()
             # Only now that it has its agent: a worker back from /clear is known by its agent, and must not pass
             # for a standing agent that could take the lead (i79).
@@ -365,13 +381,14 @@ def route(self, method):
             pl.adopt(rec, old, spawn)
             pl.follow_agent(rec)
             previous = pl.dir_summaries.get(rec.get("cwd", ""))
-            if previous and previous["ts"] < time.time() - pl.DIR_MEMORY_S:
+            if held or previous and previous["ts"] < time.time() - pl.DIR_MEMORY_S:
                 previous = None
         pl.log("agent", sid, rec.get("name"))
         pl.sync_soon()  # herdr_first: its herdr tab's space and name
         pl.save_running()
         with pl.lock:  # client_config walks the sessions, which every other agent registering now is changing
-            out = {"id": sid, "name": pl.display_name(rec), "config": pl.client_config(sid), "previous": previous, "declared": declared, "guest": refused}
+            out = {"id": sid, "name": pl.display_name(rec), "config": pl.client_config(sid), "previous": previous, "declared": declared, "guest": refused,
+                   "limits": pl.limits.shown(held), "limits_kept": held_before}
             if secret:
                 out["secret"] = secret
         return self.reply(200, out)
@@ -719,6 +736,12 @@ def route(self, method):
         if not browser or self.key_ok():
             return self.reply(403, {"error": "a space is deleted in the web UI"})
         return self.reply(*pl.delete_space(rest[1]))
+    if len(rest) == 3 and rest[0] == "agents" and rest[2] == "limits" and method == "POST":
+        # Only you, in the browser on this machine: neither an agent nor a paired device loosens what a launcher set.
+        if not browser or self.key_ok() or self.owner:
+            return self.reply(403, {"error": "an agent's limits are changed only in the web UI, in your browser"})
+        return self.reply(*pl.limits.set_by_user(rest[1], self.body()))
+
     if len(rest) == 3 and rest[0] == "agents" and rest[2] == "delete" and method == "POST":
         # Only you, in the browser: no agent erases another.
         if not browser or self.key_ok():

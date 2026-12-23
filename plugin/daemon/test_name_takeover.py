@@ -239,6 +239,19 @@ class HerdrTakeover(HerdrSyncTest):
         self.assertEqual([m["id"] for m in d.inboxes[new["id"]]], ["m1", d.inboxes[new["id"]][1]["id"]])
         self.assertEqual(list(d.inboxes), [new["id"]])
 
+    def test_it_takes_on_the_limits_of_the_one_it_takes_over_from(self):
+        lim = {"peer": "a9", "summary": False}
+        old = self.agent("a1", "t1", 101, "work", made=1)
+        d.agents["a1"]["limits"] = dict(lim)
+        self.sync(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1")))))
+        self.beat(old)
+        new = self.agent("a2", "t2", 102, "work-2")
+        new["summary"] = d.agents["a2"]["summary"] = "busy with ada's work"
+        self.sync(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1")), tab("tb2", "ada", pane("t2")))))
+        self.assertEqual(d.agents["a2"]["limits"], lim)
+        self.assertNotIn("summary", new)
+        self.assertNotIn("summary", d.agents["a2"])
+
     def test_closing_the_old_tab_a_moment_before_it_ends_doesnt_keep_the_name_from_the_new_one(self):
         old, new, _ = self.two_tabs()
         after = doc(hspace("sp1", "Alpha", tab("tb2", "ada", pane("t2"))))

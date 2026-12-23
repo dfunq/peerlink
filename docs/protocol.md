@@ -172,7 +172,8 @@ that isn't a registered session.
 
 | Route | What |
 | --- | --- |
-| `POST /sessions` | register: `{id, secret, succeeds, name, had_name, agent, cwd, repo, branch, model, busy, summary, plugin, pid, terminal}`; answers the name, config and the session it continues |
+| `POST /sessions` | register: `{id, secret, succeeds, name, had_name, agent, cwd, repo, branch, model, busy, summary, plugin, pid, terminal, limits}`; answers the name, config, the session it continues, and `limits` (`null` for none) with `limits_kept`, whether they come from before this launch. Limits it can't read get a 400 |
+| `POST /agents/{aid}/limits` | **your browser only**: `{limits: null}` removes a limited agent's [limits](reference.md#limiting-an-agent), `{limits: {peer, summary}}` changes them |
 | `POST /sessions/{sid}/heartbeat` | every few seconds: busy, activity, context, branch, model, acks; answers queued messages and changed settings. `wait` holds it until a message arrives |
 | `POST /sessions/{sid}/ack` | messages that reached the session |
 | `POST /sessions/{sid}/exiting`, `DELETE /sessions/{sid}` | the session is ending |

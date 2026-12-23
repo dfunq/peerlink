@@ -251,6 +251,12 @@ class StartupTest(unittest.TestCase):
         d.space = "services"  # you moved it in the web UI
         self.assertTrue(wait_for(lambda: not c.tool("list_peers")[0]))
 
+    def test_it_does_not_start_with_limits_it_would_not_hold(self):
+        run = subprocess.run([sys.executable, SCRIPT, "--name", "voice", "--port", "1"], capture_output=True, text=True, timeout=20,
+                             stdin=subprocess.DEVNULL, env={**os.environ, "PEERLINK_LIMITS": '{"peer": "a12"}'})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("PEERLINK_LIMITS", run.stderr)
+
     def test_name_is_required(self):
         env = {k: v for k, v in os.environ.items() if k != "PEERLINK_MCP_NAME"}
         r = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
