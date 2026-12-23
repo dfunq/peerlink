@@ -2087,9 +2087,9 @@ def forget_spaces():
 from registry import (adopt, agent_for, agent_kept, agent_number, agent_seen, agent_session,  # noqa: E402,F401
     continuation, declare, display_name, drop_invisible, holds_name, invisible, known_pid,  # noqa: E402,F401
     known_record, load_agents, name_folder, name_holder, name_key, name_poses, name_refused, named_record,  # noqa: E402,F401
-    fresh_session_of, new_agent_id, other_agent_stays, same_name_agent, poses_as_id, post_split, record_holder, remote_name,  # noqa: E402,F401
+    fresh_session_of, new_agent_id, note_ask, asking, has_ended, must_wait, other_agent_stays, same_name_agent, poses_as_id, post_split, record_holder, remote_name,  # noqa: E402,F401
     reserved_id, resolve, restart_notice, running_as, running_elsewhere, runs_where, safe_name, same_folder, save_agents,  # noqa: E402,F401
-    spawn_of, split_warning, successor, tell_split, unique_name)  # noqa: E402,F401
+    spawn_of, split_warning, successor, take_over_names, tell_split, unique_name)  # noqa: E402,F401
 
 
 def is_live(rec, now=None):
@@ -5983,9 +5983,12 @@ def tidy():
         log("tidy:", ", ".join(f"{k} {v}" for k, v in dropped.items()))
 
 
+REAP_EVERY_S = float(os.environ.get("PEERLINK_REAP_S") or 10)  # shorter only in tests, which wait for a sweep
+
+
 def reaper():
     while True:
-        time.sleep(10)
+        time.sleep(REAP_EVERY_S)
         try:
             reap()
         except Exception as err:  # one bad pass must not stop reaping, schedules and the limit for good
@@ -6053,6 +6056,7 @@ def reap():
         queued = any(x["status"] == "queued" for x in spawns.values())
         lapsed = usage_limit and now >= (usage_limit.get("resets_at") or usage_limit["since"] + LIMIT_FALLBACK_S)
         probe_limit(now)
+        take_over_names()  # before the schedules run: one due now goes to the agent that took its name over
         # While the limit holds, a due schedule waits: it runs once the limit lifts.
         due = [] if usage_limit else [c for c in schedules.values() if c["status"] == "active" and c.get("next_run") and c["next_run"] <= now]
         starts = [fire_schedule(c, now) for c in due]

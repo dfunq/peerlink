@@ -452,11 +452,34 @@ def fire_schedule(c, now):
     save_schedules()
     pl.log("schedule", c["id"], "ran:", c["note"])
     # One start per agent at a time: a second run while it's still starting waits for it.
-    if agent or not c["start"] or not start_due(c, now):
+    if agent or not c["start"]:
+        return None
+    fresh = asked_for(c) if c.get("agent") else None
+    if fresh:
+        c["note"] = f"{c['agent']} wasn't running, and {pl.display_name(fresh)} was started to replace it: the prompt waits for either"
+        save_schedules()
+        pl.log("schedule", c["id"], c["note"])
+        return None
+    if not start_due(c, now):
         return None
     if c.get("agent"):
         name_claims[c["agent"].lower()] = c["agent"]
     return c
+
+
+def asked_for(c):
+    """The live session in a schedule's folder that was started to take over from its agent, not ended yet as far as
+    anyone can tell (registry.note_ask): starting the agent would be one more copy of it. Called with the lock held."""
+    for r in pl.sessions.values():
+        asked = pl.is_live(r) and pl.asking(r)
+        if not asked or not pl.same_folder(r.get("cwd") or "", c["folder"]):
+            continue
+        if asked["of"] != c.get("agent_id") and asked["name"].lower() != (c.get("agent") or "").lower():
+            continue
+        # One in another space never takes over: with the agent ended, nothing but a start brings it back.
+        if not pl.has_ended(asked["of"]) or (pl.agents.get(asked["of"]) or {}).get("space") == pl.space_of(r)[0]:
+            return r
+    return None
 
 
 def start_due(c, now):
@@ -484,7 +507,7 @@ def held_schedule_runs(sid, old, now):
             m["ts"] = now  # nothing can take it until the limit lifts: its last hour starts then
             kept.append(m)
             continue
-        if not m.get("retried") and c["status"] in ("active", "done") and c["start"] and sid.startswith("agent:"):
+        if not m.get("retried") and c["status"] in ("active", "done") and c["start"] and sid.startswith("agent:") and not asked_for(c):
             kept.append(m)
             # While the account's limit holds nothing can take it, and while another start of its agent is under way
             # that one may: it waits, its retry unspent.
