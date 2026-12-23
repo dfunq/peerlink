@@ -445,6 +445,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if not a.name or not a.name.strip():
         ap.error("--name (or PEERLINK_MCP_NAME) is required")
+    if os.environ.get("PEERLINK_LIMITS") is not None:
+        log("PEERLINK_LIMITS is set, and this endpoint can't hold its caller to limits: not starting")
+        return 1
     daemon = Daemon(a.name.strip(), os.path.abspath(a.cwd), (a.space or "").strip(), a.port, HOME)
     try:
         daemon.register()

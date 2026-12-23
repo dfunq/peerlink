@@ -333,6 +333,24 @@ It turns the modes off (mouse click, drag, any motion, SGR encoding, focus repor
 
 **Starting clean:** on the Controls page, tick what to clear and press **Start clean**. You can clear spaces, leads and links, offline agents, message history (messages still waiting to be delivered stay), tasks, and schedules. Rules, settings, chat channels, outside clients, the key and running agents are never touched. The files it changes are first copied to `~/.peerlink/backups/clean-<time>/`; to undo it, stop the daemon and copy them back. Like deleting agents and spaces, it works only from your browser. An agent holding the key is refused.
 
+## Limiting an agent
+
+A launcher can limit what one agent does through peerlink, say a small local model that should report to one agent and no more. Set `PEERLINK_LIMITS` where you start it:
+
+```bash
+PEERLINK_LIMITS='{"peer": "a12", "summary": false}' claude
+```
+
+- `peer`: the one agent it may message, by agent id (in the web UI: Agents, the agent, under **Agent id**; a name isn't taken, since names change hands). Left out, it may message no one.
+- `summary`: whether other agents see a summary of its work. Left out, they don't.
+
+A limited agent gets `send_message` (text to that one agent, with or without `expects_reply`), `list_peers` and `clear_context`, `set_summary` when a summary is allowed, and `retire` when it was hired as a worker. The daemon refuses everything else, and takes the text out of what it reports about itself (branch, model, activity). Messages from anyone still reach it; it can only answer its own peer.
+
+- **They stay with the agent**: through a `/clear`, a resume, a restart of the daemon, and any start by a schedule or a spawn. The session says so when it starts limited because of an earlier launch. Another launch can only tighten them.
+- **Only you change them**, in the web UI: Agents, the agent, **Controls**, or the offline list. Launched with `PEERLINK_LIMITS` again, it is limited again.
+- **They fail closed.** Limits that can't be read refuse the registration. A daemon too old to know them, at the start or later, leaves the session with no peerlink tools, and a limited session never restarts the daemon. The MCP endpoint doesn't start with `PEERLINK_LIMITS` set.
+- **What they don't stop**: an agent that can run a shell can read `~/.peerlink/key` and call the daemon as someone else. Give a limited agent no shell and no way to read that file.
+
 ## Schedules
 
 An agent's own timers (`CronCreate`, `/loop`) end with its session, so closing the terminal kills them. The daemon keeps schedules instead: at the time, or on a repeat, it sends a prompt to the agent in a folder, whether or not any terminal is open.
@@ -617,6 +635,8 @@ plugin/daemon/herdr_wiring.py    the daemon's side of herdr: hc terminals, the a
 plugin/daemon/herdr_layouts.py   herdr mods versions: what's installed, loaded and in the mods folder
 plugin/daemon/auth.py            who a caller is: web sessions, the Host check, the key, session secrets, owner checks
 plugin/daemon/registry.py        sessions and agents: names and name rules, resolving an address, an agent's identity
+plugin/daemon/limits.py          what a limited agent may do: kept with the agent, checked before every route
+plugin/daemon/test_limits.py     its tests, on the real daemon
 plugin/daemon/router.py          Handler.route: the HTTP route dispatch, each path behind its checks
 plugin/daemon/daemon_patch.py    for tests: patch a daemon name in every module that binds it
 plugin/daemon/delivery.py         session socket delivery, with the MCP inbox as the fallback

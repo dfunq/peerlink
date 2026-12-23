@@ -12,7 +12,9 @@ async function settle() {
 // A daemon in memory: what the plugin posts, and the peers it answers.
 function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unknown[] = [], config: Record<string, unknown> = {}, code = '') {
   const posted: { path: string; body: any; search?: string; headers?: Record<string, string> }[] = []
-  const state = { moved: {} as Record<string, unknown>, code, down: false, forget: false, notLead: true, threads: { owes: [] as any[], waiting: [] as any[] }, once: {} as Record<string, unknown>, calledOff: false }
+  const state = { moved: {} as Record<string, unknown>, code, down: false, forget: false, notLead: true, threads: { owes: [] as any[], waiting: [] as any[] }, once: {} as Record<string, unknown>, calledOff: false, limits: undefined as any, kept: false }
+  // A daemon that knows limits says so in every answer, null for none; undefined here stands for one from before them.
+  const says = () => (state.limits === undefined ? {} : { limits: state.limits })
   const peers = [
     { id: 'p1', name: 'billing-api', host: 'Mac', cwd: '/Users/x/r/billing', branch: 'main', summary: 'Owns the invoice schema', busy: false, muted: false },
   ]
@@ -27,7 +29,8 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
       state.forget = false
       return { value: { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: 'unknown agent; register again' }) } }
     }
-    if (path === '/api/sessions') return ok({ ...(config.secret ? { secret: config.secret } : {}), id: body.id, name: body.name, config: { poll_interval_ms: 600000, ...config }, previous })
+    if (path === '/api/sessions' && body.limits === '{') return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: "not registered: PEERLINK_LIMITS isn't JSON" }) } }
+    if (path === '/api/sessions') return ok({ ...says(), limits_kept: state.kept, ...(config.secret ? { secret: config.secret } : {}), id: body.id, name: body.name, config: { poll_interval_ms: 600000, ...config, ...says() }, previous })
     if (path.endsWith('/config') && body?.nickname === 'billing-api')
       return { value: { status: 409, ok: false, headers: {}, text: JSON.stringify({ error: "'billing-api' is the name of a live agent in ~/r/billing, the terminal tty:/dev/ttys004" }) } }
     if (path === '/api/peers') return ok({ peers, ...(Object.keys(state.moved).length ? { moved: state.moved } : {}) })
@@ -71,7 +74,7 @@ function fakeDaemon(on: any, peerCount = 1, previous: unknown = null, inbox: unk
         : ok({ schedule: { id: 'c1', status: body.start === false ? 'active' : 'pending', when_text: body.cron ? `cron ${body.cron}` : 'once, Sun Oct 25 09:00', next_run: 1_800_000 } })
     const once = state.once
     state.once = {}
-    return ok({ name: 'web', config: { poll_interval_ms: 600000, ...config }, inbox: inbox.splice(0), peer_count: peerCount, ...once })
+    return ok({ name: 'web', config: { poll_interval_ms: 600000, ...config, ...says() }, inbox: inbox.splice(0), peer_count: peerCount, ...once })
   })
   const summaries = () => posted.filter(p => p.body?.summary).map(p => p.body.summary as string)
   return { posted, peers, summaries, state }
@@ -2452,4 +2455,168 @@ test('outside a Herdr Core terminal nothing is reported for resume', async ($, o
   fakeDaemon(on)
   await $.session.start(START)
   expect(resumeRuns(ran)).toEqual([])
+})
+
+const LIMITS = '{"peer":"a12","summary":false}'
+const TO_BOSS = { peer: 'a12', peer_name: 'boss', summary: false }
+const use = async ($: any, tool: string, input: Record<string, unknown> = {}) => JSON.stringify(await $.tool.call({ tool: `mcp__peerlink__${tool}`, ...input }))
+// What a session tells the daemon besides that it's alive.
+const beyond = (posted: { path: string }[]) => [...new Set(posted.map(p => p.path))].filter(p => !/^\/api\/(health|sessions|messages|peers)$|^\/api\/sessions\/[^/]+\/(heartbeat|ack)$/.test(p))
+
+test('an agent launched with limits sends them as they are, gets only its tools, and tells the daemon nothing else', async ($, on) => {
+  const { tools, calls, answer, clock } = engine(on, { env: { PEERLINK_LIMITS: LIMITS }, readme: 'A web app that sends invoices to its customers.', turns: 3 })
+  answer('Working on the secret thing')
+  on('prompt.compose', () => ({ sections: [] }))
+  on('prompt.context', (_: any, e: any) => ({ blocks: e.blocks }))
+  const daemon = fakeDaemon(on, 1, null, [], { feedback: true, guidance: 'Use request_spawn to hire.' })
+  daemon.state.limits = TO_BOSS
+  await $.session.start(START)
+  await settle()
+  expect(daemon.posted.find(p => p.path === '/api/sessions')!.body.limits).toBe(LIMITS)
+  expect(tools).toEqual(['list_peers', 'send_message', 'clear_context'])
+  await $.prompt.submit({ text: 'do the private thing' })
+  await $.turn.complete(TURN)
+  await clock.advance(600000)
+  await settle()
+  expect(daemon.summaries()).toEqual([])
+  expect(calls.model).toBe(0)
+  expect(beyond(daemon.posted)).toEqual([])
+  const guidance = await peerGuidance($, await $.prompt.compose(COMPOSE))
+  expect(guidance).toContain('one agent, "boss"')
+  expect(guidance).not.toContain('request_spawn')
+  for (const tool of ['request_spawn', 'schedule', 'set_summary', 'task', 'update_task', 'rule', 'rename', 'set_role', 'set_goal', 'link', 'close_thread', 'check_approval', 'report_issue', 'retire'])
+    expect(await use($, tool, { id: 't1', name: 'x', summary: 'x', text: 'x' })).toContain('limited what it may do')
+  expect(await use($, 'send_message', { to: 'boss', text: 'done' })).toContain('Sent to')
+  expect(await use($, 'list_peers')).toContain('billing-api')
+  expect(beyond(daemon.posted)).toEqual([])
+})
+
+test('a limited agent that may show a summary has set_summary', async ($, on) => {
+  const { tools } = engine(on, { env: { PEERLINK_LIMITS: '{"peer":"a12","summary":true}' } })
+  const daemon = fakeDaemon(on)
+  daemon.state.limits = { ...TO_BOSS, summary: true }
+  await $.session.start(START)
+  expect(tools).toContain('set_summary')
+  expect(await use($, 'set_summary', { summary: 'Sorting notes' })).toContain('Summary updated')
+  expect(daemon.summaries()).toContain('Sorting notes')
+})
+
+test('a daemon that does not know limits gives a limited agent no peerlink tools, and is left running', async ($, on) => {
+  const { tools, ran, clock } = engine(on, { env: { PEERLINK_LIMITS: LIMITS }, fingerprint: 'other' })
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => (toasts.push(e.text ?? String(e)), { value: undefined }))
+  const daemon = fakeDaemon(on)
+  await $.session.start(START)
+  await settle()
+  expect(tools).toEqual([])
+  expect(toasts.join()).toContain("doesn't know limits")
+  for (const tool of ['send_message', 'list_peers', 'clear_context', 'request_spawn'])
+    expect(await use($, tool, { to: 'boss', text: 'x', notes: 'x' })).toContain('off for this session')
+  // It leaves the daemon that would let it do anything, and doesn't come back or restart it.
+  expect(daemon.posted.at(-1)!.path).toBe('/api/sessions/me-session')
+  const calls = daemon.posted.length
+  await clock.advance(1_800_000)
+  await settle()
+  expect(daemon.posted.length).toBe(calls)
+  expect(daemon.posted.some(p => p.path === '/api/shutdown')).toBe(false)
+  expect(ran.some(argv => argv.at(-1) === 'start')).toBe(false)
+})
+
+test('limits the daemon cannot read leave the agent without peerlink tools', async ($, on) => {
+  const { tools } = engine(on, { env: { PEERLINK_LIMITS: '{' } })
+  fakeDaemon(on).state.limits = null
+  await $.session.start(START)
+  await settle()
+  expect(tools).toEqual([])
+  expect(await use($, 'send_message', { to: 'boss', text: 'x' })).toContain("isn't JSON")
+})
+
+test('launched with limits while no daemon answers, it has no tools until one does', async ($, on) => {
+  const { tools } = engine(on, { env: { PEERLINK_LIMITS: LIMITS } })
+  const daemon = fakeDaemon(on)
+  daemon.state.limits = TO_BOSS
+  daemon.state.down = true
+  await $.session.start(START)
+  expect(tools).toEqual([])
+  expect(await use($, 'send_message', { to: 'boss', text: 'x' })).toContain('limited what it may do')
+})
+
+for (const how of ['registering again', 'a heartbeat'])
+  test(`a daemon that stops knowing limits later takes the tools away: ${how}`, async ($, on) => {
+    const { clock } = engine(on, { env: { PEERLINK_LIMITS: LIMITS } })
+    const daemon = fakeDaemon(on)
+    daemon.state.limits = TO_BOSS
+    await $.session.start(START)
+    await settle()
+    expect(await use($, 'send_message', { to: 'boss', text: 'x' })).toContain('Sent to')
+    daemon.state.limits = undefined
+    daemon.state.forget = how === 'registering again'
+    await clock.advance(600000)
+    await settle()
+    const sent = daemon.posted.length
+    expect(await use($, 'send_message', { to: 'boss', text: 'x' })).toContain('off for this session')
+    expect(await use($, 'list_peers')).toContain('off for this session')
+    expect(daemon.posted.length).toBe(sent)
+  })
+
+test('an agent limited before is limited again without the variable, and says so; lifted, its tools come back', async ($, on) => {
+  const { clock, tools } = engine(on)
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => (toasts.push(e.text ?? String(e)), { value: undefined }))
+  on('tool.describe', (_: any, e: any) => ({ description: e.description }))
+  const daemon = fakeDaemon(on)
+  daemon.state.limits = TO_BOSS
+  daemon.state.kept = true
+  await $.session.start(START)
+  await settle()
+  expect(toasts.join()).toContain('this agent is limited, as it was before this session: it messages boss (a12) only')
+  expect(await use($, 'request_spawn', { dir: '/x', purpose: 'x', first_prompt: 'x' })).toContain('limited what it may do')
+  const told = async (name: string) => (await $.tool.describe({ tool: `mcp__peerlink__${name}`, description: 'as it was', provider: { plugin: 'peerlink', tier: 'user' } } as any)) as any
+  expect(await told('request_spawn')).toEqual({ description: 'Not available to this agent.', isDeferred: true })
+  expect((await told('send_message')).description).toBe('as it was')
+  expect(beyond(daemon.posted)).toEqual([])
+  // Without limits again, by the user in the web UI: a daemon that then has no word of limits is no loss.
+  daemon.state.limits = null
+  tools.length = 0
+  await clock.advance(600000)
+  await settle()
+  expect(tools).toContain('request_spawn')
+  expect((await told('request_spawn')).description).toBe('as it was')
+  expect(await use($, 'request_spawn', { dir: '/x', purpose: 'x', first_prompt: 'x' })).not.toContain('limited what it may do')
+})
+
+test('what its peer asked a limited agent is chased, and nothing anyone else asked', async ($, on) => {
+  const { clock, woke } = engine(on, { env: { PEERLINK_LIMITS: LIMITS } })
+  mock.session(on)
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  const inbox: any[] = []
+  const daemon = fakeDaemon(on, 1, null, inbox, { wake_delay_s: 0 })
+  daemon.state.limits = TO_BOSS
+  await $.session.start(START)
+  await settle()
+  await $.turn.start({ text: 'sort the notes', turnId: 't1' } as any)
+  const from = (id: string, name: string) => ({ id, from: `${name}-id`, from_name: name, from_host: 'Mac', text: `From ${name}?`, expects_reply: true, reply_to: null, hops: 0 })
+  inbox.push(from('m1', 'boss'), from('m2', 'api'))
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  await $.turn.complete(TURN)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(woke.length).toBe(1)
+  expect(woke[0]).toContain('agent boss · m1 · reply expected · unanswered from your last turn')
+  expect(woke[0]).toContain('(Reply with send_message to "boss", with only to and text')
+  expect(woke[0]).not.toContain('m2')
+  expect(beyond(daemon.posted)).toEqual([])
+})
+
+test("a message a limited agent can't answer says so", async ($, on) => {
+  const { clock, woke } = engine(on, { env: { PEERLINK_LIMITS: LIMITS } })
+  const inbox: any[] = []
+  fakeDaemon(on, 1, null, inbox, { wake_delay_s: 0 }).state.limits = TO_BOSS
+  await $.session.start(START)
+  await settle()
+  inbox.push({ id: 'm3', from: 'api-id', from_name: 'api', from_host: 'Mac', text: 'Which port?', expects_reply: true, reply_to: null, hops: 0 })
+  await clock.advance(600000)
+  for (let i = 0; i < 10; i++) await settle()
+  expect(woke.length).toBe(1)
+  expect(woke[0]).toContain("agent api · m3 · you can't answer this one\nWhich port?")
 })

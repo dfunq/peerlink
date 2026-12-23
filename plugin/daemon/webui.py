@@ -643,6 +643,9 @@ const closePanel=()=>{if(!sel)return;sel='';editing=false;refresh(true)};
 // A page starts at its top: the browser would otherwise scroll to the section the link names, hiding its heading.
 window.addEventListener('hashchange',()=>{show();closePanel();scrollTo(0,0)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
+// What a limited agent may do, and the way to loosen it: only you, here.
+const limitsLine=l=>`${l.peer?`messages ${esc(l.peer_name||l.peer)}${l.peer_name?` (${esc(l.peer)})`:''} only`:'messages no one'}, ${l.summary?'and peers see its summary':'and peers see no summary of its work'}`;
+const limitsButtons=(id,name,l)=>`${l.summary?'':`<button class="ghost small" data-limits="summary" data-agent="${esc(id)}" data-who="${esc(name)}" data-peer="${esc(l.peer)}">Allow a summary</button> `}<button class="ghost small danger" data-limits="off" data-agent="${esc(id)}" data-who="${esc(name)}">Remove limits</button>`;
 function agentPanel(x,others=[]){const sc=cfg.sessions?.[x.id]||{};const setSpace=x.space_source==='agent'||x.space_source==='set'?(x.space==='default'?'unassigned':x.space):'';
   const wake=sc.auto_wake===true?'on':sc.auto_wake===false?'off':'default';
   const why=x.space_source==='started'?'the agent that started it asked for it':x.space_source==='agent'?'you put it here':x.space_source==='set'?'you put its folder here':x.space_source==='file'?'from '+tilde(x.space_from):'no space set';
@@ -679,14 +682,18 @@ function agentPanel(x,others=[]){const sc=cfg.sessions?.[x.id]||{};const setSpac
     <label class="check"><input name="auto_approve" type="checkbox" ${x.auto_approve||cfg.auto_approve_all?'checked':''} ${cfg.auto_approve_all?'disabled title="On for every agent in Settings"':''}> Let it start agents and schedules without asking me (its folder keeps this)</label>
     <div><button type="submit">Save</button> <span id="agentmsg" class="small"></span></div></form>
     ${leadBtn?`<div class="threads"><div class="k small">Lead</div><div class="small mut">${role}</div><div>${leadBtn}</div></div>`:''}
+    ${x.limits?`<div class="threads" id="limits"><div class="k small">Limits</div><div class="small mut">Set where it is launched: it ${limitsLine(x.limits)}. Everything else in peerlink is refused. They hold through restarts and /clear until you change them; launched with limits again, it is limited again.</div>
+    <div>${limitsButtons(x.agent,x.name,x.limits)}</div></div>`:''}
     <div class="threads"><div class="k small">Clear its context</div><div class="small mut">Runs /clear once its current turn ends: a fresh conversation in the same folder, keeping its name, space and role. What it still owes peers is given back to it.</div>
     <div><button class="ghost small" data-clearctx="${esc(x.id)}">Clear context</button> <span class="small ok" id="clearmsg"></span></div></div>
     <div class="threads"><div class="k small">End this agent</div><div class="small mut">It finishes its current turn, then closes. If it's still running a minute later, it's stopped.</div>
     <div><button class="ghost small danger" data-terminate="${esc(x.id)}" ${x.terminating?'disabled':''}>${x.terminating?'Ending…':'Terminate'}</button></div></div>`:`<div class="facts">${x.muted?'<span class="k">Status</span><span>muted</span>':''}
     <span class="k">Space</span><span><span class="pill">${esc(x.space||'default')}</span> <span class="mut">${esc(why)}</span>${(x.also||[]).length?`<span class="mut">, also in</span> ${x.also.map(n=>`<span class="pill">${esc(n)}</span>`).join(' ')}`:''}</span>
     <span class="k">Role</span><span>${role}</span>
+    ${x.limits?`<span class="k">Limits</span><span>${limitsLine(x.limits)} <span class="mut">(change it in Controls)</span></span>`:''}
     ${x.sent_hour>=20?'<span class="k">Messages</span><span style="color:var(--warn)">chatty: each one can cost its recipient a turn</span>':''}
     ${x.context>=80?'<span class="k">Context</span><span style="color:var(--warn)">close to compacting</span>':''}
+    ${x.agent?`<span class="k">Agent id</span><span class="mono">${esc(x.agent)}</span>`:''}
     <span class="k">Plugin</span><span>${esc(x.plugin||'older than 0.6.6')}${x.stale&&!x.remote?`, <span style="color:var(--warn)">${x.reload_queued?`reload queued ${ago(x.reload_queued)} ago and not run yet: `:''}run /reload-plugins in this agent</span>`:''}</span></div>
    ${others.length?`<div class="threads"><div class="k small">Other sessions in this folder</div>${others.map(o=>`<button class="ghost small" data-sel="${esc(o.id)}" style="text-align:left">${esc(o.name)}, ${o.busy?'working':'idle'}${o.summary?', '+esc(o.summary.slice(0,60)):''}</button>`).join('')}</div>`:''}
    ${(x.threads&&(x.threads.owes.length||x.threads.waiting.length))?`<div class="threads"><div class="k small">Open requests</div>
@@ -947,7 +954,7 @@ async function refresh(force,snap){
   if(hadFocus)[...document.querySelectorAll('#peers [data-fold]')].find(b=>b.dataset.fold===hadFocus)?.focus();
   // Agents not running now: kept 60 days, unless you delete them here. A running one can't be: it registers again.
   const off=offList=p.offline||[],offOpen=$('#offagents details')?.open;
-  $('#offagents').innerHTML=off.length?`<details class="how"${offOpen?' open':''}><summary>Offline agents (${off.length})</summary><div class="mlist">${off.map(a=>`<div class="mrow"><span><b>${esc(a.name)}</b> <span class="mut small">${esc(tilde(a.cwd))}, last seen ${a.seen?ago(a.seen)+' ago':'never'}</span></span> <button class="ghost small" data-delagent="${esc(a.id)}" data-name="${esc(a.name)}">Delete</button></div>`).join('')}</div></details>`:'';
+  $('#offagents').innerHTML=off.length?`<details class="how"${offOpen?' open':''}><summary>Offline agents (${off.length})</summary><div class="mlist">${off.map(a=>`<div class="mrow"><span><b>${esc(a.name)}</b> <span class="mut small">${esc(tilde(a.cwd))}, last seen ${a.seen?ago(a.seen)+' ago':'never'}${a.limits?`, limited: ${limitsLine(a.limits)}`:''}</span></span> ${a.limits?limitsButtons(a.id,a.name,a.limits)+' ':''}<button class="ghost small" data-delagent="${esc(a.id)}" data-name="${esc(a.name)}">Delete</button></div>`).join('')}</div></details>`:'';
   // Agents still on older plugin code: they keep working, but get fixes only after /reload-plugins. The daemon runs
   // the newest peerlink installed, so the fix is a reload, not an update. Each reloads itself when next idle; one
   // whose queued reload hasn't run in 5 minutes is stuck (a dialog open in its terminal, or no turn ever ending).
@@ -1360,6 +1367,9 @@ document.addEventListener('submit',async e=>{if(e.target.id!=='agentform')return
   editing=false;lastPanel='';await refresh(true);
   const m2=$('#agentmsg');if(m2){m2.className='small '+(errs.length?'err':'ok');m2.textContent=errs.length?errs.join(' '):'Saved'}});
 document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.limits){const off=t.dataset.limits==='off',who=t.dataset.who;
+    if(!await ask(off?`Remove ${who}'s limits? It can then message every agent in its reach and use every peerlink tool.`:`Let other agents see a summary of ${who}'s work?`,{ok:off?'Remove limits':'Allow'}))return;
+    const r=await post(`/api/agents/${encodeURIComponent(t.dataset.agent)}/limits`,{limits:off?null:{peer:t.dataset.peer,summary:true}});if(r.error)tell(r.error);else toast(off?`${who} has no limits now.`:`${who} may show a summary now.`);lastPanel='';refresh(true);return}
   if(t.dataset.delagent){if(!await ask(`Delete ${t.dataset.name}? Its settings and the spaces you set for it go; messages queued for it wait for its folder's next agent.`))return;
     const r=await post(`/api/agents/${encodeURIComponent(t.dataset.delagent)}/delete`);if(r.error)tell(r.error);refresh(true);return}
   if(t.dataset.delspace){const n=t.dataset.delspace;if(!await ask(`Delete the ${n} space? Its agents go back to their .peerlink space or unassigned, and spaces inside it move to the top.`))return;

@@ -310,7 +310,8 @@ def new_agent_id():
 
 def save_agents():
     for gone in list(pl.agent_of)[:-pl.AGENT_SESSIONS_KEPT]:
-        pl.agent_of.pop(gone)
+        if not (pl.agents.get(pl.agent_of[gone]) or {}).get("limits"):  # an old session of a limited agent stays limited
+            pl.agent_of.pop(gone)
     for gone in [s for s in pl.session_secrets if s not in pl.sessions and not pl.secret_held(s) and not pl.unsecured(s)]:
         pl.session_secrets.pop(gone)
     kept = {s: v for s, v in pl.session_secrets.items() if not v.get("new")}
@@ -777,7 +778,8 @@ def adopt(rec, old=None, spawn=None):
     """Give rec the messages still queued for sessions that are gone: `old` (one it replaces), or any in its folder.
     `spawn`: the spawn rec is the agent for, whose first prompt waits for it alone."""
     moved = 0
-    worker = (spawn or {}).get("worker") or pl.worker_spawn(rec)
+    # A limited agent (limits.py) reads its own mail only, as a worker does.
+    worker = (spawn or {}).get("worker") or pl.worker_spawn(rec) or pl.limits.of(rec["id"])
     for sid in list(pl.inboxes):
         if sid == rec["id"]:
             continue
