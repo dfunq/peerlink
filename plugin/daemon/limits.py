@@ -251,13 +251,37 @@ def take_on(rec, agent, old):
     Called with the lock held; the caller saves the agents."""
     if old.get("limits"):
         agent["limits"] = tighten(old["limits"], agent.get("limits"))
-        hide_summary(rec, agent)
+        hide_summary(agent, rec)
         pl.log("limits", rec["id"], agent["id"], "takes on those of", old["id"])
 
 
-def hide_summary(rec, agent):
+def follow(old, before):
+    """`old`'s limits were `before` until now: what got stricter holds at once for the agents started to take over from
+    it, running or not. What you loosened on one of them stays loosened, and what is loosened on `old` is `old`'s alone.
+    Called with the lock held; the caller saves the agents."""
+    now = old.get("limits")
+    if not now or now == before:
+        return
+    no_summary = not now["summary"] and (not before or before["summary"])
+    no_peer = not now["peer"] and (not before or bool(before["peer"]))
+    for a in [a for a in pl.agents.values() if (a.get("asked") or {}).get("of") == old["id"]]:
+        was = a.get("limits")
+        if not before or not was:
+            lim = tighten(now, was) if not before or no_summary or no_peer else None
+        else:
+            # Another peer for `old` is another for the one that will be it, unless you gave that one its own.
+            peer = now["peer"] if was["peer"] == before["peer"] and before["peer"] else was["peer"]
+            lim = {"peer": "" if no_peer else peer, "summary": was["summary"] and not no_summary}
+        if lim and lim != was:
+            a["limits"] = lim
+            hide_summary(a, *[r for r in pl.sessions.values() if r.get("agent") == a["id"]])
+            pl.log("limits", a["id"], "follows those of", old["id"], json.dumps(lim))
+            follow(a, was)
+
+
+def hide_summary(agent, *recs):
     if not agent["limits"]["summary"]:
-        for r in (rec, agent):
+        for r in (agent, *recs):
             for k in ("summary", "headline", "summary_ts"):
                 r.pop(k, None)
 
@@ -272,8 +296,9 @@ def settle(reg, rec, agent, started_as=None):
         return None, False
     if asked:
         agent["limits_launch"] = {"limits": asked, "pid": rec.get("pid")}
-    agent["limits"] = lim
-    hide_summary(rec, agent)
+    before, agent["limits"] = agent.get("limits"), lim
+    hide_summary(agent, rec)
+    follow(agent, before)
     stored = bool(kept) and lim != asked
     pl.log("limits", rec["id"], agent["id"], "messages", lim["peer"] or "no one", "" if lim["summary"] else "and shows no summary",
            "(kept from before)" if stored else "(set at launch)")
@@ -296,11 +321,12 @@ def set_by_user(aid, body):
             return 404, {"error": "no such agent"}
         if not a.get("limits"):
             return 409, {"error": "this agent has no limits: they are set where it is launched, with PEERLINK_LIMITS"}
-        a.pop("limits")
+        before = a.pop("limits")
         if a.get("limits_launch"):
             a["limits_lifted"] = a["limits_launch"]
         if lim:
             a["limits"] = lim
+            follow(a, before)
         pl.save_agents()
         out = {"id": aid, "limits": shown(lim)}
     pl.log("limits", aid, "set in the web UI:", json.dumps(lim) if lim else "removed")
