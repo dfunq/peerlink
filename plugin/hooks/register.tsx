@@ -7,7 +7,7 @@ const REPLY_HINT = `${HINT_OPENS}, reply_to the id, only if a reply is needed.)`
 
 const DAEMON = 'http://127.0.0.1:7899'
 // The daemon this plugin ships; an older one running is replaced.
-const DAEMON_VERSION = '0.13.7'
+const DAEMON_VERSION = '0.13.8'
 // Recent work in this folder (Claude Code's own titles, commits) counts this far back.
 const HISTORY_DAYS = 14
 
