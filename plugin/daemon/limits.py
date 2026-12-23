@@ -246,6 +246,22 @@ def of_names(*names):
                      if a.get("limits") and names & {a["id"], str(a.get("name") or "").lower(), str(a.get("reg") or "").lower(), str(a.get("declared") or "").lower()}))
 
 
+def take_on(rec, agent, old):
+    """`agent` was started to take over from `old` (registry.note_ask): it is held to that one's limits, and its own.
+    Called with the lock held; the caller saves the agents."""
+    if old.get("limits"):
+        agent["limits"] = tighten(old["limits"], agent.get("limits"))
+        hide_summary(rec, agent)
+        pl.log("limits", rec["id"], agent["id"], "takes on those of", old["id"])
+
+
+def hide_summary(rec, agent):
+    if not agent["limits"]["summary"]:
+        for r in (rec, agent):
+            for k in ("summary", "headline", "summary_ts"):
+                r.pop(k, None)
+
+
 def settle(reg, rec, agent, started_as=None):
     """Keep a registering session's limits with the agent it turned out to be. Returns (limits, whether they come from
     before and not from this launch). Called with the lock held, before the agent's record is saved."""
@@ -257,10 +273,7 @@ def settle(reg, rec, agent, started_as=None):
     if asked:
         agent["limits_launch"] = {"limits": asked, "pid": rec.get("pid")}
     agent["limits"] = lim
-    if not lim["summary"]:
-        for r in (rec, agent):
-            for k in ("summary", "headline", "summary_ts"):
-                r.pop(k, None)
+    hide_summary(rec, agent)
     stored = bool(kept) and lim != asked
     pl.log("limits", rec["id"], agent["id"], "messages", lim["peer"] or "no one", "" if lim["summary"] else "and shows no summary",
            "(kept from before)" if stored else "(set at launch)")

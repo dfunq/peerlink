@@ -346,7 +346,7 @@ PEERLINK_LIMITS='{"peer": "a12", "summary": false}' claude
 
 A limited agent gets `send_message` (text to that one agent, with or without `expects_reply`), `list_peers` and `clear_context`, `set_summary` when a summary is allowed, and `retire` when it was hired as a worker. The daemon refuses everything else, and takes the text out of what it reports about itself (branch, model, activity). Messages from anyone still reach it; it can only answer its own peer.
 
-- **They stay with the agent**: through a `/clear`, a resume, a restart of the daemon, and any start by a schedule or a spawn. The session says so when it starts limited because of an earlier launch. Another launch can only tighten them.
+- **They stay with the agent**: through a `/clear`, a resume, a restart of the daemon, and any start by a schedule or a spawn. A session started to replace a limited agent, which gets its name and unread messages, takes on its limits too. The session says so when it starts limited because of an earlier launch. Another launch can only tighten them.
 - **Only you change them**, in the web UI: Agents, the agent, **Controls**, or the offline list. Launched with `PEERLINK_LIMITS` again, it is limited again.
 - **They fail closed.** Limits that can't be read refuse the registration. A daemon too old to know them, at the start or later, leaves the session with no peerlink tools, and a limited session never restarts the daemon. The MCP endpoint doesn't start with `PEERLINK_LIMITS` set.
 - **What they don't stop**: an agent that can run a shell can read `~/.peerlink/key` and call the daemon as someone else. Give a limited agent no shell and no way to read that file.

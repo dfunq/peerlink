@@ -133,6 +133,47 @@ class LimitsTest(unittest.TestCase):
         self.assertEqual((out["limits"] or {}).get("peer"), self.boss_id, asked)
         self.assertTrue(out["limits_kept"])
 
+    def beside(self, a, name="helper"):
+        """A fresh session the daemon starts under `name` beside `a`, which still runs, once it has registered."""
+        self.rig.user("PUT", "/api/config", {"auto_approve_all": True})
+        code, asked = self.boss.call("POST", "/api/spawns", {"dir": a.cwd, "name": name, "purpose": "it is stuck", "first_prompt": "Go on.", "force": True})
+        self.assertEqual(code, 200, asked)
+        new = Agent(self.rig, name, a.cwd)
+        new.process = True
+        new.first = new.register()
+        return new
+
+    def takes_over(self, new):
+        """Once the old one has ended, `new` gets its name and the message it never read."""
+        def moved():
+            for x in (new, self.boss):
+                x.poll()
+            return new.name == "helper" and any("UNREAD" in m["text"] for m in new.seen)
+        self.rig.wait(moved, "the takeover", 30)
+
+    def test_a_fresh_session_that_takes_over_its_name_and_mail_keeps_to_them(self):
+        a = self.limited()
+        new = self.beside(a)
+        self.assertEqual((new.first["limits"] or {}).get("peer"), self.boss_id)
+        self.boss.send(to="helper", text="UNREAD")
+        a.quit()
+        self.takes_over(new)
+        self.assertEqual(new.config["limits"]["peer"], self.boss_id)
+        self.refused(new.send(ok=False, to="other", text="hi"))
+
+    def test_so_does_one_started_after_a_limited_space_lead_under_its_name(self):
+        a = self.limited()
+        self.rig.user("POST", "/api/spaces/acme/lead", {"cwd": a.cwd, "id": a.sid})
+        with open(os.path.join(self.rig.home, "config.json")) as f:
+            self.assertEqual(json.load(f)["space_leads"]["acme"]["agent"], self.aid(a))
+        self.boss.send(to="helper", text="UNREAD")
+        a.quit()
+        new = self.beside(a)
+        self.assertEqual((new.first["limits"] or {}).get("peer"), self.boss_id)
+        self.takes_over(new)
+        self.assertEqual(new.config["limits"]["peer"], self.boss_id)
+        self.refused(new.send(ok=False, to="other", text="hi"))
+
     # --- messages ---
 
     def test_a_plain_message_to_its_peer_arrives_by_id_or_name(self):

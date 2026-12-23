@@ -678,6 +678,7 @@ def note_ask(rec, name):
     if had:
         of = max(had, key=lambda o: (bool(agent_session(o["id"])), o.get("seen") or 0))
         a["asked"] = {"name": name, "of": of["id"], "as": display_name(rec)}
+        pl.limits.take_on(rec, a, of)  # with that one's name and mail come its limits, from now on
         save_agents()
         pl.log("agent", rec["id"], "asked for the name", name, "of", of["id"], "and is", display_name(rec), "until that one has ended")
 
