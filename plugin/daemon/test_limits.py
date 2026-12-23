@@ -174,6 +174,61 @@ class LimitsTest(unittest.TestCase):
         self.assertEqual(new.config["limits"]["peer"], self.boss_id)
         self.refused(new.send(ok=False, to="other", text="hi"))
 
+    def set_limits(self, agent, limits):
+        self.rig.user("POST", f"/api/agents/{self.aid(agent)}/limits", {"limits": limits})
+
+    def test_one_that_waits_follows_limits_the_old_one_is_launched_with_later(self):
+        a = self.rig.agent("helper", space="acme", process=True)
+        new = self.beside(a)
+        self.assertIsNone(new.first["limits"])
+        new.summary(LOUD)
+        self.assertIn(LOUD, self.seen_by_others())
+        a.register(limits=json.dumps({"peer": self.boss_id}))
+        self.assertEqual(self.stored(new), {"peer": self.boss_id, "summary": False})
+        self.refused(new.send(ok=False, to="other", text="hi"))
+        self.assertNotIn(LOUD, json.dumps([self.boss.peers(), self.other.peers()]))
+        self.boss.send(to="helper", text="UNREAD")
+        a.quit()
+        self.takes_over(new)
+        self.refused(new.send(ok=False, to="other", text="hi"))
+
+    def test_one_that_waits_follows_what_you_change_on_the_old_one_but_not_what_you_loosen(self):
+        a = self.limited(summary=True)
+        new = self.beside(a)
+        other = self.aid(self.other)
+        for limits, follows in (
+                ({"peer": self.boss_id, "summary": False}, {"peer": self.boss_id, "summary": False}),
+                ({"peer": self.boss_id, "summary": True}, {"peer": self.boss_id, "summary": False}),
+                ({"peer": other, "summary": True}, {"peer": other, "summary": False}),
+                ({"peer": "", "summary": True}, {"peer": "", "summary": False}),
+                ({"peer": other, "summary": True}, {"peer": "", "summary": False}),
+                (None, {"peer": "", "summary": False})):
+            with self.subTest(limits=limits):
+                self.set_limits(a, limits)
+                self.assertEqual(self.stored(new), follows)
+
+    def test_what_you_loosen_on_one_that_waits_stands_after_it_takes_over(self):
+        a = self.limited(summary=True)
+        new = self.beside(a)
+        self.set_limits(new, None)
+        a.register()  # as at a /clear: nothing new
+        self.set_limits(a, {"peer": self.aid(self.other), "summary": True})
+        self.assertIsNone(self.stored(new))
+        self.boss.send(to="helper", text="UNREAD")
+        a.quit()
+        self.takes_over(new)
+        self.assertIsNone(new.register()["limits"])
+        new.send(to="other", text="free to say")
+        self.other.expect("free to say")
+
+    def test_one_that_waits_follows_a_later_limit_though_it_has_quit(self):
+        a = self.rig.agent("helper", space="acme", process=True)
+        new = self.beside(a)
+        new.quit()
+        a.register(limits=json.dumps({"peer": self.boss_id}))
+        new.proc = None
+        self.assertEqual((new.register()["limits"] or {}).get("peer"), self.boss_id)
+
     # --- messages ---
 
     def test_a_plain_message_to_its_peer_arrives_by_id_or_name(self):
