@@ -62,7 +62,8 @@ class Rig:
                     "PEERLINK_TEST_LAUNCH": os.path.join(self.home, "launched.jsonl"), **(env or {}), "PEERLINK_NO_LAUNCH": "1",
                     "PEERLINK_LAUNCH_GUARD": testdirs.ROOT}
         # Fast enough that a scenario doesn't wait on wall-clock defaults; nothing here is what a scenario is about.
-        self.config = {"rate_limit_per_min": 1000, "wake_for": "needed", "peer_ttl_s": 30, "use_herdr": False, **(config or {})}
+        # No local_name: its sign-in links would need Bonjour to answer for a name every rig publishes and takes back.
+        self.config = {"rate_limit_per_min": 1000, "wake_for": "needed", "peer_ttl_s": 30, "use_herdr": False, "local_name": "", **(config or {})}
         self.proc = self.cookie = None
         self.agents = []
         # Its folders go when the rig does, or when the test process ends, even if a test never left the `with`.
