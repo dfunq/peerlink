@@ -17,6 +17,7 @@ Every call is written to ~/.peerlink/agents/audit.jsonl (time, client, tool, res
 text). A client's replies are kept in ~/.peerlink/agents/replies/<name>.jsonl for read_replies.
 """
 import collections
+import errno
 import hashlib
 import hmac
 import ipaddress
@@ -169,6 +170,8 @@ class Server(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets a second socket take a port another holds, so a second daemon would start beside
     # the first (and read the same chat bots, which Telegram answers with 409). There, the port is held exclusively.
     allow_reuse_address = os.name != "nt"
+    said_full = float("-inf")
+    log = staticmethod(lambda *parts: None)  # the daemon sets its own
 
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -176,6 +179,19 @@ class Server(ThreadingHTTPServer):
         # HTTPServer's own asks DNS for this machine's name, which on a slow network holds up the port for a minute.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def get_request(self):
+        try:
+            return super().get_request()
+        except OSError as err:
+            # Out of file handles: the connection stays in the queue, so without a pause the loop would ask for it
+            # again at once, and take the processor from the requests whose end frees some.
+            if err.errno in (errno.EMFILE, errno.ENFILE):
+                if time.monotonic() - self.said_full > 60:
+                    self.said_full = time.monotonic()
+                    self.log("out of file handles: new connections wait")
+                time.sleep(0.05)
+            raise
 
 
 _bot = [None]  # the running Bot: post() and the other module calls reach it here, as the platform's "connection"

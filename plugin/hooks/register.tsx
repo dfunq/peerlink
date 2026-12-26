@@ -514,6 +514,30 @@ async function shippedCode($: EngineInterface, root: string = $.plugin.root) {
   return run.exitCode === 0 ? run.stdout.trim() : ''
 }
 
+// What `peerlinkd.py start` printed; {} when it can't be read.
+function startSaid(stdout: string | undefined): { started?: boolean; busy?: boolean } {
+  try {
+    return JSON.parse(String(stdout ?? '').trim().split('\n').at(-1) || '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// While the daemon doesn't answer, each agent waits longer between looks, and never as long as the next one does:
+// agents that all come back at once are what keeps a busy daemon busy.
+const RETRY_MIN_MS = 3000
+const RETRY_MAX_MS = 60_000
+let failures = 0
+let retryAt = 0
+
+function backoffMs(failed: number) {
+  return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (failed - 1)) * (0.75 + Math.random() / 2)
+}
+
+// A heartbeat still unanswered this long is given up on; until then no second one is sent beside it.
+const HEARTBEAT_WAIT_MS = 30_000
+let heartbeatAt = 0
+
 // Start the daemon, or replace an older one. At a load or reload (`fresh`), a
 // daemon of the same version running other code is replaced too, so editing
 // the daemon and running /reload-plugins takes effect. A newer daemon is never
@@ -522,6 +546,7 @@ async function shippedCode($: EngineInterface, root: string = $.plugin.root) {
 async function ensureDaemon($: EngineInterface, fresh = false) {
   const mine = fresh ? await shippedCode($) : ''
   let replaced = ''
+  let started = false
   for (let attempt = 0; attempt < 4; attempt++) {
     const health = await daemonHealth($)
     // One limited agent's session isn't what restarts everyone's daemon: it uses the one that runs, or none.
@@ -529,7 +554,8 @@ async function ensureDaemon($: EngineInterface, fresh = false) {
     if (health && !stale) {
       const changed = daemonVer !== '' && daemonVer !== health.version
       // Starting or replacing the daemon is worth seeing: it's when peers reconnect, and the version says what code runs.
-      if (attempt > 0 || changed) {
+      // One that was only slow to answer was neither.
+      if (started || replaced || changed) {
         const what = replaced ? `replaced daemon ${replaced} → ${health.version}` : `started daemon ${health.version}`
         $.ui.toast(`peerlink: ${what}`)
         $.ui.log(`peerlink: ${what}`)
@@ -545,8 +571,12 @@ async function ensureDaemon($: EngineInterface, fresh = false) {
     }
     const py = await pythonCmd($)
     if (!py.length) return false
-    await $.process.run([...py, `${$.plugin.root}/daemon/peerlinkd.py`, 'start'], { timeoutMs: 15000 })
+    const run = await $.process.run([...py, `${$.plugin.root}/daemon/peerlinkd.py`, 'start'], { timeoutMs: 15000 })
     key = ''
+    const said = startSaid(run.stdout)
+    started ||= !!said.started
+    // One is there and doesn't answer: it's busy, and asking for more of them only keeps it so.
+    if (said.busy) return false
   }
   return (await daemonHealth($)) !== undefined
 }
@@ -1176,9 +1206,12 @@ async function poll($: EngineInterface) {
     await announce($, old)
     return
   }
+  const at = await $.clock.now()
+  if (at < retryAt || (heartbeatAt && at - heartbeatAt < HEARTBEAT_WAIT_MS)) return
+  heartbeatAt = at
   let res
+  const ack = unacked
   try {
-    const ack = unacked
     unacked = []
     // What's here on purpose, waiting for the next turn: the daemon needn't hand it out again while this says so.
     const holding = [...pending, ...notices, ...stuckHeld].map(m => m.id)
@@ -1186,10 +1219,18 @@ async function poll($: EngineInterface) {
     if (!res.ok) unacked.push(...ack)
     // A long-running session renews its kept secret, and puts it back if another session's write dropped it.
     else if (secret) await checkSecret($)
+    failures = 0
   } catch {
-    await ensureDaemon($)
-    await announce($)
+    unacked.push(...ack)
+    const before = daemonVer
+    const up = await ensureDaemon($).catch(() => false)
+    failures = up ? 0 : failures + 1
+    retryAt = up ? 0 : (await $.clock.now()) + backoffMs(failures)
+    // One that answers and forgot this agent says so at the next heartbeat (404); another version is told right away.
+    if (up && daemonVer !== before) await announce($)
     return
+  } finally {
+    if (heartbeatAt === at) heartbeatAt = 0
   }
   if (res.status === 404) {
     await announce($)
