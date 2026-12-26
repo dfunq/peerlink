@@ -896,7 +896,30 @@ def deliver_from_chat(d, entry, text, kind, claim, replied, asker, quiet=False):
         return
     set_reaction(msg, "👀")
     if not agent:
-        chat_post(d["channel_id"], f"{entry_label(entry)} isn't running right now. Your message waits up to an hour for it.", d["message_id"])
+        lead = tell_lead_held(entry, msg)
+        waits = "until it starts" if pl.waits_for_named(msg) else "up to an hour for it"
+        chat_post(d["channel_id"], f"{entry_label(entry)} isn't running right now, so nobody is there to read this. Your message waits {waits}"
+                  + (f", and {lead} has been told." if lead else "."), d["message_id"])
+
+
+def tell_lead_held(entry, msg):
+    """A chat message is held because the agent it's for isn't running: tell the lead of that agent's space, else of the
+    nearest space above it with one running, so it doesn't go unread unnoticed. The lead's name, '' when there's none."""
+    with pl.lock:
+        name = entry_label(entry)
+        had = [a for a in pl.agents.values() if a.get("cwd") == entry["cwd"] and str(a.get("name") or "").lower() == name.lower() and a.get("space")]
+        space = max(had, key=lambda a: a.get("seen") or 0)["space"] if had else pl.space_of({"id": "", "cwd": entry["cwd"]})[0]
+        seen, lead = set(), None
+        while space and space not in seen and not lead:
+            seen.add(space)
+            lead = pl.lead_rec(space)
+            space = pl.space_parent(space)
+        if not lead:
+            return ""
+        pl.task_message(None, lead["cwd"], f"{msg['from_name']} wrote to {name} ({msg['id']}), which isn't running, so nobody has read it. "
+                        f"It waits for an agent going by {name} in {pl.tilde_path(entry['cwd'])}: check whether that one should be running, "
+                        "or came back under another name.", prefer=lead)
+        return pl.display_name(lead)
 
 
 # A message from Discord shows where it's at: 👀 heard, 🤔 thinking, 🛠️ using tools,
