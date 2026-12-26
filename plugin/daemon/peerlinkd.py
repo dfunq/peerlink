@@ -6103,6 +6103,7 @@ import router  # noqa: E402  (Handler takes route from it)
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "peerlink/" + VERSION
+    timeout = 30  # a client that connects and sends nothing doesn't hold a thread and a file handle for good
 
     def log_message(self, *args):
         pass

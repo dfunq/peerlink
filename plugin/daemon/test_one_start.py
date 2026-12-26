@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -80,6 +81,15 @@ class OpenFilesTest(unittest.TestCase):
                 "import peerlinkd; peerlinkd.raise_open_files(); print(r.getrlimit(r.RLIMIT_NOFILE)[0])")
         out = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(DAEMON), env=Rig().env, stdout=subprocess.PIPE, timeout=60).stdout
         self.assertGreater(int(out), 200)
+
+    def test_a_silent_connection_is_let_go(self):
+        self.assertLessEqual(peerlinkd.Handler.timeout, 60)
+        server = agentslink.Server(("127.0.0.1", 0), type("Quick", (peerlinkd.Handler,), {"timeout": 0.2}))
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with socket.create_connection(server.server_address, timeout=10) as c:
+            self.assertEqual(c.recv(1), b"")
 
     def test_out_of_handles_pauses_the_accept_loop(self):
         server = agentslink.Server(("127.0.0.1", 0), None)
