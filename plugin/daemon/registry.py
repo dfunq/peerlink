@@ -664,6 +664,18 @@ def move_mail(sid, box, rec):
     return len(box)
 
 
+def take_named_mail(rec):
+    """Hand rec, which has just got its name, what waits under that name for whoever goes by it in its folder (a chat
+    message to an agent that wasn't running): new ones reach it now, so the held ones do too. Never a named agent's, nor
+    mail for one agent in particular. Called with the lock held."""
+    low = display_name(rec).lower()
+    if pl.named_agent(low):
+        return 0
+    box = [m for m in pl.inboxes.get(f"agent:{low}", []) if m.get("agent_id") not in pl.agents
+           and same_folder(m.get("to_cwd") or "", rec.get("cwd") or "")]
+    return move_mail(f"agent:{low}", box, rec) if box else 0
+
+
 def note_ask(rec, name):
     """A new session was started under `name` (its spawn's, or its herdr tab's when it came up), which another agent of
     its folder has or last had: keep that on its agent, so it can take over from that one once it has ended
@@ -759,6 +771,7 @@ def take_over(rec, old):
         box = [m for m in pl.inboxes[sid] if mine or (sid.startswith("agent:") and m.get("agent_id") == old["id"])]
         if box:
             moved += move_mail(sid, box, rec)
+    moved += take_named_mail(rec)
     taken = [c for c in pl.schedules.values() if c.get("agent") and not pl.named_agent(c["agent"])
              and (c["agent_id"] == old["id"] if c.get("agent_id") in pl.agents else c["agent"].lower() == low)]
     for c in taken:
