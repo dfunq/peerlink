@@ -2094,7 +2094,7 @@ from registry import (adopt, agent_for, agent_kept, agent_number, agent_seen, ag
     known_record, load_agents, name_folder, name_holder, name_key, name_poses, name_refused, named_record,  # noqa: E402,F401
     fresh_session_of, new_agent_id, note_ask, asking, has_ended, must_wait, other_agent_stays, same_name_agent, poses_as_id, post_split, record_holder, remote_name,  # noqa: E402,F401
     reserved_id, resolve, restart_notice, running_as, running_elsewhere, runs_where, safe_name, same_folder, save_agents,  # noqa: E402,F401
-    spawn_of, split_warning, successor, take_over_names, tell_split, unique_name)  # noqa: E402,F401
+    spawn_of, split_warning, successor, take_named_mail, take_over_names, tell_split, unique_name)  # noqa: E402,F401
 
 
 def is_live(rec, now=None):
@@ -4346,6 +4346,7 @@ def rename_self(sid, name, hold=False):
         holds.pop(name.lower(), None)
         rec["name"] = name
         config["sessions"].setdefault(sid, {})["nickname"] = name
+        take_named_mail(rec)
         if is_lead:  # the lead keeps the role under its new name, and Settings shows it
             config["rules_lead"] = name
         save_config()
@@ -4830,7 +4831,7 @@ def tilde_path(p):
 IS_WINDOWS = os.name == "nt"
 
 
-from herdr_wiring import (close_retired_hire, close_spent_hires, hc_address, retired_hires, herdr_retry, write_herdr_tree, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
+from herdr_wiring import (close_retired_hire, close_spent_hires, hc_address, retired_hires, herdr_retry, retry_owners, write_herdr_tree, hc_app_space, hc_pid, hc_terminal, herdr_app_home, key_pid,  # noqa: E402,F401
     lead_terminal, name_herdr_tab, note_herdr_agent, note_herdr_space, start_herdr, sync_doc, sync_soon)  # noqa: E402,F401
 
 
@@ -6091,6 +6092,7 @@ def reap():
     if queued:
         start_queued()
     herdr_retry(now)
+    retry_owners()
     write_herdr_tree()
     save_running(now)
 

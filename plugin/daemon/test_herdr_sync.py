@@ -516,6 +516,8 @@ class HerdrSyncTest(unittest.TestCase):
     def test_only_the_first_session_in_a_terminal_follows_it(self):
         self.session("b", "t2", agent="agB")
         self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2")))))
+        d.agents["agB"] = {"id": "agB", "name": "bee", "cwd": "/work", "pid": 0, "seen": time.time()}
+        self.addCleanup(d.agents.pop, "agB", None)
         del d.sessions["b"]  # b's session ends; another claims its terminal key
         self.session("a", "t2", name="ay", agent="agA")
         self.sync(doc(hspace("sp1", "alpha", tab("tb2", "bee", pane("t2")))))

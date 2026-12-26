@@ -410,16 +410,51 @@ def why_not(rec, name):
     return pl.name_holder(name, rec)
 
 
+FIRST_THERE = "another agent registered in this terminal first"
+OWNER_WAIT_S = 60  # an agent that ended this recently may only be restarting
+
+
+def owner_gone(owner):
+    """Whether the agent that registered first in a terminal is gone for good, so the next one there may have its place:
+    no session of it is live, every process known for it has ended, and that's a while ago (OWNER_WAIT_S). Quiet, just
+    ended, on the list to resume after a reboot, or with no process known, it may still be there or come back: not
+    gone. One peerlink keeps no record of any more is.
+    Called with the lock held."""
+    recs = [r for r in pl.sessions.values() if identity(r) == owner]
+    if any(pl.is_live(r) for r in recs):
+        return False
+    ask = pl.resume_ask
+    if (ask.get("status") == "pending" or ask.get("status") == "approved" and time.time() - (ask.get("updated") or 0) < RESUMING_S) \
+            and any(a.get("agent") == owner for a in ask.get("agents") or []):
+        return False
+    known = recs + [a for a in [pl.agents.get(owner)] if a]
+    if any(time.time() - (k.get("last_seen") or k.get("seen") or 0) < OWNER_WAIT_S for k in known):
+        return False
+    return all(k.get("pid") and not pl.pid_alive(k["pid"]) for k in known)
+
+
+def retry_owners():
+    """A session refused its tab's name for the agent that was in its terminal first is placed again once that one is
+    gone: a killed agent looks live for a while, and nothing in herdr changes when that ends. Called by the reaper."""
+    with pl.lock:
+        owners = pl.config.get("herdr_owners") or {}
+        spots = [r["herdr"] for r in pl.sessions.values() if pl.is_live(r) and (r.get("herdr") or {}).get("locked") == FIRST_THERE]
+        due = any(s["terminal"] in owners and owner_gone(owners[s["terminal"]]) for s in spots)
+    if due:
+        sync_soon("the agent first in its terminal is gone")
+
+
 def locked(rec, owner):
     """Why herdr may not name or move this session, '' when it may. herdr can't say who renamed a tab or moved it, so
     only an ordinary agent in a terminal it was the first to register in follows its tab: never a named agent, a lead,
-    one whose space peerlink sets (the web UI, its spawn, a .peerlink), or a later session in someone's terminal. A
+    one whose space peerlink sets (the web UI, its spawn, a .peerlink), or a later session in someone's terminal, until
+    that one is gone for good (owner_gone). A
     space the agent gave itself with /peerlink-spaces doesn't hold it: the tab outranks that.
     Called with the lock held."""
     if rec.get("declared"):
         return "it is a named agent"
     if owner != identity(rec):
-        return "another agent registered in this terminal first"
+        return FIRST_THERE
     if any(e.get("how") == "set" and e.get("agent") and e.get("agent") == rec.get("agent")
            for e in (pl.config.get("space_leads") or {}).values()):
         return "it leads a space"
@@ -468,10 +503,13 @@ def apply_name(rec, addr, want, cause):
         rec["herdr_name"] = want
     else:
         rec.pop("herdr_name", None)
+    if want:
+        pl.take_named_mail(rec)
     pl.log("herdr", "agent", rec["id"], "named", pl.display_name(rec), "was", was, "- herdr event:", cause)
     pl.agent_seen(rec)
 
 
+RESUMING_S = 600  # how long after your Yes the agents resumed after a reboot may still be starting
 CAME_UP_S = 120  # how long after an agent was made its first herdr tab still says what it was started as
 
 
@@ -500,7 +538,7 @@ def place(doc, cause=""):
             slots.pop(gone)
         for gone in [a for a in owners if a not in where]:
             owners.pop(gone)
-        by_tab, wants, came_up = {}, [], set()
+        by_tab, wants, came_up, before_it = {}, [], set(), {}
         for rec in live:
             if rec["id"] not in pl.sessions:
                 continue
@@ -516,8 +554,14 @@ def place(doc, cause=""):
                 continue
             tab, pane = where[addr]
             owner = owners.setdefault(addr, identity(rec))
-            why = locked(rec, owner)
             old = rec.get("herdr") or {}
+            if owner != identity(rec) and owner_gone(owner):
+                before_it[rec["id"]] = str((pl.agents.get(owner) or {}).get("name") or "").lower()
+                pl.log("herdr", "agent", rec["id"], "is the first in terminal", addr, "now:", owner, "is gone - herdr event:", cause)
+                owner = owners[addr] = identity(rec)
+                if old.get("locked") == FIRST_THERE:
+                    old = {}  # placed as if first seen now
+            why = locked(rec, owner)
             # A new agent's first sight in a terminal of its own: the name there now is the one it was started under.
             # One placed again after a daemon restart isn't new, and its tab may have been renamed since.
             if not old and owner == identity(rec) and time.time() - (pl.agents.get(rec.get("agent") or "") or {}).get("created", 0) < CAME_UP_S:
@@ -564,7 +608,8 @@ def place(doc, cause=""):
                     why = f"the tab's name: {base_why}"
                 wants.append((rec, addr, (tab["name"] if n == 1 else f"{tab['name']}-{n}") if tab["name"] else label, why))
         for rec, addr, want, why in wants:
-            if want and rec["id"] in came_up:
+            # Started again in its terminal, it asks for the name of the one before it however late that one is gone.
+            if want and (rec["id"] in came_up or before_it.get(rec["id"]) == want.lower()):
                 pl.note_ask(rec, want)
             if not why and want and pl.must_wait(rec, want):
                 continue  # take_over_names gives it the name once the agent that has it has ended

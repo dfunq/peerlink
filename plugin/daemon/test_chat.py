@@ -115,6 +115,40 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(msg["to"], "agent:telegram")
         peerlinkd.inboxes.pop("agent:telegram", None)
 
+    def test_a_message_held_for_one_not_running_tells_the_channel_and_the_spaces_lead(self):
+        peerlinkd.load_config()
+        kept, next_id = list(peerlinkd.messages), peerlinkd.next_msg[0]
+        self.addCleanup(lambda: (peerlinkd.messages.__setitem__(slice(None), kept), peerlinkd.next_msg.__setitem__(0, next_id),
+                                 peerlinkd.reaction_jobs.clear()))
+        now = peerlinkd.time.time()
+        peerlinkd.sessions["s-boss"] = {"id": "s-boss", "name": "boss", "cwd": "/x/boss", "last_seen": now, "agent": "a-boss"}
+        peerlinkd.agents["a-notes"] = {"id": "a-notes", "name": "notes", "cwd": "/x/Notes", "space": "team", "seen": now}
+        spaces, leads = peerlinkd.config.get("folder_spaces"), peerlinkd.config.get("space_leads")
+        peerlinkd.config["folder_spaces"] = {"/x/boss": "team"}
+        peerlinkd.config["space_leads"] = {"team": {"cwd": "/x/boss", "how": "set"}}
+        self.addCleanup(lambda: (peerlinkd.config.update(folder_spaces=spaces or {}, space_leads=leads or {}), peerlinkd.agents.pop("a-notes", None),
+                                 peerlinkd.sessions.pop("s-boss", None), [peerlinkd.inboxes.pop(k, None) for k in ("s-boss", "agent:notes")]))
+        peerlinkd.discord["routes"] = [peerlinkd.clean_route({"channel_id": "77", "agents": [
+            {"cwd": "/x/Notes", "name": "notes", "receives": True, "sends": True}]})]
+        self.addCleanup(lambda: peerlinkd.discord.update({"routes": []}))
+        peerlinkd.discord_bot[0] = type("Bot", (), {"reads_messages": True, "channel_name": lambda self, c: "team"})()
+
+        def say(post):
+            peerlinkd.on_discord({"channel_id": "77", "message_id": post, "author": "you", "text": "private words", "dm": False,
+                                  "mentioned": False, "ref": "", "files": [], "bot": False})
+            return next(c[3]["content"] for c in reversed(self.fake.calls) if c[0] and c[2].endswith("/messages"))
+
+        told = say("p1")
+        self.assertIn("nobody is there to read this", told)
+        self.assertIn("boss has been told", told)
+        self.assertEqual([m["text"] for m in peerlinkd.inboxes["agent:notes"]], ["private words"])
+        note, = peerlinkd.inboxes["s-boss"]
+        self.assertIn("wrote to notes", note["text"])
+        self.assertNotIn("private words", note["text"])
+        peerlinkd.sessions["s-boss"]["last_seen"] = 0  # no lead running either: the channel isn't told one was
+        self.assertNotIn("has been told", say("p2"))
+        self.assertEqual(len(peerlinkd.inboxes["s-boss"]), 1)
+
     def test_every_agent_ticked_to_receive_gets_a_message_that_names_none_and_a_named_one_goes_to_that_one(self):
         peerlinkd.load_config()
         kept, next_id = list(peerlinkd.messages), peerlinkd.next_msg[0]

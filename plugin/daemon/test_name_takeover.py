@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -14,6 +15,7 @@ import testdirs  # noqa: E402,F401  (the run's temp folders go when it ends)
 if "peerlinkd" not in sys.modules:
     os.environ["PEERLINK_HOME"] = tempfile.mkdtemp(prefix="peerlink-name-takeover-test-")
 
+import herdr_wiring  # noqa: E402
 import peerlinkd as d  # noqa: E402
 from daemon_patch import patched  # noqa: E402
 from rig import Agent, Rig  # noqa: E402
@@ -298,6 +300,116 @@ class HerdrTakeover(HerdrSyncTest):
         self.sync(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1")), tab("tb2", "ada", pane("t2")))))
         self.assertNotIn("asked", d.agents["a2"])
         self.assertEqual(d.display_name(old), "ada")
+
+    def same_tab(self, name="ada"):
+        """ada's terminal, where a second session came up as a new agent."""
+        old = self.agent("a1", "t1", 101, "work", made=1)
+        first = doc(hspace("sp1", "Alpha", tab("tb1", name, pane("t1"))))
+        self.sync(first)
+        self.beat(old)
+        new = self.agent("a2", "t1", 102, "work-2")
+        return old, new, first
+
+    def gone(self, old):
+        """It ended, longer ago than a restart takes."""
+        self.alive.discard(old["pid"])
+        d.session_gone(old["id"])
+        d.agents[old["agent"]]["seen"] = time.time() - herdr_wiring.OWNER_WAIT_S - 1
+
+    def held(self, mid="m7", **more):
+        m = {"id": mid, "to": "agent:ada", "to_name": "ada", "to_cwd": "/work", "text": "HELD", "ts": time.time(), **more}
+        d.inboxes.setdefault("agent:ada", []).append(m)
+        return m
+
+    def test_one_started_again_in_the_same_terminal_takes_the_name_its_mail_and_schedules(self):
+        old, new, same = self.same_tab()
+        c = self.schedule()
+        self.held()
+        d.inboxes[old["id"]] = [{"id": "m1", "to": old["id"], "text": "UNREAD", "ts": time.time()}]
+        d.agents["a1"]["limits"] = {"peer": "a9", "summary": False}
+        self.gone(old)
+        self.sync(same)
+        self.sweep()
+        self.assertEqual((d.display_name(new), c["agent_id"], d.space_of(new)[0]), ("ada", "a2", "alpha"))
+        self.assertEqual(d.config["herdr_owners"], {"t1": "a2"})
+        self.assertLessEqual({"m1", "m7"}, {m["id"] for m in d.inboxes[new["id"]]})
+        self.assertEqual(list(d.inboxes), [new["id"]])
+        self.assertEqual(d.agents["a2"]["limits"], {"peer": "a9", "summary": False})  # its limits come with its name
+
+    def test_the_first_in_a_terminal_keeps_it_while_it_may_still_be_there(self):
+        old, new, same = self.same_tab()
+        self.held()
+
+        def refused(why):
+            with d.lock:
+                self.assertFalse(herdr_wiring.owner_gone("a1"), why)
+            self.sync(same)
+            self.sweep()
+            self.assertEqual((d.display_name(new), d.config["herdr_owners"], list(d.inboxes)), ("work-2", {"t1": "a1"}, ["agent:ada"]), why)
+
+        refused("live")
+        old["last_seen"], d.agents["a1"]["seen"] = 0, 0
+        refused("quiet, its process still running")
+        d.session_gone(old["id"])
+        refused("its session forgotten, its process still running")
+        d.agents["a1"]["pid"] = 0
+        refused("no process known")
+        d.agents["a1"]["pid"] = 101
+        self.alive.discard(101)
+        d.agents["a1"]["seen"] = time.time() - herdr_wiring.OWNER_WAIT_S / 2
+        refused("only just ended")
+        d.agents["a1"]["seen"] = 0
+        self.addCleanup(d.resume_ask.clear)
+        d.resume_ask.update({"status": "pending", "agents": [{"agent": "a1"}]})
+        refused("waiting to be resumed after a reboot")
+        d.resume_ask.update({"status": "approved", "updated": time.time()})
+        refused("being resumed")
+        d.resume_ask.update({"status": "denied"})
+        self.sync(same)
+        self.assertEqual(d.display_name(new), "ada")
+
+    def test_a_killed_one_looks_live_for_a_while_and_the_next_gets_its_place_when_that_ends(self):
+        old, new, same = self.same_tab()
+        self.alive.discard(101)  # no goodbye: its session still counts as live
+        self.sync(same)
+        self.assertEqual(d.display_name(new), "work-2")
+        with patched("sync_soon") as soon, mock.patch.object(herdr_wiring, "sync_soon", soon):
+            herdr_wiring.retry_owners()
+            soon.assert_not_called()
+            old["last_seen"], d.agents["a1"]["seen"] = 1, 1
+            herdr_wiring.retry_owners()
+            soon.assert_called_once()
+        d.agents["a2"]["created"] = 1  # however late
+        c = self.schedule()
+        self.sync(same)
+        self.sweep()
+        self.assertEqual((d.display_name(new), d.space_of(new)[0], c["agent_id"]), ("ada", "alpha", "a2"))
+        with patched("sync_soon") as soon, mock.patch.object(herdr_wiring, "sync_soon", soon):
+            herdr_wiring.retry_owners()
+            soon.assert_not_called()
+
+    def test_an_owner_with_no_record_left_holds_no_terminal(self):
+        new = self.agent("a2", "t1", 102, "work")
+        d.config["herdr_owners"] = {"t1": "a-long-gone"}
+        self.sync(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1")))))
+        self.assertEqual((d.display_name(new), d.config["herdr_owners"]), ("ada", {"t1": "a2"}))
+
+    def test_a_live_agents_name_isnt_taken_through_a_terminal_whose_first_agent_is_gone(self):
+        other = self.agent("a3", "t3", 103, "ada")
+        new = self.agent("a2", "t1", 102, "work")
+        d.config["herdr_owners"] = {"t1": "a-long-gone"}
+        self.sync(doc(hspace("sp1", "Alpha", tab("tb1", "ada", pane("t1")))))
+        self.assertEqual((d.display_name(new), d.display_name(other)), ("work", "ada"))
+
+    def test_mail_held_under_a_name_goes_to_who_gets_it_in_that_folder_only(self):
+        new = self.agent("a2", "t1", 102, "work")
+        self.held("m7")
+        self.held("m8", to_cwd="/elsewhere")
+        d.agents["a1"] = {"id": "a1", "name": "ada", "cwd": "/work", "pid": 0, "seen": 1}
+        self.held("m9", agent_id="a1")  # for that agent in particular
+        self.assertEqual(d.rename_self(new["id"], "ada")[0], 200)
+        self.assertEqual([m["id"] for m in d.inboxes[new["id"]]], ["m7"])
+        self.assertEqual([m["id"] for m in d.inboxes["agent:ada"]], ["m8", "m9"])
 
 
 # Only the cases above: HerdrSyncTest's own run in its module.
