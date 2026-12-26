@@ -1228,6 +1228,36 @@ test('with the feedback setting on, report_issue is offered', async ($, on) => {
   expect(tools).toContain('report_issue')
 })
 
+test('while the daemon does not answer, an agent asks for it less and less often, then carries on', async ($, on) => {
+  const { clock, ran } = engine(on)
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => (toasts.push(e.text ?? String(e)), { value: undefined }))
+  const daemon = fakeDaemon(on, 1, null, [], { poll_interval_ms: 3000 })
+  await $.session.start(START)
+  await settle()
+  const starts = () => ran.filter(argv => argv.at(-1) === 'start').length
+  const beats = () => daemon.posted.filter(p => p.path.endsWith('/heartbeat')).length
+  const registered = daemon.posted.filter(p => p.path === '/api/sessions').length
+  daemon.state.down = true
+  for (let i = 0; i < 30; i++) {
+    await clock.advance(3000)
+    await settle()
+  }
+  // 30 polls in 90 seconds, with up to four starts at each look: seven looks at most, not 30.
+  expect(starts() > 0).toBe(true)
+  expect(starts() <= 28).toBe(true)
+  daemon.state.down = false
+  const before = beats()
+  for (let i = 0; i < 25; i++) {
+    await clock.advance(3000)
+    await settle()
+  }
+  expect(beats() > before + 3).toBe(true)
+  // The same daemon, only slow for a while: nothing was started, and it still knows this agent.
+  expect(toasts.join()).not.toContain('started daemon')
+  expect(daemon.posted.filter(p => p.path === '/api/sessions').length).toBe(registered)
+})
+
 test('with the daemon down, a report waits in a file for it', async ($, on) => {
   const { writes } = engine(on)
   const daemon = fakeDaemon(on)

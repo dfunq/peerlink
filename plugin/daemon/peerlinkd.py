@@ -6496,12 +6496,65 @@ DETACHED = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NE
             else {"start_new_session": True})
 
 
-def detach():
-    """Start a background daemon unless one already answers; return at once."""
-    if health():
-        print(json.dumps({"running": True, "started": False}))
-        return
+START_WAIT_S = 8  # under the 15 s the plugin gives `start`
+
+
+def port_held():
+    """Another process has the daemon's port. Asks by binding it, not by connecting: a daemon too busy to accept a
+    connection, or out of file handles, still holds its port."""
+    load_config(save=False)
+    probe = agentslink.Server((config["listen_host"], PORT), None, bind_and_activate=False)
+    try:
+        probe.server_bind()  # never listens, so no agent can connect to it
+    except OSError:
+        return True
+    finally:
+        probe.server_close()
+    return False
+
+
+def start_lock():
+    """An open file holding the lock one `start` at a time gets, or None while another has it. The system lets go of
+    it when the process ends, however it ends."""
     os.makedirs(HOME, exist_ok=True)
+    f = open(os.path.join(HOME, "start.lock"), "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+def detach():
+    """Start a background daemon unless there is one, answering or not; one agent's start at a time. Prints
+    {running: one answers, started: this call started it, busy: one is there but doesn't answer}."""
+    until, mine, started = time.monotonic() + START_WAIT_S, None, False
+    try:
+        while True:
+            if health():
+                return print(json.dumps({"running": True, "started": started}))
+            mine = mine or start_lock()
+            # Looked at again each time round: a daemon on its way out (a restart, an update) lets go of the port.
+            if mine and not started and not port_held():
+                spawn_daemon()
+                started = True
+            if time.monotonic() >= until:
+                break
+            time.sleep(0.1 if mine else 0.3)
+        print(json.dumps({"running": False, "started": started, "busy": not started}))
+    finally:
+        if mine:
+            mine.close()
+
+
+def spawn_daemon():
     # A fresh interpreter in its own session, not a fork of this one: on macOS a forked child that hasn't exec'd
     # crashes the first time anything touches Objective-C, which an HTTPS call through urllib does (it brought
     # the daemon down when a Discord token was connected).
@@ -6510,11 +6563,25 @@ def detach():
         subprocess.Popen([best_python(), "-X", "utf8", os.path.abspath(__file__), "serve"], stdin=devnull, stdout=out, stderr=out,
                          close_fds=True, cwd=HOME, **DETACHED)
     os.close(out)
-    for _ in range(50):
-        time.sleep(0.1)
-        if health():
-            break
-    print(json.dumps({"running": bool(health()), "started": True}))
+
+
+OPEN_FILES = 8192
+
+
+def raise_open_files():
+    """More open files than a login item or an app started from the desktop gets (256 on macOS): each waiting agent,
+    chat connection and file being saved takes one."""
+    try:
+        import resource
+    except ImportError:
+        return  # Windows has no such limit
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = OPEN_FILES if hard == resource.RLIM_INFINITY else min(OPEN_FILES, hard)
+        if soft != resource.RLIM_INFINITY and soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    except (OSError, ValueError) as err:
+        log("could not raise the open file limit:", err)
 
 
 def restart_self(server):
@@ -6666,6 +6733,8 @@ def serve():
     except OSError as err:
         log("another daemon holds port", PORT, "-", err)
         sys.exit(0)
+    server.log = log
+    raise_open_files()
     # Not the folder of whoever started it: that may be a worktree to be removed, and the daemon would hold it.
     os.chdir(HOME)
     save_config()
