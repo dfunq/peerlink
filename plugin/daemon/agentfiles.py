@@ -5,6 +5,7 @@ agents/ is said to every named agent. Nothing here grants a permission: agents c
 import json
 import os
 import re
+import time
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # Words messages are routed by, and folders agents/ already holds.
@@ -40,6 +41,8 @@ def parse(text):
 
 
 cache = {}  # path -> (mtime_ns, size, what it said)
+# A file modified this lately isn't cached: a second edit of the same size in the same clock tick would look unchanged.
+SETTLED_NS = 2 * 10**9
 
 
 def read(home, name):
@@ -47,6 +50,7 @@ def read(home, name):
     if not valid(name):
         return None
     p = path(home, name)
+    now = time.time_ns()
     try:
         st = os.stat(p)
         stamp = (st.st_mtime_ns, st.st_size)
@@ -60,7 +64,8 @@ def read(home, name):
     got = {"name": name, **{k: front.get(k, "") for k in KEYS}, "role": body[:ROLE_MAX]}
     for k in ("cwd", "memory"):
         got[k] = os.path.abspath(os.path.expanduser(got[k])) if got[k] else ""
-    cache[p] = (*stamp, got)
+    if now - st.st_mtime_ns >= SETTLED_NS:
+        cache[p] = (*stamp, got)
     return got
 
 
